@@ -52,7 +52,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         int id = item.getItemId();
 
         if (id == R.id.nav_duyet_ho_so) {
-            selectedFragment = new DuyetHoSoFragment();
+            selectedFragment = new DuyetGianHangFragment();
             title = "Duyệt hồ sơ gian hàng";
         } else if (id == R.id.nav_so_do_cho) {
             selectedFragment = new SoDoChoFragment();
