@@ -31,6 +31,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import vn.edu.vhu.ltdd.marketadmin.adapter.SapHangAdapter;
+import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
+import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
+
 public class SoDoChoFragment extends Fragment {
 
     private RecyclerView rvSoDoCho;

@@ -1,4 +1,4 @@
-package vn.edu.vhu.ltdd.marketadmin;
+package vn.edu.vhu.ltdd.marketadmin.model;
 
 public class SapHang {
     public String maSap;

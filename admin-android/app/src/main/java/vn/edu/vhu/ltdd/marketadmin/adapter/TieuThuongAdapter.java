@@ -1,4 +1,4 @@
-package vn.edu.vhu.ltdd.marketadmin;
+package vn.edu.vhu.ltdd.marketadmin.adapter;
 
 import android.graphics.Color;
 import android.view.LayoutInflater;
@@ -9,6 +9,11 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 import java.util.List;
+
+import vn.edu.vhu.ltdd.marketadmin.R;
+import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
+import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
+import vn.edu.vhu.ltdd.marketadmin.model.TieuThuong;
 
 public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.TieuThuongViewHolder> {
 
@@ -41,11 +46,11 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
         TieuThuong tt = listTieuThuong.get(position);
         List<SapHang> dsSapSoHuu = MarketRepository.laySapCuaTieuThuong(tt.maTT);
 
-        holder.tvMaTT.setText(tt.hoTen + " (" + tt.maTT + ")");
+        holder.tvMaTT.setText(tt.hoTen + " · " + tt.maTT);
 
         if (dsSapSoHuu.isEmpty()) {
             holder.tvKhuVucNho.setText("0 gian");
-            holder.tvHoTenTT.setText("Chưa có gian hàng");
+            holder.tvHoTenTT.setText("Chưa phân bổ sạp");
         } else {
             holder.tvKhuVucNho.setText(dsSapSoHuu.size() + " gian");
             StringBuilder sbSap = new StringBuilder("Sạp sở hữu: ");
@@ -70,7 +75,7 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
 
         if (lyDoKhoa.length() > 0) {
             holder.tvLyDoTT.setVisibility(View.VISIBLE);
-            holder.tvLyDoTT.setText("Khóa " + lyDoKhoa);
+            holder.tvLyDoTT.setText("Lý do khóa: " + lyDoKhoa);
         } else {
             holder.tvLyDoTT.setVisibility(View.GONE);
         }

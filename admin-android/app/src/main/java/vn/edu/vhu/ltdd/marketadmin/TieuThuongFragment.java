@@ -32,6 +32,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
+import vn.edu.vhu.ltdd.marketadmin.adapter.TieuThuongAdapter;
+import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
+import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
+import vn.edu.vhu.ltdd.marketadmin.model.TieuThuong;
+
 public class TieuThuongFragment extends Fragment {
 
     private RecyclerView rvTieuThuong;
@@ -79,7 +84,7 @@ public class TieuThuongFragment extends Fragment {
             if (id == R.id.chipTatCaTT) khuVucHienTai = "Tất cả";
             else if (id == R.id.chipRauCuTT) khuVucHienTai = "Rau củ";
             else if (id == R.id.chipThitCaTT) khuVucHienTai = "Thịt cá";
-            else if (id == R.id.chipDoKhoTT) khuVucHienTai = "Đồ khô";
+            else if (id == R.id.chipDoKhoTT) khuVucHienTai = "Hàng khô";
             else if (id == R.id.chipGiaDungTT) khuVucHienTai = "Đồ gia dụng";
 
             locDanhSach();
@@ -91,6 +96,7 @@ public class TieuThuongFragment extends Fragment {
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                String raw = s == null ? "" : s.toString().trim();
                 tuKhoaHienTai = boDauTiengViet(s.toString().trim());
                 btnXoaTimKiem.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
                 locDanhSach();
@@ -149,7 +155,7 @@ public class TieuThuongFragment extends Fragment {
         layout.addView(etSdt);
 
         TextView tvDanhSachGian = new TextView(getContext());
-        tvDanhSachGian.setText("Danh sách gian hàng đang sở hữu (" + dsSapSoHuu.size() + "):");
+        tvDanhSachGian.setText("Gian hàng đang quản lý (" + dsSapSoHuu.size() + "):");
         tvDanhSachGian.setTextColor(Color.parseColor("#0F766E"));
         tvDanhSachGian.setPadding(0, 16, 0, 8);
         layout.addView(tvDanhSachGian);
@@ -163,7 +169,7 @@ public class TieuThuongFragment extends Fragment {
             for (SapHang sap : dsSapSoHuu) {
                 TextView tvItemSap = new TextView(getContext());
                 String trangThaiText = (sap.trangThai == -2) ? " [ĐÃ KHÓA: " + sap.lyDo + "]" : " [Đang hoạt động]";
-                tvItemSap.setText("• Sạp " + sap.maSap + " (" + sap.khuVuc + ") - " + sap.tenGianHang + trangThaiText + "\n   (Bấm vào dòng này để Khóa/Mở khóa gian hàng)");
+                tvItemSap.setText("• Sạp " + sap.maSap + " (" + sap.khuVuc + ") - " + sap.tenGianHang + trangThaiText + "\n   Chạm để Khóa / Mở khóa hoặc Thu hồi sạp");
                 tvItemSap.setTextColor(sap.trangThai == -2 ? Color.parseColor("#B91C1C") : Color.parseColor("#1E293B"));
                 tvItemSap.setPadding(0, 8, 0, 8);
                 tvItemSap.setOnClickListener(v -> hienDialogQuanLyMotGianHang(tt, sap));
@@ -234,7 +240,7 @@ public class TieuThuongFragment extends Fragment {
             layout.setPadding(pad, pad / 2, pad, 0);
 
             EditText etLyDo = new EditText(getContext());
-            etLyDo.setHint("Nhập lý do khóa gian hàng...");
+            etLyDo.setHint("Nhập lý do khóa gian hàng (bắt buộc)");
             etLyDo.setSingleLine(true);
             layout.addView(etLyDo);
 
@@ -258,7 +264,7 @@ public class TieuThuongFragment extends Fragment {
                     String ngayHomNay = new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(new Date());
                     tt.lichSuViPham.add(ngayHomNay + " - [Sạp " + sap.maSap + "] " + lyDo + " - Khóa gian hàng");
                     locDanhSach();
-                    Toast.makeText(getContext(), "Đã khóa gian hàng " + sap.maSap, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), "Đã khóa sạp " + sap.maSap, Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 });
             });
@@ -377,7 +383,9 @@ public class TieuThuongFragment extends Fragment {
             int soGianKhoa = 0;
 
             for (SapHang s : dsSapSoHuu) {
-                if (s.khuVuc.equals(khuVucHienTai)) khopKhuVuc = true;
+                if (s.khuVuc != null && s.khuVuc.equalsIgnoreCase(khuVucHienTai)) {
+                    khopKhuVuc = true;
+                }
                 chuoiMaSap.append(s.maSap).append(" ");
                 if (s.trangThai == -2) soGianKhoa++;
             }

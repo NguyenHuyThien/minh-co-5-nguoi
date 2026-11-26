@@ -1,4 +1,4 @@
-package vn.edu.vhu.ltdd.marketadmin;
+package vn.edu.vhu.ltdd.marketadmin.adapter;
 
 import android.graphics.Color;
 import android.view.LayoutInflater;
@@ -9,6 +9,9 @@ import androidx.annotation.NonNull;
 import androidx.cardview.widget.CardView;
 import androidx.recyclerview.widget.RecyclerView;
 import java.util.List;
+
+import vn.edu.vhu.ltdd.marketadmin.R;
+import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
 
 public class SapHangAdapter extends RecyclerView.Adapter<SapHangAdapter.SapViewHolder> {
 

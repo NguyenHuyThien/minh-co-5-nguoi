@@ -1,4 +1,4 @@
-package vn.edu.vhu.ltdd.marketadmin;
+package vn.edu.vhu.ltdd.marketadmin.model;
 
 import java.util.ArrayList;
 import java.util.List;

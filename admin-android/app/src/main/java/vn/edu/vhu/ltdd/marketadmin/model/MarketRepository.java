@@ -1,4 +1,4 @@
-package vn.edu.vhu.ltdd.marketadmin;
+package vn.edu.vhu.ltdd.marketadmin.model;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,13 +22,13 @@ public class MarketRepository {
         dsSap.add(new SapHang("TC-02", "Thịt cá", "Hải Sản Chú Sáu", "TT-04", "Chú Sáu Cá", "0901234504", "10/09/2026", -2, "Đang sửa chữa hệ thống cấp thoát nước"));
         dsSap.add(new SapHang("TC-03", "Thịt cá", "Cá Đồng Tươi Anh Tư", "TT-08", "Lê Văn Tư", "0909888772", "20/11/2026", 1, ""));
 
-        dsSap.add(new SapHang("DK-01", "Đồ khô", "Đặc Sản Mắm Bà Năm", "TT-05", "Bà Năm Mắm", "0901234505", "12/09/2026", -2, "Vi phạm quy định vệ sinh an toàn thực phẩm"));
-        dsSap.add(new SapHang("DK-02", "Đồ khô", "Đồ Khô Tổng Hợp Cô Tư", "TT-01", "Cô Tư Rau", "0901234501", "20/11/2026", 1, ""));
-        dsSap.add(new SapHang("DK-03", "Đồ khô", "", "", "", "", "", 0, ""));
+        dsSap.add(new SapHang("DK-01", "Hàng khô", "Đặc Sản Mắm Bà Năm", "TT-05", "Bà Năm Mắm", "0901234505", "12/09/2026", -2, "Vi phạm quy định vệ sinh an toàn thực phẩm"));
+        dsSap.add(new SapHang("DK-02", "Hàng khô", "Đồ Khô Tổng Hợp Cô Tư", "TT-01", "Cô Tư Rau", "0901234501", "20/11/2026", 1, ""));
+        dsSap.add(new SapHang("DK-03", "Hàng khô", "", "", "", "", "", 0, ""));
 
-        dsSap.add(new SapHang("GD-01", "Đồ gia dụng", "Nhựa Gia Dụng Chú Tám", "TT-06", "Chú Tám Nhựa", "0901234506", "20/09/2026", 2, ""));
-        dsSap.add(new SapHang("GD-02", "Đồ gia dụng", "Gia Dụng Tiện Ích Cô Tư", "TT-01", "Cô Tư Rau", "0901234501", "15/10/2026", 2, ""));
-        dsSap.add(new SapHang("GD-03", "Đồ gia dụng", "Gia Dụng Giá Rẻ Minh", "TT-09", "Trần Văn Minh", "0909888773", "18/11/2026", -1, "Hồ sơ thiếu giấy chứng nhận đăng ký kinh doanh"));
+        dsSap.add(new SapHang("GD-01", "Gia dụng", "Nhựa Gia Dụng Chú Tám", "TT-06", "Chú Tám Nhựa", "0901234506", "20/09/2026", 2, ""));
+        dsSap.add(new SapHang("GD-02", "Gia dụng", "Gia Dụng Tiện Ích Cô Tư", "TT-01", "Cô Tư Rau", "0901234501", "15/10/2026", 2, ""));
+        dsSap.add(new SapHang("GD-03", "Gia dụng", "Gia Dụng Giá Rẻ Minh", "TT-09", "Trần Văn Minh", "0909888773", "18/11/2026", -1, "Hồ sơ thiếu giấy chứng nhận đăng ký kinh doanh"));
 
         dsTieuThuong.clear();
         TieuThuong tt1 = new TieuThuong("TT-01", "Cô Tư Rau", "0901234501");
@@ -62,8 +62,9 @@ public class MarketRepository {
 
     public static TieuThuong timTieuThuongTheoMa(String maTT) {
         khoiTaoDuLieu();
+        if (maTT == null) return null;
         for (TieuThuong tt : dsTieuThuong) {
-            if (tt.maTT.equalsIgnoreCase(maTT)) {
+            if (tt.maTT != null && tt.maTT.equalsIgnoreCase(maTT)) {
                 return tt;
             }
         }
