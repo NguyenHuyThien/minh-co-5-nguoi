@@ -11,7 +11,7 @@ import retrofit2.Retrofit;
 import retrofit2.converter.gson.GsonConverterFactory;
 
 public class ApiClient {
-    private static final String BASE_URL = "https://ten-backend-nhom5.onrender.com/api/";
+    private static final String BASE_URL = "https://minh-co-5-nguoi.onrender.com/api/";
     private static Retrofit retrofit;
 
     public static ApiService get(Context context) {
