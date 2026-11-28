@@ -47,4 +47,6 @@ public interface ApiService {
             @Header("Content-Type") String contentType,
             @Body RequestBody imageBody
     );
+    @POST("auth/register")
+    Call<ApiModels.ItemResponse<ApiModels.User>> register(@Body ApiModels.RegisterRequest body);
 }

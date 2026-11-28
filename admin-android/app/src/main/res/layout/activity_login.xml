@@ -52,6 +52,14 @@
         android:textStyle="bold"
         android:backgroundTint="#2E7D32"
         android:textColor="#FFFFFF" />
+    <Button
+        android:id="@+id/btnRegisterAdmin"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="12dp"
+        android:text="ĐĂNG KÝ TÀI KHOẢN ADMIN"
+        android:backgroundTint="#455A64"
+        android:textColor="#FFFFFF" />
     <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"

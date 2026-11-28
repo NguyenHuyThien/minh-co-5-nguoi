@@ -126,4 +126,20 @@ public class ApiModels {
         @SerializedName("updated_at")
         public String updatedAt;
     }
+    public static class RegisterRequest {
+        public String email;
+        public String password;
+        @SerializedName("full_name")
+        public String fullName;
+        public String role;
+        public String phone;
+
+        public RegisterRequest(String email, String password, String fullName, String role, String phone) {
+            this.email = email;
+            this.password = password;
+            this.fullName = fullName;
+            this.role = role;
+            this.phone = phone;
+        }
+    }
 }
