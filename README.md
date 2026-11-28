@@ -26,3 +26,7 @@ minh-co-5-nguoi/
 ├── client-flutter/   # Ứng dụng đặt hàng đi chợ hộ cho Khách hàng (Flutter)
 ├── database/         # Script khởi tạo CSDL (schema.sql) và dữ liệu mẫu (seed.sql)
 └── docs/             # Tài liệu phân tích thiết kế & báo cáo đồ án
+```
+---
+
+## 3. Link Render `https://minh-co-5-nguoi.onrender.com`
