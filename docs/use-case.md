@@ -198,9 +198,9 @@ flowchart LR
 5. Mặt hàng phải được duyệt và còn hàng mới được phép đặt mua.
 6. Khi khách hàng xác nhận đặt đơn, hệ thống phải kiểm tra lại trạng thái gian hàng và mặt hàng.
 7. Chỉ Ban quản lý được phân công người đi chợ hộ cho đơn hàng.
-8. Trạng thái đơn hàng và trạng thái thanh toán được quản lý riêng.
+8. Hệ thống áp dụng hình thức thanh toán tiền mặt khi nhận hàng (COD); việc xác nhận hoàn tất thanh toán gắn liền với thời điểm người đi chợ hộ cập nhật trạng thái đơn sang DA_GIAO
 9. Trạng thái đơn hàng chính: `CHO_NGUOI_DI_CHO` → `DANG_DI_CHO` → `DANG_GIAO` → `DA_GIAO`. Ngoài ra có trạng thái `DA_HUY` khi đơn bị hủy.
 10. Tổng tiền hàng và phí dịch vụ được hệ thống tính toán, không nhận giá trị tổng tiền do ứng dụng khách hàng tự quyết định.
+11. Nếu gian hàng bị khóa trong lúc khách đang để sản phẩm của gian hàng đó trong giỏ, hệ thống phải cảnh báo và buộc loại bỏ món đó trước khi đặt đơn.
 ```
 
-## 4. Cách đưa lên GitHub
