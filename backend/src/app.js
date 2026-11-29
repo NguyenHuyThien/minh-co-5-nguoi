@@ -31,6 +31,28 @@ app.use('/api/stalls', stallRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/products', productImageRoutes);
 
+// Root endpoint - API information
+app.get('/', (req, res) => {
+  res.status(200).json({
+    status: 200,
+    data: {
+      name: 'Di Cho Ho API',
+      version: '1.0.0'
+    }
+  });
+});
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+  res.status(200).json({
+    thanhCong: true,
+    duLieu: {
+      trangThai: 'OK',
+      thoiGian: new Date().toISOString()
+    }
+  });
+});
+
 // Centralized error handling
 app.use(errorMiddleware);
 
