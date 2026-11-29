@@ -5,6 +5,10 @@
 - **Repository:** `https://github.com/NguyenHuyThien/minh-co-5-nguoi`
 
 ---
+| Hạng mục | Liên kết / Thông tin |
+| :--- | :--- |
+| **API đang chạy** | https://minh-co-5-nguoi.onrender.com  |
+| **Bản phân tích tuần 9** | [docs/ChotPhanTichTuan9.pdf](docs/ChotPhanTichTuan9.pdf)  |
 
 ## 1. Danh sách thành viên & Phân công công việc 
 
