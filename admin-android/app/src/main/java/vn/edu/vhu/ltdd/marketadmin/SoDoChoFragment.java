@@ -35,6 +35,11 @@ import vn.edu.vhu.ltdd.marketadmin.adapter.SapHangAdapter;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
 
+import retrofit2.Call;
+import retrofit2.Callback;
+import retrofit2.Response;
+import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
+import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
 public class SoDoChoFragment extends Fragment {
 
     private RecyclerView rvSoDoCho;

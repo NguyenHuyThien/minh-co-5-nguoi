@@ -2,17 +2,17 @@ package vn.edu.vhu.ltdd.marketadmin;
 
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.textfield.TextInputLayout;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -26,20 +26,19 @@ public class LoginActivity extends AppCompatActivity {
     private EditText edtEmail, edtPassword;
     private Button btnLogin;
     private Button btnRegisterAdmin;
-    private TextView tvStatus;
+    private TextInputLayout tilEmail, tilPassword;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_login);
 
         edtEmail = findViewById(R.id.edtEmail);
         edtPassword = findViewById(R.id.edtPassword);
+        tilEmail = findViewById(R.id.tilEmail);
+        tilPassword = findViewById(R.id.tilPassword);
         btnLogin = findViewById(R.id.btnLogin);
         btnRegisterAdmin = findViewById(R.id.btnRegisterAdmin);
-        tvStatus = findViewById(R.id.tvStatus);
-
 
         btnRegisterAdmin.setOnClickListener(v -> hienDialogDangKyAdmin());
 
@@ -47,29 +46,23 @@ public class LoginActivity extends AppCompatActivity {
             String email = edtEmail.getText().toString().trim();
             String password = edtPassword.getText().toString().trim();
 
+            tilEmail.setError(null);
+            tilPassword.setError(null);
+
             Log.d("LOGIN_TEST", "Da bam nut! Email=" + email + ", Pass=" + password);
-
-            if (email.isEmpty() && password.isEmpty()) {
-                tvStatus.setTextColor(Color.RED);
-                tvStatus.setText("Vui lòng nhập đầy đủ Email và Mật khẩu!");
-                return;
-            }
-
             if (email.isEmpty()) {
-                tvStatus.setTextColor(Color.RED);
-                tvStatus.setText("Vui lòng nhập email!");
+                tilEmail.setError("Vui lòng nhập email!");
+                Toast.makeText(LoginActivity.this, "Vui lòng nhập email!", Toast.LENGTH_SHORT).show();
                 return;
             }
-
             if (password.isEmpty()) {
-                tvStatus.setTextColor(Color.RED);
-                tvStatus.setText("Vui lòng nhập mật khẩu!");
+                tilPassword.setError("Vui lòng nhập mật khẩu!");
+                Toast.makeText(LoginActivity.this, "Vui lòng nhập mật khẩu!", Toast.LENGTH_SHORT).show();
                 return;
             }
 
             setLoading(true);
-            tvStatus.setTextColor(Color.parseColor("#1565C0"));
-            tvStatus.setText("Đang kết nối máy chủ...");
+            Toast.makeText(LoginActivity.this, "Đang kết nối máy chủ...", Toast.LENGTH_SHORT).show();
 
             ApiModels.LoginRequest body = new ApiModels.LoginRequest(email, password);
             ApiClient.get(this).login(body).enqueue(new Callback<ApiModels.LoginResponse>() {
@@ -80,33 +73,30 @@ public class LoginActivity extends AppCompatActivity {
 
                     if (!response.isSuccessful() || response.body() == null) {
                         if (response.code() == 401) {
-                            setErrorStatus("Sai email hoặc mật khẩu!");
+                            Toast.makeText(LoginActivity.this, "Sai email hoặc mật khẩu!", Toast.LENGTH_LONG).show();
                         } else if (response.code() == 404) {
-                            setErrorStatus("Không tìm thấy endpoint đăng nhập (404).");
+                            Toast.makeText(LoginActivity.this, "Không tìm thấy endpoint đăng nhập (404).", Toast.LENGTH_LONG).show();
                         } else {
-                            setErrorStatus("Đăng nhập thất bại (Mã lỗi: " + response.code() + ")");
+                            Toast.makeText(LoginActivity.this, "Đăng nhập thất bại (Mã lỗi: " + response.code() + ")", Toast.LENGTH_LONG).show();
                         }
                         return;
                     }
 
                     ApiModels.LoginResponse res = response.body();
                     if (res.token == null || res.token.isEmpty()) {
-                        setErrorStatus("Phản hồi thiếu token đăng nhập.");
+                        Toast.makeText(LoginActivity.this, "Phản hồi thiếu token đăng nhập.", Toast.LENGTH_LONG).show();
                         return;
                     }
                     // TODO: bật lại khi có tài khoản admin
                     /*if (res.user != null && res.user.role != null
                             && !"admin".equalsIgnoreCase(res.user.role)) {
-                        setErrorStatus("Tài khoản này không có quyền Admin.");
+                        Toast.makeText(LoginActivity.this, "Tài khoản này không có quyền Admin.", Toast.LENGTH_LONG).show();
                         return;
                     }
                     */
 
-                    // TODO: Kiểm tra lại tên hàm lưu token trong TokenStore.java của bạn
                     TokenStore.luuToken(LoginActivity.this, res.token);
 
-                    tvStatus.setTextColor(Color.parseColor("#2E7D32"));
-                    tvStatus.setText("Đăng nhập thành công!");
                     Toast.makeText(LoginActivity.this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show();
 
                     Intent intent = new Intent(LoginActivity.this, MainActivity.class);
@@ -118,7 +108,7 @@ public class LoginActivity extends AppCompatActivity {
                 public void onFailure(Call<ApiModels.LoginResponse> call, Throwable t) {
                     setLoading(false);
                     Log.e(TAG, "Lỗi gọi API login", t);
-                    setErrorStatus("Không kết nối được máy chủ: " + t.getMessage());
+                    Toast.makeText(LoginActivity.this, "Không kết nối được máy chủ: " + t.getMessage(), Toast.LENGTH_LONG).show();
                 }
             });
         });
@@ -134,10 +124,6 @@ public class LoginActivity extends AppCompatActivity {
         btnLogin.setText(loading ? "Đang đăng nhập..." : "Đăng nhập");
     }
 
-    private void setErrorStatus(String message) {
-        tvStatus.setTextColor(Color.RED);
-        tvStatus.setText(message);
-    }
     private void hienDialogDangKyAdmin() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -150,27 +136,27 @@ public class LoginActivity extends AppCompatActivity {
 
         EditText edtMailDk = new EditText(this);
         edtMailDk.setHint("Email quản trị");
-        edtMailDk.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        edtMailDk.setInputType(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         layout.addView(edtMailDk);
 
         EditText edtSdt = new EditText(this);
         edtSdt.setHint("Số điện thoại");
-        edtSdt.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        edtSdt.setInputType(InputType.TYPE_CLASS_PHONE);
         layout.addView(edtSdt);
 
         EditText edtPassDk = new EditText(this);
         edtPassDk.setHint("Mật khẩu");
-        edtPassDk.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        edtPassDk.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         layout.addView(edtPassDk);
 
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Đăng ký tài khoản Admin")
                 .setView(layout)
                 .setPositiveButton("Đăng ký", null)
                 .setNegativeButton("Hủy", null)
                 .create();
 
-        dialog.setOnShowListener(d -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String hoTen = edtHoTen.getText().toString().trim();
             String email = edtMailDk.getText().toString().trim();
             String sdt = edtSdt.getText().toString().trim();
@@ -189,9 +175,7 @@ public class LoginActivity extends AppCompatActivity {
                     if (response.isSuccessful()) {
                         edtEmail.setText(email);
                         edtPassword.setText(matKhau);
-                        tvStatus.setTextColor(Color.parseColor("#2E7D32"));
-                        tvStatus.setText("Đăng ký thành công! Bấm Đăng nhập để vào.");
-                        Toast.makeText(LoginActivity.this, "Tạo tài khoản Admin thành công", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(LoginActivity.this, "Đăng ký thành công! Bấm Đăng nhập để vào.", Toast.LENGTH_LONG).show();
                         dialog.dismiss();
                     } else {
                         Toast.makeText(LoginActivity.this, "Đăng ký lỗi (mã " + response.code() + ")", Toast.LENGTH_SHORT).show();
