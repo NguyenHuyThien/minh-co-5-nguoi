@@ -367,4 +367,81 @@ public class SoDoChoFragment extends Fragment {
                 .replace('Đ', 'D')
                 .toLowerCase();
     }
+    private final MarketRepository.OnMarketChangeListener marketListener =
+            (marketId, marketName) -> taiDuLieuSapTheoCho(marketId);
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        MarketRepository.addMarketChangeListener(marketListener);
+        taiDuLieuSapTheoCho(MarketRepository.currentMarketId);
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        MarketRepository.removeMarketChangeListener(marketListener);
+    }
+
+    private void taiDuLieuSapTheoCho(String marketId) {
+        MarketRepository.dsSap.clear();
+
+        if (getContext() == null || marketId == null || marketId.trim().isEmpty()) {
+            locDanhSach();
+            return;
+        }
+
+        ApiClient.get(getContext()).getStalls(marketId, null).enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
+            @Override
+            public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
+                                   @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {
+                if (!isAdded()) return;
+
+                if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                    for (ApiModels.Stall st : response.body().data) {
+                        int trangThaiSo = quyDoiTrangThaiSap(st.status);
+                        String maSap = (st.stallCode != null && !st.stallCode.isEmpty()) ? st.stallCode : st.id;
+                        String khuVuc = MarketRepository.chuanHoaTenKhuVuc(
+                                st.areaId != null ? st.areaId : "Tất cả"
+                        );
+                        MarketRepository.dsSap.add(new SapHang(
+                                maSap,
+                                khuVuc,
+                                st.name != null ? st.name : "",
+                                st.ownerId != null ? st.ownerId : "",
+                                st.ownerName != null ? st.ownerName : "",
+                                st.contactPhone != null ? st.contactPhone : "",
+                                st.createdAt != null ? st.createdAt : "",
+                                trangThaiSo,
+                                st.rejectionReason != null ? st.rejectionReason : ""
+                        ));
+                    }
+                }
+                locDanhSach();
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call, @NonNull Throwable t) {
+                if (!isAdded()) return;
+                locDanhSach();
+            }
+        });
+    }
+
+    private int quyDoiTrangThaiSap(String status) {
+        if (status == null) return 0;
+        switch (status.toLowerCase()) {
+            case "approved":
+            case "active":
+                return 2;
+            case "pending":
+                return 1;
+            case "locked":
+                return -2;
+            case "rejected":
+                return -1;
+            default:
+                return 0;
+        }
+    }
 }

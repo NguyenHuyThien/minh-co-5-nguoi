@@ -1,5 +1,5 @@
 package vn.edu.vhu.ltdd.marketadmin;
-
+import androidx.annotation.NonNull;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.AdapterView;
@@ -79,17 +79,10 @@ public class MainActivity extends AppCompatActivity {
         spMainChonCho = findViewById(R.id.spMainChonCho);
         if (spMainChonCho == null) return;
 
-        String[] macDinh = {MarketRepository.currentMarketName};
-        spMainChonCho.setAdapter(new ArrayAdapter<>(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                macDinh
-        ));
-
-        ApiClient.get(this).getMarkets(null).enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
+        ApiClient.get(this).getMarkets().enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
             @Override
-            public void onResponse(Call<ApiModels.ListResponse<ApiModels.Market>> call,
-                                   Response<ApiModels.ListResponse<ApiModels.Market>> response) {
+            public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                                   @NonNull Response<ApiModels.ListResponse<ApiModels.Market>> response) {
                 if (!response.isSuccessful() || response.body() == null
                         || response.body().data == null || response.body().data.isEmpty()) {
                     return;
@@ -112,6 +105,7 @@ public class MainActivity extends AppCompatActivity {
                 spMainChonCho.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                     @Override
                     public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                        if (position < 0 || position >= dsCho.size()) return;
                         ApiModels.Market chosen = dsCho.get(position);
                         MarketRepository.setCurrentMarket(chosen.id, tenCho.get(position));
                     }
@@ -120,12 +114,13 @@ public class MainActivity extends AppCompatActivity {
                     public void onNothingSelected(AdapterView<?> parent) {}
                 });
 
+                spMainChonCho.setSelection(0, false);
                 ApiModels.Market first = dsCho.get(0);
                 MarketRepository.setCurrentMarket(first.id, tenCho.get(0));
             }
 
             @Override
-            public void onFailure(Call<ApiModels.ListResponse<ApiModels.Market>> call, Throwable t) {}
+            public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call, @NonNull Throwable t) {}
         });
     }
 }

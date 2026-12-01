@@ -98,6 +98,8 @@ public class ApiModels {
         public String createdAt;
         @SerializedName("updated_at")
         public String updatedAt;
+        @SerializedName("rejection_reason")
+        public String rejectionReason;
     }
 
     public static class Product {
@@ -141,5 +143,7 @@ public class ApiModels {
             this.role = role;
             this.phone = phone;
         }
+        @SerializedName("rejection_reason")
+        public String rejectionReason;
     }
 }

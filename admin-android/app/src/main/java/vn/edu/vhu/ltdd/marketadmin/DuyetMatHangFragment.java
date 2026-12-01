@@ -114,36 +114,11 @@ public class DuyetMatHangFragment extends Fragment {
 
         btnLocLockedMH.setText("Ngừng bán");
 
-        khoiTaoDuLieuMau();
         thietLapBoLocVaTimKiem();
         thietLapRecyclerView();
         apDungBoLoc();
 
         return view;
-    }
-
-    private void khoiTaoDuLieuMau() {
-        tatCaMatHang.clear();
-        tatCaMatHang.add(new MatHangDuyet("1", "MH1", "Cải bó xôi Đà Lạt", "Rau củ",
-                "kg", 32000, "R01", "Sạp Rau Sạch Cô Ba", "Nguyễn Thị Ba",
-                "Chợ Bà Chiểu", "Rau tươi thu hoạch buổi sáng, đạt chuẩn VietGAP",
-                android.R.drawable.ic_menu_gallery, "pending", ""));
-        tatCaMatHang.add(new MatHangDuyet("2", "MH2", "Thịt ba rọi heo nóng", "Thịt cá",
-                "kg", 145000, "T04", "Sạp Thịt Heo Tươi Anh Nam", "Trần Văn Nam",
-                "Chợ Bà Chiểu", "Thịt heo tươi trong ngày, có chứng nhận kiểm dịch thú y",
-                android.R.drawable.ic_menu_gallery, "pending", ""));
-        tatCaMatHang.add(new MatHangDuyet("3", "MH3", "Tôm khô Cà Mau loại 1", "Hàng khô",
-                "hộp 500g", 280000, "K02", "Sạp Khô & Gia Vị Dì Tư", "Lê Thị Tư",
-                "Chợ Tân Định", "Tôm đất phơi nắng tự nhiên, không sử dụng phẩm màu",
-                android.R.drawable.ic_menu_gallery, "approved", ""));
-        tatCaMatHang.add(new MatHangDuyet("4", "MH4", "Mắm nêm pha sẵn", "Hàng khô",
-                "chai 500ml", 45000, "K02", "Sạp Khô & Gia Vị Dì Tư", "Lê Thị Tư",
-                "Chợ Tân Định", "Chai 500ml, chưa đính kèm thông tin hạn sử dụng",
-                android.R.drawable.ic_menu_gallery, "rejected", "Thiếu thông tin ngày sản xuất và hạn sử dụng trên nhãn"));
-        tatCaMatHang.add(new MatHangDuyet("5", "MH5", "Cá nóc biển làm sạch", "Thịt cá",
-                "kg", 90000, "T09", "Sạp Hải Sản Tươi Sống", "Đỗ Hoàng Long",
-                "Chợ Tân Định", "Hải sản tươi sống, cần đối chiếu danh mục an toàn thực phẩm",
-                android.R.drawable.ic_menu_gallery, "locked", "Vi phạm quy định an toàn thực phẩm, có nguy cơ chứa độc tố"));
     }
 
     private void thietLapBoLocVaTimKiem() {

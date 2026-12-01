@@ -99,31 +99,11 @@ public class DuyetGianHangFragment extends Fragment {
         btnLocRejected.setText("Từ chối");
         btnLocLocked.setText("Đã khóa");
 
-        khoiTaoDuLieuMau();
         thietLapBoLocVaTimKiem();
         thietLapRecyclerView();
         apDungBoLoc();
 
         return view;
-    }
-
-    private void khoiTaoDuLieuMau() {
-        tatCaHoSo.clear();
-        tatCaHoSo.add(new HoSoGianHang("1", "HS1", "R01", "Sạp Rau Sạch Cô Ba", "Nguyễn Thị Ba",
-                "0901234567", "Chợ Bà Chiểu", "Khu Rau củ",
-                "Rau củ Đà Lạt, có chứng nhận VietGAP", "pending", ""));
-        tatCaHoSo.add(new HoSoGianHang("2", "HS2", "T04", "Sạp Thịt Heo Tươi Anh Nam", "Trần Văn Nam",
-                "0908765432", "Chợ Bà Chiểu", "Khu Thịt cá",
-                "Thịt heo nóng sáng, đủ giấy kiểm dịch", "pending", ""));
-        tatCaHoSo.add(new HoSoGianHang("3", "HS3", "K02", "Sạp Khô & Gia Vị Dì Tư", "Lê Thị Tư",
-                "0912345678", "Chợ Tân Định", "Khu Hàng khô",
-                "Tôm khô, cá khô, mắm và gia vị truyền thống", "approved", ""));
-        tatCaHoSo.add(new HoSoGianHang("4", "HS4", "G07", "Sạp Gia Dụng Thanh Bình", "Phạm Minh Bình",
-                "0933445566", "Chợ Bà Chiểu", "Khu Gia dụng",
-                "Đồ gia dụng inox, nhựa, dụng cụ bếp", "rejected", "Thiếu bản sao giấy đăng ký kinh doanh"));
-        tatCaHoSo.add(new HoSoGianHang("5", "HS5", "T09", "Sạp Hải Sản Tươi Sống", "Đỗ Hoàng Long",
-                "0988776655", "Chợ Tân Định", "Khu Thịt cá",
-                "Cua, ghẹ, cá biển nhập mỗi ngày", "locked", "Tạm khóa do vi phạm niêm yết giá"));
     }
 
     private void thietLapBoLocVaTimKiem() {
