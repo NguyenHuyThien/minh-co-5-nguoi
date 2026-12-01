@@ -104,4 +104,33 @@ public class MarketRepository {
         sap.trangThai = (sap.maTT != null && !sap.maTT.isEmpty()) ? 2 : 0;
         sap.lyDo = "";
     }
+    public interface OnMarketChangeListener {
+        void onMarketChanged(String marketId, String marketName);
+    }
+
+    public static String currentMarketId = null;
+    public static String currentMarketName = "Chợ Bình Tây";
+    private static final List<OnMarketChangeListener> listeners = new ArrayList<>();
+
+    public static void setCurrentMarket(String marketId, String marketName) {
+        currentMarketId = marketId;
+        if (marketName != null && !marketName.trim().isEmpty()) {
+            currentMarketName = marketName.trim();
+        }
+        for (OnMarketChangeListener l : new ArrayList<>(listeners)) {
+            if (l != null) {
+                l.onMarketChanged(currentMarketId, currentMarketName);
+            }
+        }
+    }
+
+    public static void addMarketChangeListener(OnMarketChangeListener listener) {
+        if (listener != null && !listeners.contains(listener)) {
+            listeners.add(listener);
+        }
+    }
+
+    public static void removeMarketChangeListener(OnMarketChangeListener listener) {
+        listeners.remove(listener);
+    }
 }

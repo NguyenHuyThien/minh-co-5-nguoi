@@ -1,20 +1,30 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
 import android.os.Bundle;
-import androidx.annotation.NonNull;
-import androidx.appcompat.app.ActionBarDrawerToggle;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Spinner;
+
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
-import androidx.core.view.GravityCompat;
-import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
-import com.google.android.material.navigation.NavigationView;
-import android.view.MenuItem;
 
-public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
+import java.util.ArrayList;
+import java.util.List;
 
-    private DrawerLayout drawerLayout;
+import retrofit2.Call;
+import retrofit2.Callback;
+import retrofit2.Response;
+import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
+import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
+import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
+
+public class MainActivity extends AppCompatActivity {
+
     private Toolbar toolbar;
+    private Spinner spMainChonCho;
+    private final List<ApiModels.Market> dsCho = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -24,64 +34,98 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
 
-        drawerLayout = findViewById(R.id.drawer_layout);
-        NavigationView navigationView = findViewById(R.id.nav_view);
-        navigationView.setNavigationItemSelectedListener(this);
+        toolbar.setNavigationOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
 
-        // Tạo nút 3 gạch (Hamburger) trên Toolbar để mở thanh bar
-        ActionBarDrawerToggle toggle = new ActionBarDrawerToggle(
-                this, drawerLayout, toolbar,
-                R.string.navigation_drawer_open, R.string.navigation_drawer_close);
-        drawerLayout.addDrawerListener(toggle);
-        toggle.syncState();
+        getSupportFragmentManager().addOnBackStackChangedListener(this::capNhatThanhTieuDe);
 
-        // Mặc định mở trang đầu tiên (Duyệt hồ sơ gian hàng) khi mới vào app
+        thietLapSpinnerCho();
+
         if (savedInstanceState == null) {
             getSupportFragmentManager().beginTransaction()
-                    .replace(R.id.fragment_container, new SoDoChoFragment())
+                    .replace(R.id.fragment_container, new TrangChuFragment())
                     .commit();
-            navigationView.setCheckedItem(R.id.nav_so_do_cho);
-            toolbar.setTitle("Quản lý sơ đồ chợ");
+            capNhatThanhTieuDe();
         }
     }
 
-    @Override
-    public boolean onNavigationItemSelected(@NonNull MenuItem item) {
-        Fragment selectedFragment = null;
-        String title = "";
-        int id = item.getItemId();
-
-        if (id == R.id.nav_duyet_ho_so) {
-            selectedFragment = new DuyetGianHangFragment();
-            title = "Duyệt hồ sơ gian hàng";
-        } else if (id == R.id.nav_so_do_cho) {
-            selectedFragment = new SoDoChoFragment();
-            title = "Quản lý sơ đồ chợ";
-        } else if (id == R.id.nav_tieu_thuong) {
-            selectedFragment = new TieuThuongFragment();
-            title = "Quản lý tiểu thương";
-        } else if (id == R.id.nav_duyet_mat_hang) {
-            selectedFragment = new DuyetMatHangFragment();
-            title = "Duyệt mặt hàng";
-        } else if (id == R.id.nav_don_di_cho) {
-            selectedFragment = new DonDiChoFragment();
-            title = "Theo dõi đơn đi chợ hộ";
-        } else if (id == R.id.nav_khieu_nai) {
-            selectedFragment = new KhieuNaiFragment();
-            title = "Xử lý khiếu nại";
-        } else if (id == R.id.nav_bao_cao) {
-            selectedFragment = new BaoCaoFragment();
-            title = "Báo cáo thống kê";
+    public void moFragmentCon(Fragment fragment, String title) {
+        getSupportFragmentManager().beginTransaction()
+                .replace(R.id.fragment_container, fragment)
+                .addToBackStack(title)
+                .commit();
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setTitle(title);
         }
+    }
 
-        if (selectedFragment != null) {
-            getSupportFragmentManager().beginTransaction()
-                    .replace(R.id.fragment_container, selectedFragment)
-                    .commit();
-            toolbar.setTitle(title);
+    private void capNhatThanhTieuDe() {
+        int count = getSupportFragmentManager().getBackStackEntryCount();
+        boolean dangOManCon = count > 0;
+
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayHomeAsUpEnabled(dangOManCon);
+            if (!dangOManCon) {
+                getSupportActionBar().setTitle("Trang chủ quản lý chợ");
+            } else {
+                String title = getSupportFragmentManager().getBackStackEntryAt(count - 1).getName();
+                if (title != null) {
+                    getSupportActionBar().setTitle(title);
+                }
+            }
         }
+    }
 
-        drawerLayout.closeDrawer(GravityCompat.START);
-        return true;
+    private void thietLapSpinnerCho() {
+        spMainChonCho = findViewById(R.id.spMainChonCho);
+        if (spMainChonCho == null) return;
+
+        String[] macDinh = {MarketRepository.currentMarketName};
+        spMainChonCho.setAdapter(new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_dropdown_item,
+                macDinh
+        ));
+
+        ApiClient.get(this).getMarkets(null).enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
+            @Override
+            public void onResponse(Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                                   Response<ApiModels.ListResponse<ApiModels.Market>> response) {
+                if (!response.isSuccessful() || response.body() == null
+                        || response.body().data == null || response.body().data.isEmpty()) {
+                    return;
+                }
+
+                dsCho.clear();
+                dsCho.addAll(response.body().data);
+
+                List<String> tenCho = new ArrayList<>();
+                for (ApiModels.Market m : dsCho) {
+                    tenCho.add(m.name != null && !m.name.isEmpty() ? m.name : ("Chợ #" + m.id));
+                }
+
+                spMainChonCho.setAdapter(new ArrayAdapter<>(
+                        MainActivity.this,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        tenCho
+                ));
+
+                spMainChonCho.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                        ApiModels.Market chosen = dsCho.get(position);
+                        MarketRepository.setCurrentMarket(chosen.id, tenCho.get(position));
+                    }
+
+                    @Override
+                    public void onNothingSelected(AdapterView<?> parent) {}
+                });
+
+                ApiModels.Market first = dsCho.get(0);
+                MarketRepository.setCurrentMarket(first.id, tenCho.get(0));
+            }
+
+            @Override
+            public void onFailure(Call<ApiModels.ListResponse<ApiModels.Market>> call, Throwable t) {}
+        });
     }
 }
