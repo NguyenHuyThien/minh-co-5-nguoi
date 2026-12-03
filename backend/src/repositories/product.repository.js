@@ -1,22 +1,10 @@
 // product.repository.js
-// Repository layer for products – PostgreSQL queries via pg pool
+// Tầng repository cho bảng products – PostgreSQL queries via pg pool
 
 const { pool } = require('../config/database');
-
-/**
- * Get products with optional filters, search and pagination.
- *
- * @param {object} options
- * @param {string} [options.stallId]   - Filter by stall
- * @param {string} [options.marketId]  - Filter by market (through stalls)
- * @param {string} [options.areaId]    - Filter by area (through stalls)
- * @param {string} [options.search]    - Search by product name (ILIKE)
- * @param {number} [options.page]      - Page number (1-based)
- * @param {number} [options.limit]     - Items per page
- * @returns {{ rows: Array, total: number }}
- */
+// Truy vấn danh sách bản ghi theo bộ lọc
 async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20 } = {}) {
-  // Only return products that are approved (allowed to be sold)
+  // Chỉ trả sản phẩm đã được duyệt
   const conditions = ["p.status = 'approved'"];
   const params = [];
 
@@ -44,7 +32,7 @@ async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20
     ? 'WHERE ' + conditions.join(' AND ')
     : '';
 
-  // Count total matching rows
+  // Đếm tổng số bản ghi thỏa điều kiện
   const countQuery = `
     SELECT COUNT(*) AS total
     FROM products p
@@ -54,7 +42,7 @@ async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20
   const countResult = await pool.query(countQuery, params);
   const total = parseInt(countResult.rows[0].total, 10);
 
-  // Fetch paginated rows
+  // Lấy các bản ghi theo trang
   const offset = (page - 1) * limit;
   params.push(limit);
   const limitPlaceholder = `$${params.length}`;
@@ -77,10 +65,7 @@ async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20
     total,
   };
 }
-
-/**
- * Get a single product by ID, including stall info.
- */
+// Tìm bản ghi theo ID
 async function findById(id) {
   const query = `
     SELECT p.*, s.name AS stall_name, s.market_id, s.area_id

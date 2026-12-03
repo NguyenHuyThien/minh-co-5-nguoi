@@ -1,11 +1,8 @@
 // market.repository.js
-// Repository layer for markets – PostgreSQL queries via pg pool
+// Tầng repository cho bảng markets – PostgreSQL queries via pg pool
 
 const { pool } = require('../config/database');
-
-/**
- * Get all markets. Optionally filter by status.
- */
+// Truy vấn danh sách bản ghi theo bộ lọc
 async function findAll({ status } = {}) {
   let query = 'SELECT * FROM markets';
   const params = [];
@@ -20,10 +17,7 @@ async function findAll({ status } = {}) {
   const { rows } = await pool.query(query, params);
   return rows;
 }
-
-/**
- * Get a single market by ID.
- */
+// Tìm bản ghi theo ID
 async function findById(id) {
   const query = 'SELECT * FROM markets WHERE id = $1';
   const { rows } = await pool.query(query, [id]);

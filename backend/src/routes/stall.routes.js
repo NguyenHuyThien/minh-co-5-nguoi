@@ -1,5 +1,5 @@
 // stall.routes.js
-// Express router for stall endpoints
+// Router xử lý các endpoint sạp
 
 const express = require('express');
 const { getStalls, getStallById } = require('../controllers/stall.controller');

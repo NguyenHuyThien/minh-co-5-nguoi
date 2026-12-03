@@ -1,5 +1,5 @@
 // area.routes.js
-// Express router for area endpoints
+// Router xử lý các endpoint khu vực
 
 const express = require('express');
 const { getAreasByMarket, getAreaById } = require('../controllers/area.controller');

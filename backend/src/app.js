@@ -1,5 +1,5 @@
 // app.js
-// Main Express application setup
+// Cấu hình chính của ứng dụng Express
 
 const express = require('express');
 const cors = require('cors');
@@ -13,25 +13,27 @@ const marketRoutes = require('./routes/market.routes');
 const areaRoutes = require('./routes/area.routes');
 const stallRoutes = require('./routes/stall.routes');
 const productRoutes = require('./routes/product.routes');
+const stallApplicationRoutes = require('./routes/stall-application.routes');
 const errorMiddleware = require('./middleware/error.middleware');
 
 const app = express();
 
-// Global middlewares
+// Middleware dùng chung cho toàn ứng dụng
 app.use(express.json());
 app.use(cors({ origin: config.CORS_ORIGIN }));
 app.use(helmet());
 app.use(morgan('dev'));
 
-// Register routes
+// Đăng ký các route của API
 app.use('/api/auth', authRoutes);
 app.use('/api/markets', marketRoutes);
 app.use('/api/areas', areaRoutes);
 app.use('/api/stalls', stallRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/products', productImageRoutes);
+app.use('/api/stall-applications', stallApplicationRoutes);
 
-// Root endpoint - API information
+// Endpoint gốc - thông tin API
 app.get('/', (req, res) => {
   res.status(200).json({
     status: 200,
@@ -42,7 +44,7 @@ app.get('/', (req, res) => {
   });
 });
 
-// Health check endpoint
+// Endpoint kiểm tra trạng thái hoạt động
 app.get('/health', (req, res) => {
   res.status(200).json({
     thanhCong: true,
@@ -53,7 +55,7 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Centralized error handling
+// Xử lý lỗi tập trung
 app.use(errorMiddleware);
 
 module.exports = app;

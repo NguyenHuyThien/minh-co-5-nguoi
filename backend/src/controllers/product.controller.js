@@ -1,8 +1,7 @@
 // product.controller.js
-// Controller layer for products – receives request, calls service, returns response
+// Tầng controller cho sản phẩm – Nhận request, gọi service và trả response
 
 const productService = require('../services/product.service');
-
 // Xử lý request lấy danh sách sản phẩm
 async function getProducts(req, res, next) {
   try {
@@ -20,8 +19,7 @@ async function getProducts(req, res, next) {
     next(err);
   }
 }
-
-// Xử lý request lấy chi tiết một sản phẩm
+// Lấy chi tiết sản phẩm theo ID
 async function getProductById(req, res, next) {
   try {
     const product = await productService.getProductById(req.params.id);

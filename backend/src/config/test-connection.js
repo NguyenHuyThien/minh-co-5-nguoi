@@ -1,9 +1,11 @@
 const { testConnection, closePool } = require('./database');
 
+// Loại bỏ chuỗi kết nối nhạy cảm khỏi thông báo lỗi
 function sanitize(message) {
   return String(message).replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted connection string]');
 }
 
+// Chạy quy trình chính của module
 async function main() {
   try {
     await testConnection();

@@ -1,12 +1,13 @@
 // error.middleware.js
-// Centralized error handling middleware
+// Middleware xử lý lỗi tập trung
 
+// Xử lý lỗi tập trung và trả response thống nhất
 module.exports = (err, req, res, next) => {
-  // Default status and message
+  // Mã trạng thái và thông báo mặc định
   const status = err.status || 500;
   const message = err.message || 'Internal Server Error';
 
-  // In production, avoid leaking stack traces
+  // Không trả stack trace khi chạy production
   const response = {
     error: message,
   };

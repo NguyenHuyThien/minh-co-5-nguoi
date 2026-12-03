@@ -1,11 +1,8 @@
 // stall.repository.js
-// Repository layer for stalls – PostgreSQL queries via pg pool
+// Tầng repository cho bảng stalls – PostgreSQL queries via pg pool
 
 const { pool } = require('../config/database');
-
-/**
- * Get stalls with optional filters: marketId, areaId, status.
- */
+// Truy vấn danh sách bản ghi theo bộ lọc
 async function findAll({ marketId, areaId, status } = {}) {
   let query = `
     SELECT s.*, u.full_name AS owner_name
@@ -39,10 +36,7 @@ async function findAll({ marketId, areaId, status } = {}) {
   const { rows } = await pool.query(query, params);
   return rows;
 }
-
-/**
- * Get a single stall by ID with owner info.
- */
+// Tìm bản ghi theo ID
 async function findById(id) {
   const query = `
     SELECT s.*, u.full_name AS owner_name

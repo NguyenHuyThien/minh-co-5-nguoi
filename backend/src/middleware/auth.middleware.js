@@ -1,8 +1,9 @@
 // auth.middleware.js
-// JWT authentication middleware
+// Middleware xác thực JWT
 
 const { verifyToken } = require('../utils/jwt');
 
+// Xác thực JWT và gắn thông tin người dùng vào request
 module.exports = async function (req, res, next) {
   try {
     const authHeader = req.headers.authorization;
@@ -13,7 +14,7 @@ module.exports = async function (req, res, next) {
     }
     const token = authHeader.split(' ')[1];
     const payload = verifyToken(token);
-    // Attach user info to request for downstream handlers
+    // Gắn thông tin người dùng vào request cho các tầng sau
     req.user = { id: payload.id, role: payload.role };
     next();
   } catch (error) {

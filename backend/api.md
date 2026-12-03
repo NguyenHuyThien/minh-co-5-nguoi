@@ -321,6 +321,66 @@ Upload ảnh sản phẩm (đã triển khai trước đó).
 
 ---
 
+## 5. STALL APPLICATIONS – Đăng ký và xét duyệt mở sạp
+
+Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
+
+### POST /api/stall-applications
+Merchant gửi đơn đăng ký mở sạp. `applicant_id` luôn lấy từ JWT, không lấy từ body.
+
+**Request Body:**
+```json
+{
+  "marketId": "uuid",
+  "areaId": "uuid",
+  "requestedStallName": "Sạp trái cây tươi",
+  "businessDescription": "Kinh doanh trái cây",
+  "contactPhone": "0900000001"
+}
+```
+
+**Response (201):** `{ "data": { "id": "uuid", "status": "pending", "market_name": "...", "area_name": "..." } }`
+
+**Lỗi:** 400 (validation), 401 (thiếu/sai JWT), 403 (không phải merchant), 404 (chợ/khu vực không tồn tại), 409 (đơn pending/approved trùng tại cùng chợ + khu vực).
+
+### GET /api/stall-applications/mine
+Merchant xem danh sách đơn của mình. Query: `status`, `marketId`, `areaId`, `page`, `limit`.
+
+**Response (200):**
+```json
+{
+  "data": [{ "id": "uuid", "status": "pending", "market_name": "Chợ Bến Thành" }],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+### GET /api/stall-applications/mine/:id
+Merchant xem chi tiết một đơn của mình. Trả 404 nếu đơn thuộc người khác.
+
+### GET /api/stall-applications
+Admin xem danh sách tất cả đơn. Query: `status=pending|approved|rejected`, `marketId`, `areaId`, `page`, `limit`.
+
+### GET /api/stall-applications/:id
+Admin xem chi tiết một đơn.
+
+### PATCH /api/stall-applications/:id/approve
+Admin duyệt đơn. Trong một transaction: khóa đơn, kiểm tra trạng thái `pending`, tạo sạp `approved` với mã sạp duy nhất trong chợ, cập nhật `status=approved` và `reviewed_at`.
+
+**Request Body:** không bắt buộc.
+
+**Response (200):** `{ "data": { "id": "uuid", "status": "approved", "reviewed_at": "..." } }`
+
+**Lỗi:** 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý hoặc đã có sạp duyệt trùng).
+
+### PATCH /api/stall-applications/:id/reject
+Admin từ chối đơn đang chờ xử lý.
+
+**Request Body:** `{ "reason": "Không đúng quy định" }`
+
+**Response (200):** `{ "data": { "id": "uuid", "status": "rejected", "admin_note": "Không đúng quy định", "reviewed_at": "..." } }`
+
+---
+
 ## Quy tắc chung
 - Dữ liệu trao đổi sử dụng JSON.
 - API cần xác thực JWT (trừ các endpoint công khai đọc dữ liệu).

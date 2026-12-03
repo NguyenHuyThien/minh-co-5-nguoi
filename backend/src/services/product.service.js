@@ -1,9 +1,8 @@
 // product.service.js
-// Service layer for product business logic
+// Tầng service chứa nghiệp vụ sản phẩm
 
 const productRepository = require('../repositories/product.repository');
-
-// Lấy danh sách sản phẩm với bộ lọc, tìm kiếm và phân trang
+// Lấy danh sách sản phẩm có phân trang và bộ lọc
 async function getAllProducts({ stallId, marketId, areaId, search, page, limit } = {}) {
   const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
@@ -27,8 +26,7 @@ async function getAllProducts({ stallId, marketId, areaId, search, page, limit }
     },
   };
 }
-
-// Lấy chi tiết sản phẩm theo ID, trả lỗi 404 nếu không tìm thấy
+// Lấy chi tiết sản phẩm theo ID
 async function getProductById(id) {
   const product = await productRepository.findById(id);
   if (!product) {

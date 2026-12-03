@@ -1,11 +1,8 @@
 // query.validator.js
-// Validation middleware for query parameters: ID, pagination, filters
+// Middleware kiểm tra tham số ID, phân trang và bộ lọc
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Validate that req.params.id is a valid UUID.
- */
+// Kiểm tra tham số id trên URL có đúng định dạng UUID
 function validateIdParam(req, res, next) {
   const { id } = req.params;
   if (!id || !UUID_REGEX.test(id)) {
@@ -15,10 +12,7 @@ function validateIdParam(req, res, next) {
   }
   next();
 }
-
-/**
- * Validate that req.params.marketId is a valid UUID.
- */
+// Kiểm tra tham số marketId trên URL có đúng định dạng UUID
 function validateMarketIdParam(req, res, next) {
   const { marketId } = req.params;
   if (!marketId || !UUID_REGEX.test(marketId)) {
@@ -28,11 +22,7 @@ function validateMarketIdParam(req, res, next) {
   }
   next();
 }
-
-/**
- * Validate optional UUID query parameters.
- * Accepts an array of query param names to check.
- */
+// Kiểm tra các tham số query có đúng định dạng UUID
 function validateUuidQueryParams(paramNames) {
   return function (req, res, next) {
     for (const name of paramNames) {
@@ -46,11 +36,7 @@ function validateUuidQueryParams(paramNames) {
     next();
   };
 }
-
-/**
- * Validate pagination query params (page, limit).
- * Coerces to integers, sets defaults.
- */
+// Kiểm tra và chuẩn hóa tham số phân trang page và limit
 function validatePagination(req, res, next) {
   const { page, limit } = req.query;
 

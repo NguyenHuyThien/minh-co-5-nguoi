@@ -1,5 +1,5 @@
 // product.routes.js
-// Express router for product endpoints
+// Router xử lý các endpoint sản phẩm
 
 const express = require('express');
 const { getProducts, getProductById } = require('../controllers/product.controller');

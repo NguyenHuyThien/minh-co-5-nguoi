@@ -1,14 +1,12 @@
 // stall.service.js
-// Service layer for stall business logic
+// Tầng service chứa nghiệp vụ sạp
 
 const stallRepository = require('../repositories/stall.repository');
-
-// Lấy danh sách sạp, hỗ trợ lọc theo chợ, khu vực và trạng thái
+// Lấy danh sách sạp theo bộ lọc
 async function getAllStalls({ marketId, areaId, status } = {}) {
   return await stallRepository.findAll({ marketId, areaId, status });
 }
-
-// Lấy chi tiết sạp theo ID, trả lỗi 404 nếu không tìm thấy
+// Lấy chi tiết sạp theo ID
 async function getStallById(id) {
   const stall = await stallRepository.findById(id);
   if (!stall) {

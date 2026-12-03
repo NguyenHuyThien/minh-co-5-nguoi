@@ -24,6 +24,7 @@ const DATABASE_REQUIRED_VARS = ['DATABASE_URL'];
 const JWT_REQUIRED_VARS = ['JWT_SECRET', 'JWT_EXPIRES_IN'];
 const STORAGE_REQUIRED_VARS = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY'];
 
+// Kiểm tra và chuyển đổi PORT thành số nguyên hợp lệ
 function parsePort(rawPort) {
   if (rawPort === undefined || String(rawPort).trim() === '') {
     return 3000;
@@ -44,6 +45,7 @@ function parsePort(rawPort) {
   return port;
 }
 
+// Kiểm tra chuỗi kết nối có phải PostgreSQL hợp lệ hay không
 function isPostgresUrl(value) {
   try {
     const parsed = new URL(value);
@@ -53,6 +55,7 @@ function isPostgresUrl(value) {
   }
 }
 
+// Kiểm tra URL có dùng giao thức http hoặc https hay không
 function isHttpUrl(value) {
   try {
     const parsed = new URL(value);
@@ -74,6 +77,7 @@ const config = {
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
 };
 
+// Liệt kê các biến môi trường bắt buộc chưa được khai báo
 function getMissingVariables(names) {
   return names.filter((name) => {
     const value = process.env[name];
@@ -81,6 +85,7 @@ function getMissingVariables(names) {
   });
 }
 
+// Kiểm tra các biến môi trường bắt buộc trước khi sử dụng
 function assertRequiredVariables(names = REQUIRED_APP_VARS) {
   const missing = getMissingVariables(names);
 

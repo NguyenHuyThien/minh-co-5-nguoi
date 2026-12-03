@@ -1,6 +1,7 @@
 // role.middleware.js
-// Middleware to enforce user role(s) for protected routes
+// Middleware kiểm tra role cho các route được bảo vệ
 
+// Kiểm tra role người dùng trước khi cho phép truy cập route
 module.exports = function (allowedRoles) {
   return function (req, res, next) {
     try {

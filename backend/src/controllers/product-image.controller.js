@@ -8,6 +8,7 @@ const MIME_TO_EXTENSION = {
   'image/webp': 'webp',
 };
 
+// Kiểm tra signature ảnh có khớp định dạng MIME hay không
 function hasValidImageSignature(buffer, mimeType) {
   if (mimeType === 'image/jpeg') {
     return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
@@ -21,11 +22,13 @@ function hasValidImageSignature(buffer, mimeType) {
   return false;
 }
 
+// Tạo URL công khai cho tệp trên Supabase Storage
 function getObjectUrl(objectPath) {
   const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
   return `${config.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/${config.STORAGE_BUCKET}/${encodedPath}`;
 }
 
+// Tải ảnh lên Supabase Storage
 async function uploadToStorage(objectPath, fileBuffer, mimeType) {
   const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
   const url = `${config.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${config.STORAGE_BUCKET}/${encodedPath}`;
@@ -49,6 +52,7 @@ async function uploadToStorage(objectPath, fileBuffer, mimeType) {
   }
 }
 
+// Xóa ảnh khỏi Supabase Storage
 async function removeFromStorage(objectPath) {
   const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
   const url = `${config.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${config.STORAGE_BUCKET}/${encodedPath}`;
@@ -61,6 +65,7 @@ async function removeFromStorage(objectPath) {
   });
 }
 
+// Xử lý request tải ảnh sản phẩm lên Storage
 async function uploadProductImage(req, res, next) {
   let uploadedPath;
 
