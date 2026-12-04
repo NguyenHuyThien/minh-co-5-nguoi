@@ -1,6 +1,5 @@
 package vn.edu.vhu.ltdd.marketadmin.api;
 
-import java.util.List;
 import java.util.Map;
 
 import okhttp3.RequestBody;
@@ -26,26 +25,26 @@ public interface ApiService {
     Call<ApiModels.ItemResponse<ApiModels.User>> getMe();
 
     // Markets
-
     @GET("markets")
     Call<ApiModels.ListResponse<ApiModels.Market>> getMarkets();
 
     // Areas
     @GET("markets/{marketId}/areas")
-    Call<List<ApiModels.Area>> getAreasByMarket(@Path("marketId") String marketId);
+    Call<ApiModels.ListResponse<ApiModels.Area>> getAreasByMarket(@Path("marketId") String marketId);
 
     // Stalls
     @GET("stalls")
     Call<ApiModels.ListResponse<ApiModels.Stall>> getStalls(
-            @Query("market_id") String marketId,
-            @Query("area_id") String areaId
+            @Query("marketId") String marketId,
+            @Query("areaId") String areaId,
+            @Query("status") String status
     );
 
     @GET("stalls/{id}")
-    Call<ApiModels.Stall> getStallById(@Path("id") String id);
+    Call<ApiModels.ItemResponse<ApiModels.Stall>> getStallById(@Path("id") String id);
 
     @PATCH("stalls/{id}/status")
-    Call<ApiModels.Stall> updateStallStatus(
+    Call<ApiModels.ItemResponse<ApiModels.Stall>> updateStallStatus(
             @Path("id") String id,
             @Body Map<String, String> body
     );
@@ -53,15 +52,19 @@ public interface ApiService {
     // Products
     @GET("products")
     Call<ApiModels.ListResponse<ApiModels.Product>> getProducts(
-            @Query("stall_id") String stallId,
-            @Query("status") String status
+            @Query("stallId") String stallId,
+            @Query("marketId") String marketId,
+            @Query("areaId") String areaId,
+            @Query("search") String search,
+            @Query("page") Integer page,
+            @Query("limit") Integer limit
     );
 
     @GET("products/{id}")
-    Call<ApiModels.Product> getProductById(@Path("id") String id);
+    Call<ApiModels.ItemResponse<ApiModels.Product>> getProductById(@Path("id") String id);
 
     @PATCH("products/{id}/status")
-    Call<ApiModels.Product> updateProductStatus(
+    Call<ApiModels.ItemResponse<ApiModels.Product>> updateProductStatus(
             @Path("id") String id,
             @Body Map<String, String> body
     );

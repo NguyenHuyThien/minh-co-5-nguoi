@@ -1,11 +1,16 @@
 package vn.edu.vhu.ltdd.marketadmin.model;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+
+import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
 
 public class MarketRepository {
     public static final List<SapHang> dsSap = new ArrayList<>();
     public static final List<TieuThuong> dsTieuThuong = new ArrayList<>();
+    private static final Map<String, String> areaNameMap = new HashMap<>();
     private static boolean daKhoiTao = false;
 
     public static void khoiTaoDuLieu() {
@@ -14,6 +19,27 @@ public class MarketRepository {
 
         dsSap.clear();
         dsTieuThuong.clear();
+    }
+
+    public static void capNhatDanhSachKhuVuc(List<ApiModels.Area> areas) {
+        areaNameMap.clear();
+        if (areas == null) return;
+        for (ApiModels.Area area : areas) {
+            if (area != null && area.id != null && !area.id.trim().isEmpty()
+                    && area.name != null && !area.name.trim().isEmpty()) {
+                areaNameMap.put(area.id.trim(), area.name.trim());
+            }
+        }
+    }
+
+    public static String layTenKhuVuc(String areaId) {
+        if (areaId != null && !areaId.trim().isEmpty()) {
+            String mapped = areaNameMap.get(areaId.trim());
+            if (mapped != null && !mapped.isEmpty()) {
+                return mapped;
+            }
+        }
+        return chuanHoaTenKhuVuc(areaId);
     }
 
     public static List<SapHang> laySapCuaTieuThuong(String maTT) {
@@ -71,6 +97,7 @@ public class MarketRepository {
         sap.trangThai = (sap.maTT != null && !sap.maTT.isEmpty()) ? 2 : 0;
         sap.lyDo = "";
     }
+
     public interface OnMarketChangeListener {
         void onMarketChanged(String marketId, String marketName);
     }
@@ -100,6 +127,7 @@ public class MarketRepository {
     public static void removeMarketChangeListener(OnMarketChangeListener listener) {
         listeners.remove(listener);
     }
+
     public static String chuanHoaTenKhuVuc(String khuVuc) {
         if (khuVuc == null || khuVuc.trim().isEmpty()) {
             return "Tất cả";

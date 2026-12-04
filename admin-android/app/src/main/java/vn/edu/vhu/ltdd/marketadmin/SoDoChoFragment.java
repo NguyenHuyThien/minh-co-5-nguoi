@@ -18,28 +18,31 @@ import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.cardview.widget.CardView;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
+
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-import vn.edu.vhu.ltdd.marketadmin.adapter.SapHangAdapter;
-import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
-import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
-
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
+import vn.edu.vhu.ltdd.marketadmin.adapter.SapHangAdapter;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
+import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
+import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
+
 public class SoDoChoFragment extends Fragment {
 
     private RecyclerView rvSoDoCho;
@@ -74,7 +77,7 @@ public class SoDoChoFragment extends Fragment {
         tvKhongCoKetQua = view.findViewById(R.id.tvKhongCoKetQua);
 
         rvSoDoCho.setLayoutManager(new LinearLayoutManager(getContext()));
-        adapter = new SapHangAdapter(MarketRepository.dsSap, this::hienDialogChiTietSap);
+        adapter = new SapHangAdapter(new ArrayList<>(), this::hienDialogChiTietSap);
         rvSoDoCho.setAdapter(adapter);
 
         cardStatDaThue.setOnClickListener(v -> chonBoLocTrangThai(2));
@@ -176,8 +179,8 @@ public class SoDoChoFragment extends Fragment {
                 return;
             }
             for (SapHang s : MarketRepository.dsSap) {
-                if (s.maSap.equalsIgnoreCase(maSap)) {
-                    etMaSap.setError("Mã sạp " + maSap + " đã tồn tại");
+                if (s.maSap != null && s.maSap.equalsIgnoreCase(maSap)) {
+                    etMaSap.setError("Mã sạp " + maSap + " đã tồn tại trong chợ này");
                     return;
                 }
             }
@@ -322,7 +325,8 @@ public class SoDoChoFragment extends Fragment {
         for (SapHang sap : MarketRepository.dsSap) {
             int trangThaiHienThi = (sap.trangThai == -1) ? 0 : sap.trangThai;
 
-            boolean khopKhuVuc = khuVucHienTai.equals("Tất cả") || sap.khuVuc.equals(khuVucHienTai);
+            boolean khopKhuVuc = khuVucHienTai.equals("Tất cả")
+                    || boDauTiengViet(sap.khuVuc).contains(boDauTiengViet(khuVucHienTai));
             boolean khopTuKhoa = tuKhoaHienTai.isEmpty()
                     || boDauTiengViet(sap.maSap).contains(tuKhoaHienTai)
                     || boDauTiengViet(sap.tenTieuThuong).contains(tuKhoaHienTai)
@@ -367,6 +371,7 @@ public class SoDoChoFragment extends Fragment {
                 .replace('Đ', 'D')
                 .toLowerCase();
     }
+
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuSapTheoCho(marketId);
 
@@ -391,7 +396,31 @@ public class SoDoChoFragment extends Fragment {
             return;
         }
 
-        ApiClient.get(getContext()).getStalls(marketId, null).enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
+        String targetMarketId = marketId.trim();
+
+        ApiClient.get(getContext()).getAreasByMarket(targetMarketId).enqueue(new Callback<ApiModels.ListResponse<ApiModels.Area>>() {
+            @Override
+            public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Area>> call,
+                                   @NonNull Response<ApiModels.ListResponse<ApiModels.Area>> response) {
+                if (!isAdded()) return;
+                if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                    MarketRepository.capNhatDanhSachKhuVuc(response.body().data);
+                }
+                taiDanhSachSap(targetMarketId);
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Area>> call, @NonNull Throwable t) {
+                if (!isAdded()) return;
+                taiDanhSachSap(targetMarketId);
+            }
+        });
+    }
+
+    private void taiDanhSachSap(String targetMarketId) {
+        if (getContext() == null) return;
+
+        ApiClient.get(getContext()).getStalls(targetMarketId, null, null).enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
             @Override
             public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                    @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {
@@ -399,11 +428,13 @@ public class SoDoChoFragment extends Fragment {
 
                 if (response.isSuccessful() && response.body() != null && response.body().data != null) {
                     for (ApiModels.Stall st : response.body().data) {
+                        String itemMarketId = st.marketId != null ? st.marketId.trim() : "";
+                        if (!targetMarketId.equals(itemMarketId)) {
+                            continue;
+                        }
                         int trangThaiSo = quyDoiTrangThaiSap(st.status);
                         String maSap = (st.stallCode != null && !st.stallCode.isEmpty()) ? st.stallCode : st.id;
-                        String khuVuc = MarketRepository.chuanHoaTenKhuVuc(
-                                st.areaId != null ? st.areaId : "Tất cả"
-                        );
+                        String khuVuc = MarketRepository.layTenKhuVuc(st.areaId);
                         MarketRepository.dsSap.add(new SapHang(
                                 maSap,
                                 khuVuc,

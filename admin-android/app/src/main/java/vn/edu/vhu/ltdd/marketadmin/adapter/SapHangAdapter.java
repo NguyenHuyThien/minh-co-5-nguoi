@@ -72,23 +72,19 @@ public class SapHangAdapter extends RecyclerView.Adapter<SapHangAdapter.SapViewH
             holder.cardTrangThaiBadge.setCardBackgroundColor(Color.parseColor("#E2E8F0"));
         }
 
-        switch (sap.khuVuc) {
-            case "Rau củ":
-                holder.tvEmojiKhuVuc.setText("🥬");
-                holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#DCFCE7"));
-                break;
-            case "Thịt cá":
-                holder.tvEmojiKhuVuc.setText("🥩");
-                holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#FEE2E2"));
-                break;
-            case "Đồ khô":
-                holder.tvEmojiKhuVuc.setText("🥜");
-                holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#FEF3C7"));
-                break;
-            default:
-                holder.tvEmojiKhuVuc.setText("🍳");
-                holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#E0E7FF"));
-                break;
+        String khuLower = (sap.khuVuc != null) ? sap.khuVuc.toLowerCase() : "";
+        if (khuLower.contains("rau")) {
+            holder.tvEmojiKhuVuc.setText("🥬");
+            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#DCFCE7"));
+        } else if (khuLower.contains("thịt") || khuLower.contains("cá") || khuLower.contains("thực phẩm")) {
+            holder.tvEmojiKhuVuc.setText("🥩");
+            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#FEE2E2"));
+        } else if (khuLower.contains("khô")) {
+            holder.tvEmojiKhuVuc.setText("🥜");
+            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#FEF3C7"));
+        } else {
+            holder.tvEmojiKhuVuc.setText("🍳");
+            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#E0E7FF"));
         }
 
         holder.itemView.setOnClickListener(v -> listener.onSapClick(sap));
