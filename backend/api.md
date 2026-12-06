@@ -313,11 +313,165 @@ Lấy chi tiết một sản phẩm.
 **Response (404):** `{ "error": "Product not found" }`
 
 ### PUT /api/products/:id/image
-Upload ảnh sản phẩm (đã triển khai trước đó).
+Upload ảnh sản phẩm lên Supabase Storage.
 
 - **Headers:** `Authorization: Bearer <jwt>`, `Content-Type: image/jpeg | image/png | image/webp`
 - **Body:** dữ liệu ảnh binary (tối đa 5 MB)
-- **Quyền:** admin hoặc chủ sạp sở hữu sản phẩm
+- **Quyền:** `admin` hoặc `merchant` đang `active` sở hữu sạp chứa sản phẩm (`users.id → stalls.owner_id → products.stall_id`)
+- **Response (200):**
+```json
+{
+  "message": "Tải ảnh sản phẩm thành công",
+  "product_id": "uuid",
+  "image_url": "https://..."
+}
+```
+- **Mã lỗi HTTP:** `400` (ID hoặc chữ ký ảnh không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải admin hoặc không sở hữu sản phẩm, hoặc tài khoản bị khóa), `404` (không tìm thấy sản phẩm), `415` (sai Content-Type), `502` (lỗi Storage).
+
+### POST /api/products
+Tiểu thương thêm sản phẩm mới vào sạp đã được duyệt (`approved`) và thuộc chợ đang hoạt động (`active`) do mình sở hữu. Trạng thái mặc định khi tạo là `pending`.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu `stallId`)
+- **Request Body:**
+```json
+{
+  "stallId": "uuid",
+  "name": "Rau muống",
+  "description": "Rau muống tươi",
+  "price": 15000,
+  "unit": "bó",
+  "stockQuantity": 50
+}
+```
+- **Lưu ý:** Không chấp nhận `owner_id`, `status`, `id`, `created_at`, `updated_at`, `is_in_stock`, `image_url` từ client.
+- **Response (201):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "stall_id": "uuid",
+    "name": "Rau muống",
+    "description": "Rau muống tươi",
+    "price": "15000.00",
+    "unit": "bó",
+    "image_url": null,
+    "stock_quantity": 50,
+    "is_in_stock": true,
+    "status": "pending",
+    "stall_name": "Sạp rau xanh",
+    "stall_code": "A01",
+    "stall_status": "approved",
+    "market_id": "uuid",
+    "market_name": "Chợ Bến Thành",
+    "market_status": "active",
+    "area_id": "uuid",
+    "area_name": "Khu rau củ",
+    "created_at": "...",
+    "updated_at": "..."
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (dữ liệu không hợp lệ hoặc gửi trường hệ thống/định danh), `401` (thiếu/sai JWT), `403` (không phải merchant, tài khoản khóa, không sở hữu sạp, sạp chưa duyệt hoặc chợ ngừng hoạt động), `404` (không tìm thấy sạp), `500` (lỗi hệ thống).
+
+### GET /api/products/mine
+Tiểu thương xem danh sách sản phẩm thuộc tất cả các sạp do mình sở hữu.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`)
+- **Query Parameters:**
+| Param | Type | Mô tả |
+|---|---|---|
+| stallId | UUID | Lọc theo một sạp cụ thể thuộc sở hữu |
+| status | string | Lọc theo trạng thái: `pending`, `approved`, `hidden`, `rejected` |
+| search | string | Tìm kiếm theo tên sản phẩm (ILIKE) |
+| page | integer | Trang (mặc định: 1) |
+| limit | integer | Số bản ghi mỗi trang (mặc định: 20, tối đa: 100) |
+- **Response (200):**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "stall_id": "uuid",
+      "name": "Rau muống",
+      "price": "15000.00",
+      "unit": "bó",
+      "stock_quantity": 50,
+      "is_in_stock": true,
+      "status": "pending",
+      "stall_name": "Sạp rau xanh",
+      "stall_code": "A01",
+      "stall_status": "approved",
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "area_id": "uuid",
+      "area_name": "Khu rau củ"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (query tham số không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc tài khoản bị khóa), `500` (lỗi hệ thống).
+
+### GET /api/products/mine/:id
+Tiểu thương xem chi tiết một sản phẩm thuộc sạp mình sở hữu.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Response (200):** `{ "data": { "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (ID không đúng định dạng UUID), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc sản phẩm thuộc merchant khác), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
+
+### PATCH /api/products/:id
+Tiểu thương cập nhật thông tin cơ bản và tồn kho cho sản phẩm thuộc sạp mình sở hữu. Trigger database tự động đồng bộ `is_in_stock` theo `stock_quantity`.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Request Body (ít nhất 1 trường):**
+```json
+{
+  "name": "Rau muống sạch",
+  "description": "Rau muống hữu cơ",
+  "unit": "bó",
+  "stock_quantity": 30
+}
+```
+- **Lưu ý:** Có thể dùng `stockQuantity` hoặc `stock_quantity`. Không cho cập nhật `price`, `stall_id`, `status` hoặc các trường hệ thống tại endpoint này.
+- **Response (200):** `{ "data": { "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (dữ liệu không hợp lệ hoặc gửi `price`/`stall_id`/`status`/trường hệ thống), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc không sở hữu sản phẩm), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
+
+### PATCH /api/products/:id/price
+Tiểu thương cập nhật giá sản phẩm trong transaction. Trigger database (`trg_record_product_price_change`) tự động ghi `price_history` khi giá thay đổi; backend không insert thủ công.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Request Body:**
+```json
+{
+  "price": 20000
+}
+```
+- **Response (200):** `{ "data": { "id": "uuid", "price": "20000.00", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (giá âm hoặc không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc không sở hữu sản phẩm), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
+
+### PATCH /api/products/:id/status
+Tiểu thương cập nhật trạng thái sản phẩm hợp lệ (hiện cho phép chuyển `approved` → `hidden`). Chặn tự duyệt (`pending`/`rejected` → `approved`) và chặn tự từ chối (`rejected`). Chưa mở chuyển đổi `hidden` → `approved`/`pending` do chưa chốt quy tắc hiển thị lại.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Request Body:**
+```json
+{
+  "status": "hidden"
+}
+```
+- **Response (200):** `{ "data": { "id": "uuid", "status": "hidden", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (trạng thái không thuộc enum hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant, không sở hữu sản phẩm, hoặc cố tự chuyển sang `approved`/`rejected`), `404` (không tìm thấy sản phẩm), `409` (chuyển đổi trạng thái không hợp lệ hoặc chưa được xác nhận nghiệp vụ), `500` (lỗi hệ thống).
 
 ---
 

@@ -2,7 +2,8 @@
 // Tầng controller cho sản phẩm – Nhận request, gọi service và trả response
 
 const productService = require('../services/product.service');
-// Xử lý request lấy danh sách sản phẩm
+
+// Xử lý request lấy danh sách sản phẩm công khai
 async function getProducts(req, res, next) {
   try {
     const { stallId, marketId, areaId, search, page, limit } = req.query;
@@ -19,7 +20,8 @@ async function getProducts(req, res, next) {
     next(err);
   }
 }
-// Lấy chi tiết sản phẩm theo ID
+
+// Xử lý request lấy chi tiết sản phẩm công khai theo ID
 async function getProductById(req, res, next) {
   try {
     const product = await productService.getProductById(req.params.id);
@@ -29,4 +31,88 @@ async function getProductById(req, res, next) {
   }
 }
 
-module.exports = { getProducts, getProductById };
+// Xử lý request tiểu thương thêm sản phẩm mới vào sạp của mình
+async function createProduct(req, res, next) {
+  try {
+    const product = await productService.createProduct(req.user.id, req.body);
+    res.status(201).json({ data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request tiểu thương lấy danh sách sản phẩm thuộc các sạp mình sở hữu
+async function getMyProducts(req, res, next) {
+  try {
+    const { stallId, status, search, page, limit } = req.query;
+    const result = await productService.getMyProducts(req.user.id, {
+      stallId,
+      status,
+      search,
+      page,
+      limit,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request tiểu thương xem chi tiết sản phẩm thuộc sạp mình sở hữu
+async function getMyProductById(req, res, next) {
+  try {
+    const product = await productService.getMyProductById(req.user.id, req.params.id);
+    res.json({ data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request tiểu thương cập nhật thông tin cơ bản và tồn kho sản phẩm
+async function updateProduct(req, res, next) {
+  try {
+    const product = await productService.updateProduct(req.user.id, req.params.id, req.body);
+    res.json({ data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request tiểu thương cập nhật giá sản phẩm
+async function updateProductPrice(req, res, next) {
+  try {
+    const product = await productService.updateProductPrice(
+      req.user.id,
+      req.params.id,
+      req.body.price
+    );
+    res.json({ data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request tiểu thương cập nhật trạng thái sản phẩm
+async function updateProductStatus(req, res, next) {
+  try {
+    const product = await productService.updateProductStatus(
+      req.user.id,
+      req.params.id,
+      req.body.status
+    );
+    res.json({ data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  getProducts,
+  getProductById,
+  createProduct,
+  getMyProducts,
+  getMyProductById,
+  updateProduct,
+  updateProductPrice,
+  updateProductStatus,
+};

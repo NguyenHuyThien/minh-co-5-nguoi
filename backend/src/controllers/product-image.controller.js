@@ -1,6 +1,8 @@
 const { randomUUID } = require('crypto');
 const { pool } = require('../config/database');
 const { config } = require('../config/env');
+const authRepository = require('../repositories/auth.repository');
+const { USER_ROLES } = require('../constants/roles');
 
 const MIME_TO_EXTENSION = {
   'image/jpeg': 'jpg',
@@ -94,6 +96,15 @@ async function uploadProductImage(req, res, next) {
       return res.status(400).json({ error: 'Nội dung tệp không khớp định dạng ảnh' });
     }
 
+    const currentUser = await authRepository.findById(req.user.id);
+    if (
+      !currentUser ||
+      currentUser.status !== 'active' ||
+      (currentUser.role !== USER_ROLES.ADMIN && currentUser.role !== USER_ROLES.MERCHANT)
+    ) {
+      return res.status(403).json({ error: 'Bạn không có quyền cập nhật ảnh sản phẩm này' });
+    }
+
     const productResult = await pool.query(
       `SELECT p.id, s.owner_id
        FROM products p
@@ -107,8 +118,11 @@ async function uploadProductImage(req, res, next) {
     }
 
     const product = productResult.rows[0];
-    const isAdmin = req.user.role === 'admin';
-    const isOwner = product.owner_id && product.owner_id === req.user.id;
+    const isAdmin = currentUser.role === USER_ROLES.ADMIN;
+    const isOwner =
+      currentUser.role === USER_ROLES.MERCHANT &&
+      product.owner_id &&
+      product.owner_id === currentUser.id;
 
     if (!isAdmin && !isOwner) {
       return res.status(403).json({ error: 'Bạn không có quyền cập nhật ảnh sản phẩm này' });
