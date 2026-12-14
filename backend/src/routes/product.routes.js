@@ -3,6 +3,10 @@
 
 const express = require('express');
 const {
+  getAdminProducts,
+  getAdminProductById,
+  approveProduct,
+  rejectProduct,
   getProducts,
   getProductById,
   createProduct,
@@ -23,6 +27,7 @@ const {
 const {
   validateCreateProduct,
   validateMyProductsQuery,
+  validateReviewProductBody,
   validateUpdateProduct,
   validateUpdateProductPrice,
   validateUpdateProductStatus,
@@ -56,6 +61,26 @@ router.get(
   roleMiddleware([USER_ROLES.MERCHANT]),
   validateIdParam,
   getMyProductById
+);
+
+// GET /api/products/admin - Admin lấy danh sách sản phẩm mọi trạng thái (lọc status=pending để xem hàng chờ duyệt)
+router.get(
+  '/admin',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateUuidQueryParams(['stallId', 'marketId', 'areaId']),
+  validateMyProductsQuery,
+  validatePagination,
+  getAdminProducts
+);
+
+// GET /api/products/admin/:id - Admin xem chi tiết sản phẩm ở mọi trạng thái
+router.get(
+  '/admin/:id',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  getAdminProductById
 );
 
 // GET /api/products/:id - Lấy chi tiết sản phẩm công khai theo ID
@@ -98,6 +123,26 @@ router.patch(
   validateIdParam,
   validateUpdateProductStatus,
   updateProductStatus
+);
+
+// PATCH /api/products/:id/approve - Admin duyệt sản phẩm (pending -> approved)
+router.patch(
+  '/:id/approve',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateReviewProductBody,
+  approveProduct
+);
+
+// PATCH /api/products/:id/reject - Admin từ chối sản phẩm (pending -> rejected)
+router.patch(
+  '/:id/reject',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateReviewProductBody,
+  rejectProduct
 );
 
 module.exports = router;

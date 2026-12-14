@@ -20,6 +20,13 @@ const PRODUCT_DETAIL_SELECT = `
   LEFT JOIN market_areas ma ON ma.id = s.area_id AND ma.market_id = s.market_id
 `;
 
+// Điều kiện hiển thị công khai: sản phẩm approved, sạp approved, chợ active (dùng chung cho danh sách, đếm và chi tiết)
+const PUBLIC_VISIBILITY_CONDITIONS = [
+  "p.status = 'approved'",
+  "s.status = 'approved'",
+  "m.status = 'active'",
+];
+
 const ALLOWED_UPDATE_COLUMNS = ['name', 'description', 'unit', 'stock_quantity'];
 
 // Chạy các thao tác cơ sở dữ liệu trong một transaction và tự rollback nếu lỗi
@@ -45,8 +52,8 @@ async function withTransaction(callback) {
 
 // Truy vấn danh sách sản phẩm công khai đã duyệt theo bộ lọc
 async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20 } = {}) {
-  // Chỉ trả sản phẩm đã được duyệt
-  const conditions = ["p.status = 'approved'"];
+  // Chỉ trả sản phẩm đã duyệt, thuộc sạp đã duyệt và chợ đang hoạt động
+  const conditions = [...PUBLIC_VISIBILITY_CONDITIONS];
   const params = [];
 
   if (stallId) {
@@ -78,6 +85,7 @@ async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20
     SELECT COUNT(*) AS total
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
+    JOIN markets m ON m.id = s.market_id
     ${whereClause}
   `;
   const countResult = await pool.query(countQuery, params);
@@ -94,6 +102,7 @@ async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20
     SELECT p.*, s.name AS stall_name, s.market_id, s.area_id
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
+    JOIN markets m ON m.id = s.market_id
     ${whereClause}
     ORDER BY p.created_at DESC
     LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}
@@ -107,13 +116,14 @@ async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20
   };
 }
 
-// Tìm bản ghi sản phẩm công khai theo ID
+// Tìm sản phẩm công khai theo ID (chỉ khi đủ điều kiện hiển thị công khai)
 async function findById(id) {
   const query = `
     SELECT p.*, s.name AS stall_name, s.market_id, s.area_id
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
-    WHERE p.id = $1
+    JOIN markets m ON m.id = s.market_id
+    WHERE p.id = $1 AND ${PUBLIC_VISIBILITY_CONDITIONS.join(' AND ')}
   `;
   const { rows } = await pool.query(query, [id]);
   return rows[0] || null;
@@ -207,11 +217,106 @@ async function findMine({ ownerId, stallId, status, search, page = 1, limit = 20
   };
 }
 
+// Truy vấn danh sách sản phẩm cho Admin (mọi trạng thái, có bộ lọc và phân trang)
+async function findAllForAdmin(
+  { status, stallId, marketId, areaId, search, page = 1, limit = 20 } = {},
+  db = pool
+) {
+  const conditions = [];
+  const params = [];
+
+  if (status) {
+    params.push(status);
+    conditions.push(`p.status = $${params.length}`);
+  }
+
+  if (stallId) {
+    params.push(stallId);
+    conditions.push(`p.stall_id = $${params.length}`);
+  }
+
+  if (marketId) {
+    params.push(marketId);
+    conditions.push(`s.market_id = $${params.length}`);
+  }
+
+  if (areaId) {
+    params.push(areaId);
+    conditions.push(`s.area_id = $${params.length}`);
+  }
+
+  if (search && String(search).trim() !== '') {
+    params.push(`%${String(search).trim()}%`);
+    conditions.push(`p.name ILIKE $${params.length}`);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const countQuery = `
+    SELECT COUNT(*)::int AS total
+    FROM products p
+    JOIN stalls s ON s.id = p.stall_id
+    ${whereClause}
+  `;
+  const countResult = await db.query(countQuery, params);
+  const total = countResult.rows[0].total;
+
+  const offset = (page - 1) * limit;
+  params.push(limit);
+  const limitPlaceholder = `$${params.length}`;
+  params.push(offset);
+  const offsetPlaceholder = `$${params.length}`;
+
+  const dataQuery = `
+    ${PRODUCT_DETAIL_SELECT}
+    ${whereClause}
+    ORDER BY p.created_at DESC
+    LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}
+  `;
+  const { rows } = await db.query(dataQuery, params);
+
+  return { rows, total };
+}
+
 // Tìm chi tiết sản phẩm kèm thông tin sạp, chợ và chủ sở hữu
 async function findDetailById(id, db = pool) {
   const query = `${PRODUCT_DETAIL_SELECT} WHERE p.id = $1`;
   const { rows } = await db.query(query, [id]);
   return rows[0] || null;
+}
+
+
+// Khóa chợ, sạp và sản phẩm để duyệt sản phẩm, theo thứ tự cố định chợ -> sạp -> sản phẩm
+// (cùng chiều từ cha xuống con cho mọi transaction liên quan, tránh deadlock).
+// Phải gọi bên trong transaction. Trả null nếu sản phẩm không tồn tại.
+// consistent = false nếu sạp/chợ của sản phẩm đã đổi giữa lúc đọc và lúc khóa.
+async function lockProductHierarchyForUpdate(productId, db) {
+  // Đọc không khóa để biết chợ và sạp cần khóa
+  const ref = await db.query(
+    `SELECT p.stall_id, s.market_id
+     FROM products p
+     JOIN stalls s ON s.id = p.stall_id
+     WHERE p.id = $1`,
+    [productId]
+  );
+  if (ref.rows.length === 0) {
+    return null;
+  }
+  const { stall_id: stallId, market_id: marketId } = ref.rows[0];
+
+  // 1) Chợ: khóa chia sẻ, giữ cho trạng thái chợ không đổi đến khi transaction kết thúc
+  await db.query('SELECT id FROM markets WHERE id = $1 FOR SHARE', [marketId]);
+  // 2) Sạp: khóa ghi, chờ Admin khác đang đổi trạng thái sạp (khóa/mở khóa) hoàn tất
+  await db.query('SELECT id FROM stalls WHERE id = $1 FOR UPDATE', [stallId]);
+  // 3) Sản phẩm: khóa ghi, đọc lại dữ liệu mới nhất sau khi đã giữ khóa chợ và sạp
+  const { rows } = await db.query(`${PRODUCT_DETAIL_SELECT} WHERE p.id = $1 FOR UPDATE OF p`, [productId]);
+  const product = rows[0];
+  if (!product) {
+    return null;
+  }
+
+  const consistent = product.stall_id === stallId && product.market_id === marketId;
+  return { product, consistent };
 }
 
 // Tìm và khóa dòng sản phẩm trong transaction để cập nhật an toàn
@@ -283,8 +388,10 @@ module.exports = {
   findStallWithMarketById,
   createProduct,
   findMine,
+  findAllForAdmin,
   findDetailById,
   findDetailByIdForUpdate,
+  lockProductHierarchyForUpdate,
   updateProductFields,
   updateProductPrice,
   updateProductStatus,

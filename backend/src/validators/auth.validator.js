@@ -1,6 +1,13 @@
 // auth.validator.js
 // Middleware kiểm tra dữ liệu đầu vào cho API xác thực
 
+// Cắt khoảng trắng đầu/cuối email, tuyệt đối không đổi chữ hoa/thường
+function trimEmail(body) {
+  if (body && typeof body.email === 'string') {
+    body.email = body.email.trim();
+  }
+}
+
 // Kiểm tra định dạng email hợp lệ
 function validateEmail(email) {
   const re = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -9,6 +16,7 @@ function validateEmail(email) {
 
 // Kiểm tra dữ liệu đăng ký tài khoản
 function validateRegister(req, res, next) {
+  trimEmail(req.body);
   const { email, password, role, full_name } = req.body;
   const errors = [];
 
@@ -34,6 +42,7 @@ function validateRegister(req, res, next) {
 
 // Kiểm tra dữ liệu đăng nhập
 function validateLogin(req, res, next) {
+  trimEmail(req.body);
   const { email, password } = req.body;
   const errors = [];
   if (!email) errors.push('Email is required');

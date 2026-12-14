@@ -15,8 +15,14 @@ const stallRoutes = require('./routes/stall.routes');
 const productRoutes = require('./routes/product.routes');
 const stallApplicationRoutes = require('./routes/stall-application.routes');
 const errorMiddleware = require('./middleware/error.middleware');
+const notFoundMiddleware = require('./middleware/not-found.middleware');
 
 const app = express();
+
+// Tin proxy phía trước (Render) để req.ip là IP thật của client, cần cho rate limit
+if (config.TRUST_PROXY !== false) {
+  app.set('trust proxy', config.TRUST_PROXY);
+}
 
 // Middleware dùng chung cho toàn ứng dụng
 app.use(express.json());
@@ -54,6 +60,9 @@ app.get('/health', (req, res) => {
     }
   });
 });
+
+// Route không tồn tại
+app.use(notFoundMiddleware);
 
 // Xử lý lỗi tập trung
 app.use(errorMiddleware);

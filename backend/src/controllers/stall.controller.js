@@ -22,4 +22,14 @@ async function getStallById(req, res, next) {
   }
 }
 
-module.exports = { getStalls, getStallById };
+// Admin khóa hoặc mở khóa sạp
+async function updateStallStatus(req, res, next) {
+  try {
+    const stall = await stallService.updateStallStatus(req.user, req.params.id, req.body.status);
+    res.json({ message: 'Stall status updated successfully', data: stall });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { getStalls, getStallById, updateStallStatus };

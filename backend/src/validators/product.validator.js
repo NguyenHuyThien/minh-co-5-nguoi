@@ -342,7 +342,28 @@ function validateUpdateProductStatus(req, res, next) {
   return next();
 }
 
+// Kiểm tra body duyệt/từ chối sản phẩm: phải rỗng (schema hiện chưa có cột lưu lý do từ chối)
+function validateReviewProductBody(req, res, next) {
+  const body = req.body;
+  if (body === undefined || body === null) {
+    return next();
+  }
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+  const fields = Object.keys(body);
+  if (fields.length > 0) {
+    return next(
+      createValidationError([
+        `Request body must be empty (unexpected: ${fields.join(', ')}); rejection reason is not supported by the current schema`,
+      ])
+    );
+  }
+  return next();
+}
+
 module.exports = {
+  validateReviewProductBody,
   ALLOWED_PRODUCT_STATUSES,
   validateCreateProduct,
   validateMyProductsQuery,

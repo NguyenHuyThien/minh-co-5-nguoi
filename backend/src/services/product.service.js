@@ -22,6 +22,13 @@ async function requireActiveMerchant(userId) {
   return user;
 }
 
+// Kiểm tra người thao tác là Admin (actor lấy từ JWT, đã được middleware đối chiếu database)
+function assertAdmin(actor) {
+  if (!actor || actor.role !== USER_ROLES.ADMIN) {
+    throw createError('Forbidden: insufficient role', 403, 'FORBIDDEN');
+  }
+}
+
 // Loại bỏ trường sở hữu nội bộ trước khi trả dữ liệu sản phẩm cho client
 function sanitizeMerchantProduct(row) {
   if (!row) {
@@ -263,7 +270,115 @@ async function updateProductStatus(userId, productId, targetStatus) {
   return sanitizeMerchantProduct(detail);
 }
 
+// Admin lấy danh sách sản phẩm (mọi trạng thái) có phân trang và bộ lọc
+async function getAdminProducts(actor, { status, stallId, marketId, areaId, search, page, limit } = {}) {
+  assertAdmin(actor);
+
+  const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
+  const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
+
+  const { rows, total } = await productRepository.findAllForAdmin({
+    status: status || undefined,
+    stallId: stallId || undefined,
+    marketId: marketId || undefined,
+    areaId: areaId || undefined,
+    search,
+    page: parsedPage,
+    limit: parsedLimit,
+  });
+
+  return {
+    data: rows,
+    pagination: {
+      page: parsedPage,
+      limit: parsedLimit,
+      total,
+      totalPages: Math.ceil(total / parsedLimit),
+    },
+  };
+}
+
+// Admin xem chi tiết một sản phẩm ở mọi trạng thái
+async function getAdminProductById(actor, productId) {
+  assertAdmin(actor);
+
+  const product = await productRepository.findDetailById(productId);
+  if (!product) {
+    throw createError('Product not found', 404, 'PRODUCT_NOT_FOUND');
+  }
+  return product;
+}
+
+// Admin duyệt hoặc từ chối sản phẩm đang chờ duyệt (pending -> approved | rejected)
+async function reviewProduct(actor, productId, targetStatus) {
+  assertAdmin(actor);
+
+  const updatedId = await productRepository.withTransaction(async (client) => {
+    let product;
+
+    if (targetStatus === 'approved') {
+      // Duyệt: khóa chợ -> sạp -> sản phẩm rồi mới kiểm tra, để trạng thái sạp/chợ không đổi
+      // (ví dụ Admin khác khóa sạp) trong lúc đang duyệt. Mọi lỗi dưới đây làm rollback transaction.
+      const locked = await productRepository.lockProductHierarchyForUpdate(productId, client);
+      if (!locked) {
+        throw createError('Product not found', 404, 'PRODUCT_NOT_FOUND');
+      }
+      if (!locked.consistent) {
+        throw createError('Product was moved by another request, please retry', 409, 'STATUS_CONFLICT');
+      }
+      product = locked.product;
+    } else {
+      // Từ chối không phụ thuộc trạng thái sạp/chợ nên chỉ khóa dòng sản phẩm
+      product = await productRepository.findDetailByIdForUpdate(productId, client);
+      if (!product) {
+        throw createError('Product not found', 404, 'PRODUCT_NOT_FOUND');
+      }
+    }
+
+    if (product.status !== 'pending') {
+      throw createError(
+        `Only pending products can be reviewed (current status: ${product.status})`,
+        409,
+        'INVALID_STATUS_TRANSITION'
+      );
+    }
+
+    // Chỉ duyệt khi sạp đã duyệt và chợ đang hoạt động (kiểm tra sau khi đã giữ khóa)
+    if (targetStatus === 'approved') {
+      if (product.stall_status !== 'approved') {
+        throw createError(
+          `Cannot approve a product of a stall that is ${product.stall_status}`,
+          409,
+          'STALL_NOT_APPROVED'
+        );
+      }
+      if (product.market_status !== 'active') {
+        throw createError('Cannot approve a product of an inactive market', 409, 'MARKET_INACTIVE');
+      }
+    }
+
+    await productRepository.updateProductStatus(productId, targetStatus, client);
+    return product.id;
+  });
+
+  return productRepository.findDetailById(updatedId);
+}
+
+// Admin duyệt sản phẩm: pending -> approved
+async function approveProduct(actor, productId) {
+  return reviewProduct(actor, productId, 'approved');
+}
+
+// Admin từ chối sản phẩm: pending -> rejected
+async function rejectProduct(actor, productId) {
+  return reviewProduct(actor, productId, 'rejected');
+}
+
 module.exports = {
+  getAdminProducts,
+  getAdminProductById,
+  approveProduct,
+  rejectProduct,
   getAllProducts,
   getProductById,
   createProduct,

@@ -6,6 +6,14 @@ const { generateToken } = require('../utils/jwt');
 const { hashPassword, comparePassword } = require('../utils/password'); // hàm tiện ích dùng chung
 const { USER_ROLES } = require('../constants/roles');
 
+// Tạo lỗi HTTP kèm mã trạng thái và mã nghiệp vụ
+function createError(message, status, code) {
+  const err = new Error(message);
+  err.status = status;
+  err.code = code;
+  return err;
+}
+
 // Danh sách role được phép đăng ký công khai
 const ALLOWED_REGISTRATION_ROLES = [USER_ROLES.CUSTOMER, USER_ROLES.MERCHANT, USER_ROLES.SHOPPER];
 
@@ -15,22 +23,18 @@ async function register(data) {
 
   // Kiểm tra role đăng ký
   if (!ALLOWED_REGISTRATION_ROLES.includes(role)) {
-    throw new Error('Invalid role for registration');
+    throw createError('Invalid role for registration', 400, 'INVALID_ROLE');
   }
 
   // full_name is required by the database schema
   if (!full_name || String(full_name).trim() === '') {
-    const err = new Error('Full name is required');
-    err.status = 400;
-    throw err;
+    throw createError('Full name is required', 400, 'VALIDATION_ERROR');
   }
 
   // Kiểm tra email đã tồn tại hay chưa
   const existing = await authRepository.findByEmail(email);
   if (existing) {
-    const err = new Error('Email already exists');
-    err.code = 'EMAIL_EXISTS';
-    throw err;
+    throw createError('Email already exists', 409, 'EMAIL_EXISTS');
   }
 
   // Mã hóa mật khẩu
@@ -51,7 +55,19 @@ async function register(data) {
     userPayload.phone = String(phone).trim();
   }
 
-  const user = await authRepository.create(userPayload);
+  let user;
+  try {
+    user = await authRepository.create(userPayload);
+  } catch (dbError) {
+    // Trùng email/số điện thoại khi hai request đồng thời hoặc khác hoa thường
+    if (dbError.code === '23505') {
+      const isPhone = String(dbError.constraint || '').includes('phone');
+      throw isPhone
+        ? createError('Phone number already exists', 409, 'PHONE_EXISTS')
+        : createError('Email already exists', 409, 'EMAIL_EXISTS');
+    }
+    throw dbError;
+  }
   // Loại bỏ trường nhạy cảm trước khi trả về
   const { password_hash, ...safeUser } = user;
   return safeUser;
@@ -61,23 +77,17 @@ async function register(data) {
 async function login({ email, password }) {
   const user = await authRepository.findByEmail(email);
   if (!user) {
-    const err = new Error('Invalid credentials');
-    err.code = 'INVALID_CREDENTIALS';
-    throw err;
+    throw createError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
 
   const match = await comparePassword(password, user.password_hash);
   if (!match) {
-    const err = new Error('Invalid credentials');
-    err.code = 'INVALID_CREDENTIALS';
-    throw err;
+    throw createError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
   }
 
   // Kiểm tra trạng thái tài khoản
   if (user.status && user.status !== 'active') {
-    const err = new Error('Account not active');
-    err.code = 'ACCOUNT_INACTIVE';
-    throw err;
+    throw createError('Account not active', 403, 'ACCOUNT_INACTIVE');
   }
 
   const token = generateToken({ id: user.id, role: user.role });
@@ -89,9 +99,7 @@ async function login({ email, password }) {
 async function getUserById(id) {
   const user = await authRepository.findById(id);
   if (!user) {
-    const err = new Error('User not found');
-    err.code = 'USER_NOT_FOUND';
-    throw err;
+    throw createError('User not found', 404, 'USER_NOT_FOUND');
   }
   const { password_hash, ...safeUser } = user;
   return safeUser;

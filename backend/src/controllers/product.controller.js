@@ -106,7 +106,60 @@ async function updateProductStatus(req, res, next) {
   }
 }
 
+// Admin lấy danh sách sản phẩm (mọi trạng thái)
+async function getAdminProducts(req, res, next) {
+  try {
+    const { status, stallId, marketId, areaId, search, page, limit } = req.query;
+    const result = await productService.getAdminProducts(req.user, {
+      status,
+      stallId,
+      marketId,
+      areaId,
+      search,
+      page,
+      limit,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Admin xem chi tiết sản phẩm
+async function getAdminProductById(req, res, next) {
+  try {
+    const product = await productService.getAdminProductById(req.user, req.params.id);
+    res.json({ data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Admin duyệt sản phẩm
+async function approveProduct(req, res, next) {
+  try {
+    const product = await productService.approveProduct(req.user, req.params.id);
+    res.json({ message: 'Product approved successfully', data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Admin từ chối sản phẩm
+async function rejectProduct(req, res, next) {
+  try {
+    const product = await productService.rejectProduct(req.user, req.params.id);
+    res.json({ message: 'Product rejected successfully', data: product });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
+  getAdminProducts,
+  getAdminProductById,
+  approveProduct,
+  rejectProduct,
   getProducts,
   getProductById,
   createProduct,

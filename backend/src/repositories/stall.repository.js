@@ -48,4 +48,17 @@ async function findById(id) {
   return rows[0] || null;
 }
 
-module.exports = { findAll, findById };
+// Cập nhật trạng thái sạp có điều kiện trạng thái hiện tại (an toàn khi nhiều request đồng thời)
+async function updateStatusIfCurrent(id, currentStatus, newStatus) {
+  const query = `
+    UPDATE stalls
+    SET status = $3,
+        updated_at = NOW()
+    WHERE id = $1 AND status = $2
+    RETURNING id, status, updated_at
+  `;
+  const { rows } = await pool.query(query, [id, currentStatus, newStatus]);
+  return rows[0] || null;
+}
+
+module.exports = { findAll, findById, updateStatusIfCurrent };

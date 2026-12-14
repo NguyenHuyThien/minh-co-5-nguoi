@@ -5,7 +5,7 @@ const { pool } = require('../config/database');
 
 // Danh sách cột được phép khi tạo người dùng
 const ALLOWED_CREATE_FIELDS = ['email', 'password_hash', 'full_name', 'phone', 'role', 'status'];
-// Tìm người dùng theo địa chỉ email
+// Tìm người dùng theo email, so sánh chính xác (phân biệt hoa/thường) với giá trị đã lưu
 async function findByEmail(email) {
   const query = 'SELECT * FROM users WHERE email = $1';
   const { rows } = await pool.query(query, [email]);
@@ -14,6 +14,12 @@ async function findByEmail(email) {
 // Tìm bản ghi theo ID
 async function findById(id) {
   const query = 'SELECT * FROM users WHERE id = $1';
+  const { rows } = await pool.query(query, [id]);
+  return rows[0];
+}
+// Lấy các cột tối thiểu để xác thực request (id, role, status)
+async function findAuthById(id) {
+  const query = 'SELECT id, role, status FROM users WHERE id = $1';
   const { rows } = await pool.query(query, [id]);
   return rows[0];
 }
@@ -27,4 +33,4 @@ async function create(user) {
   return rows[0];
 }
 
-module.exports = { findByEmail, findById, create };
+module.exports = { findByEmail, findById, findAuthById, create };

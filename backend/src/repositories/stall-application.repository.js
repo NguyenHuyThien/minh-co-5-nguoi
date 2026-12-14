@@ -47,28 +47,28 @@ async function marketAreaExists(marketId, areaId, db = pool) {
   );
   return rows[0].exists;
 }
-// Tìm đơn đang chờ hoặc đã duyệt của merchant
-async function findActiveByApplicant(applicantId, marketId, areaId, db = pool) {
+// Tìm đơn đang chờ hoặc đã duyệt của merchant trong cùng một chợ (khớp uq_application_market_applicant_active)
+async function findActiveByApplicant(applicantId, marketId, db = pool) {
   const query = `
     SELECT id, status, created_at
     FROM stall_applications
-    WHERE applicant_id = $1 AND market_id = $2 AND area_id = $3
+    WHERE applicant_id = $1 AND market_id = $2
       AND status IN ('pending', 'approved')
     ORDER BY created_at DESC
     LIMIT 1
   `;
-  const { rows } = await db.query(query, [applicantId, marketId, areaId]);
+  const { rows } = await db.query(query, [applicantId, marketId]);
   return rows[0] || null;
 }
-// Kiểm tra merchant đã có sạp được duyệt hay chưa
-async function findApprovedStallForOwner(ownerId, marketId, areaId, db = pool) {
+// Kiểm tra merchant đã có sạp trong chợ hay chưa (khớp uq_stall_owner_market_active)
+async function findActiveStallForOwner(ownerId, marketId, db = pool) {
   const query = `
     SELECT id, stall_code
     FROM stalls
-    WHERE owner_id = $1 AND market_id = $2 AND area_id = $3 AND status = 'approved'
+    WHERE owner_id = $1 AND market_id = $2 AND status IN ('pending', 'approved', 'locked')
     LIMIT 1
   `;
-  const { rows } = await db.query(query, [ownerId, marketId, areaId]);
+  const { rows } = await db.query(query, [ownerId, marketId]);
   return rows[0] || null;
 }
 // Kiểm tra mã sạp đã được dùng trong chợ hay chưa
@@ -204,7 +204,7 @@ module.exports = {
   marketExists,
   marketAreaExists,
   findActiveByApplicant,
-  findApprovedStallForOwner,
+  findActiveStallForOwner,
   stallCodeExists,
   create,
   findAll,

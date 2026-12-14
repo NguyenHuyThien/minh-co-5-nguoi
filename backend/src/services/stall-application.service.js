@@ -16,6 +16,17 @@ function createError(message, status, code) {
   error.code = code;
   return error;
 }
+// Chuyển lỗi ràng buộc database (trùng sạp/đơn trong cùng chợ) thành lỗi 409
+function mapOwnershipConflict(error) {
+  if (error && (error.code === '23505' || error.code === '23514')) {
+    return createError(
+      'Merchant already has a stall or an active application in this market',
+      409,
+      'MARKET_OWNERSHIP_CONFLICT'
+    );
+  }
+  return error;
+}
 // Kiểm tra người dùng còn hoạt động và đúng role yêu cầu
 async function requireActiveUser(userId, expectedRole) {
   const user = await authRepository.findById(userId);
@@ -58,20 +69,32 @@ async function submitApplication(userId, data) {
     throw createError('Market area not found', 404, 'AREA_NOT_FOUND');
   }
 
-  const duplicate = await applicationRepository.findActiveByApplicant(userId, marketId, areaId);
+  // Mỗi tiểu thương chỉ có tối đa một đơn đang xử lý/đã duyệt và một sạp trong mỗi chợ
+  const duplicate = await applicationRepository.findActiveByApplicant(userId, marketId);
   if (duplicate) {
-    throw createError('An active application already exists for this market area', 409, 'APPLICATION_EXISTS');
+    throw createError('An active application already exists for this market', 409, 'APPLICATION_EXISTS');
   }
 
-  const created = await applicationRepository.create({
-    marketId,
-    areaId,
-    applicantId: userId,
-    requestedStallName: requestedStallName.trim(),
-    businessDescription: businessDescription ? businessDescription.trim() : null,
-    contactPhone: contactPhone ? contactPhone.trim() : null,
-    status: 'pending',
-  });
+  const existingStall = await applicationRepository.findActiveStallForOwner(userId, marketId);
+  if (existingStall) {
+    throw createError('You already own a stall in this market', 409, 'STALL_EXISTS');
+  }
+
+  let created;
+  try {
+    created = await applicationRepository.create({
+      marketId,
+      areaId,
+      applicantId: userId,
+      requestedStallName: requestedStallName.trim(),
+      businessDescription: businessDescription ? businessDescription.trim() : null,
+      contactPhone: contactPhone ? contactPhone.trim() : null,
+      status: 'pending',
+    });
+  } catch (dbError) {
+    // Hai request đồng thời cùng vượt qua bước kiểm tra: database là chốt chặn cuối
+    throw mapOwnershipConflict(dbError);
+  }
 
   return applicationRepository.findById(created.id);
 }
@@ -146,30 +169,34 @@ async function approveApplication(reviewerId, applicationId) {
       throw createError('Application has already been processed', 409, 'APPLICATION_PROCESSED');
     }
 
-    const existingStall = await applicationRepository.findApprovedStallForOwner(
+    const existingStall = await applicationRepository.findActiveStallForOwner(
       application.applicant_id,
       application.market_id,
-      application.area_id,
       client
     );
     if (existingStall) {
-      throw createError('An approved stall already exists for this applicant', 409, 'STALL_EXISTS');
+      throw createError('The applicant already owns a stall in this market', 409, 'STALL_EXISTS');
     }
 
     const stallCode = await generateUniqueStallCode(application.market_id, client);
-    await applicationRepository.createStall(
-      {
-        marketId: application.market_id,
-        areaId: application.area_id,
-        stallCode,
-        name: application.requested_stall_name,
-        description: application.business_description,
-        ownerId: application.applicant_id,
-        contactPhone: application.contact_phone,
-        status: 'approved',
-      },
-      client
-    );
+    try {
+      await applicationRepository.createStall(
+        {
+          marketId: application.market_id,
+          areaId: application.area_id,
+          stallCode,
+          name: application.requested_stall_name,
+          description: application.business_description,
+          ownerId: application.applicant_id,
+          contactPhone: application.contact_phone,
+          status: 'approved',
+        },
+        client
+      );
+    } catch (dbError) {
+      // Vi phạm unique index sở hữu sạp theo chợ khi có request đồng thời
+      throw mapOwnershipConflict(dbError);
+    }
 
     await applicationRepository.updateDecision(
       applicationId,

@@ -35,8 +35,10 @@ Base URL: `/api`
 }
 ```
 
+**Lỗi:** `400` (dữ liệu không hợp lệ hoặc role không được đăng ký công khai, ví dụ `admin`), `409` (email hoặc số điện thoại đã tồn tại), `500` (lỗi hệ thống).
+
 ### POST /api/auth/login
-Đăng nhập.
+Đăng nhập. Giới hạn số lần đăng nhập **thất bại** theo IP (mặc định 10 lần / 15 phút, đăng nhập thành công không bị tính). Vượt giới hạn trả `429`.
 
 **Request Body:**
 ```json
@@ -58,6 +60,8 @@ Base URL: `/api`
 }
 ```
 
+**Lỗi:** `400` (dữ liệu không hợp lệ), `401` (sai email hoặc mật khẩu), `403` (tài khoản không hoạt động/bị khóa), `429` (đăng nhập thất bại quá nhiều lần, thử lại sau), `500` (lỗi hệ thống).
+
 ### GET /api/auth/me
 Lấy thông tin người dùng hiện tại. Yêu cầu JWT.
 
@@ -74,6 +78,10 @@ Lấy thông tin người dùng hiện tại. Yêu cầu JWT.
   }
 }
 ```
+
+**Lỗi:** `401` (thiếu/sai/hết hạn token, hoặc tài khoản không còn tồn tại), `403` (tài khoản đang bị khóa), `404` (không tìm thấy người dùng), `500` (lỗi hệ thống).
+
+> **Áp dụng cho mọi API yêu cầu JWT:** ngoài việc xác minh token, hệ thống kiểm tra lại tài khoản trong database ở mỗi request. Tài khoản bị khóa sau khi đăng nhập sẽ nhận `403`, tài khoản đã bị xóa nhận `401`, dù token vẫn còn hạn. Role được lấy từ database tại thời điểm request.
 
 ---
 
@@ -234,12 +242,32 @@ Lấy chi tiết sạp.
 
 **Response (404):** `{ "error": "Stall not found" }`
 
+### PATCH /api/stalls/:id/status
+Admin khóa hoặc mở khóa sạp. Chỉ cho phép `approved` → `locked` (khóa) và `locked` → `approved` (mở khóa). Không áp dụng cho sạp `pending` hoặc `rejected`. Chỉ cập nhật `status` và `updated_at`.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Request Body** (chỉ nhận duy nhất trường `status`, giá trị `locked` hoặc `approved`):
+```json
+{
+  "status": "locked"
+}
+```
+- **Response (200):**
+```json
+{
+  "message": "Stall status updated successfully",
+  "data": { "id": "uuid", "status": "locked", "updated_at": "..." }
+}
+```
+- **Mã lỗi HTTP:** `400` (id không phải UUID, `status` không hợp lệ, thiếu body hoặc gửi thêm trường khác), `401` (thiếu/sai JWT), `403` (không phải admin hoặc tài khoản bị khóa), `404` (không tìm thấy sạp), `409` (sạp đang `pending`/`rejected`, đã ở trạng thái đích, hoặc vừa bị request khác đổi trạng thái), `500` (lỗi hệ thống).
+
 ---
 
 ## 5. PRODUCTS – Sản phẩm
 
 ### GET /api/products
-Lấy danh sách sản phẩm (chỉ sản phẩm có status `approved`). Hỗ trợ lọc, tìm kiếm, phân trang.
+Lấy danh sách sản phẩm công khai. Chỉ trả sản phẩm thỏa **cả ba** điều kiện: sản phẩm `approved`, sạp chứa nó `approved`, và chợ chứa sạp `active`. Sản phẩm của sạp `locked`/`pending`/`rejected` hoặc của chợ `inactive` không xuất hiện. Danh sách, tổng số (`pagination.total`), tìm kiếm và phân trang đều dùng cùng điều kiện lọc ở tầng truy vấn database. Hỗ trợ lọc, tìm kiếm, phân trang.
 
 **Query Parameters:**
 | Param | Type | Mô tả |
@@ -288,7 +316,7 @@ Lấy danh sách sản phẩm (chỉ sản phẩm có status `approved`). Hỗ t
 - `{ "error": "limit must be an integer between 1 and 100" }` – limit ngoài phạm vi
 
 ### GET /api/products/:id
-Lấy chi tiết một sản phẩm.
+Lấy chi tiết một sản phẩm công khai. Áp dụng cùng điều kiện hiển thị như danh sách: sản phẩm không đủ điều kiện (chưa duyệt, ẩn, bị từ chối, sạp bị khóa/chưa duyệt, chợ không hoạt động) trả `404`.
 
 **Response (200):**
 ```json
@@ -473,9 +501,50 @@ Tiểu thương cập nhật trạng thái sản phẩm hợp lệ (hiện cho p
 - **Response (200):** `{ "data": { "id": "uuid", "status": "hidden", "updated_at": "...", "...": "..." } }`
 - **Mã lỗi HTTP:** `400` (trạng thái không thuộc enum hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant, không sở hữu sản phẩm, hoặc cố tự chuyển sang `approved`/`rejected`), `404` (không tìm thấy sản phẩm), `409` (chuyển đổi trạng thái không hợp lệ hoặc chưa được xác nhận nghiệp vụ), `500` (lỗi hệ thống).
 
+### GET /api/products/admin
+Admin xem danh sách sản phẩm ở **mọi trạng thái** (không lọc `status` thì trả tất cả). Dùng `status=pending` để xem hàng chờ duyệt.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Query:** `status` (`pending|approved|hidden|rejected`), `stallId`, `marketId`, `areaId` (UUID), `search`, `page`, `limit` (1–100)
+- **Response (200):**
+```json
+{
+  "data": [{ "id": "uuid", "name": "Cà chua", "status": "pending", "stall_id": "uuid", "stall_name": "...", "stall_owner_id": "uuid", "market_name": "...", "area_name": "...", "...": "..." }],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+- **Mã lỗi HTTP:** `400` (query không hợp lệ), `401`, `403` (không phải admin), `500`.
+
+### GET /api/products/admin/:id
+Admin xem chi tiết một sản phẩm ở mọi trạng thái.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Response (200):** `{ "data": { "id": "uuid", "status": "pending", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (id không phải UUID), `401`, `403` (không phải admin), `404` (không tìm thấy sản phẩm), `500`.
+
+### PATCH /api/products/:id/approve
+Admin duyệt sản phẩm: `pending` → `approved`. Chỉ duyệt khi sạp chứa sản phẩm đang `approved` **và** chợ đang `active`. Thực hiện trong transaction: khóa lần lượt chợ (`FOR SHARE`) → sạp (`FOR UPDATE`) → sản phẩm (`FOR UPDATE`), rồi mới kiểm tra lại trạng thái, nên Admin khác khóa sạp hoặc đổi trạng thái chợ cùng lúc sẽ khiến request này chờ rồi trả `409`, không duyệt nhầm. Khóa luôn theo thứ tự này để tránh deadlock.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin` (tiểu thương và khách hàng không được dùng)
+- **Request Body:** rỗng (không gửi hoặc `{}`)
+- **Response (200):** `{ "message": "Product approved successfully", "data": { "id": "uuid", "status": "approved", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (id không phải UUID hoặc body không rỗng), `401`, `403` (không phải admin), `404` (không tìm thấy sản phẩm), `409` (sản phẩm không ở trạng thái `pending`, sạp không ở trạng thái `approved`, hoặc chợ không `active`; trạng thái sản phẩm không bị thay đổi), `500`.
+
+### PATCH /api/products/:id/reject
+Admin từ chối sản phẩm: `pending` → `rejected`. Bảng `products` hiện **chưa có cột lưu lý do từ chối**, nên API không nhận `reason` (gửi sẽ trả `400`).
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Request Body:** rỗng (không gửi hoặc `{}`)
+- **Response (200):** `{ "message": "Product rejected successfully", "data": { "id": "uuid", "status": "rejected", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400`, `401`, `403` (không phải admin), `404`, `409` (sản phẩm không ở trạng thái `pending`), `500`.
+
 ---
 
-## 5. STALL APPLICATIONS – Đăng ký và xét duyệt mở sạp
+## 6. STALL APPLICATIONS – Đăng ký và xét duyệt mở sạp
 
 Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
 
@@ -495,7 +564,7 @@ Merchant gửi đơn đăng ký mở sạp. `applicant_id` luôn lấy từ JWT,
 
 **Response (201):** `{ "data": { "id": "uuid", "status": "pending", "market_name": "...", "area_name": "..." } }`
 
-**Lỗi:** 400 (validation), 401 (thiếu/sai JWT), 403 (không phải merchant), 404 (chợ/khu vực không tồn tại), 409 (đơn pending/approved trùng tại cùng chợ + khu vực).
+**Lỗi:** 400 (validation), 401 (thiếu/sai JWT), 403 (không phải merchant), 404 (chợ/khu vực không tồn tại), 409 (đã có đơn pending/approved hoặc đã có sạp tại cùng chợ; mỗi tiểu thương chỉ được một sạp trong một chợ, được phép có sạp ở nhiều chợ khác nhau).
 
 ### GET /api/stall-applications/mine
 Merchant xem danh sách đơn của mình. Query: `status`, `marketId`, `areaId`, `page`, `limit`.
@@ -524,7 +593,7 @@ Admin duyệt đơn. Trong một transaction: khóa đơn, kiểm tra trạng th
 
 **Response (200):** `{ "data": { "id": "uuid", "status": "approved", "reviewed_at": "..." } }`
 
-**Lỗi:** 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý hoặc đã có sạp duyệt trùng).
+**Lỗi:** 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý, hoặc chủ đơn đã có sạp trong chợ này kể cả khi hai request chạy đồng thời).
 
 ### PATCH /api/stall-applications/:id/reject
 Admin từ chối đơn đang chờ xử lý.
@@ -540,4 +609,18 @@ Admin từ chối đơn đang chờ xử lý.
 - API cần xác thực JWT (trừ các endpoint công khai đọc dữ liệu).
 - Mọi ID phải là UUID v4 hợp lệ.
 - Kiểm tra dữ liệu đầu vào trước khi xử lý.
-- Trả mã HTTP phù hợp: 200 OK, 201 Created, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 500 Internal Server Error.
+- Trả mã HTTP phù hợp: 200 OK, 201 Created, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 409 Conflict, 429 Too Many Requests, 500 Internal Server Error.
+- Response lỗi có dạng `{ "error": "<thông báo>" }`. Ở production lỗi hệ thống (5xx) luôn trả `{ "error": "Internal Server Error" }`, không kèm chi tiết hay stack trace.
+- Đường dẫn không tồn tại trả `404` với `{ "error": "Route not found" }`.
+
+### Biến môi trường liên quan (Render)
+- `CORS_ORIGIN`: mặc định `*` (cho phép mọi origin), kể cả production. Chỉ đặt biến này khi muốn thay đổi; cấu hình CORS giữ như ban đầu, không bật `credentials`.
+- `TRUST_PROXY`: số proxy tin cậy phía trước server. Mặc định production là `1` (Render), môi trường khác là tắt. Không dùng `true`.
+- `LOGIN_RATE_LIMIT_MAX` (mặc định `10`) và `LOGIN_RATE_LIMIT_WINDOW_MINUTES` (mặc định `15`): giới hạn số lần đăng nhập thất bại theo IP. Chỉ áp dụng cho `POST /api/auth/login`.
+  - **Giới hạn của bộ đếm RAM:** bộ đếm nằm trong bộ nhớ của tiến trình, nên bị xóa khi server khởi động lại (deploy, Render restart/ngủ đông) và không chia sẻ giữa nhiều instance (mỗi instance đếm riêng, giới hạn thực tế cao hơn). Chưa dùng Redis hay kho lưu trữ ngoài ở giai đoạn này.
+
+### Đăng nhập: email phân biệt chữ hoa/thường
+Email khi đăng nhập được so sánh **chính xác** với giá trị đã lưu (`User@gmail.com` khác `user@gmail.com`). Hệ thống chỉ cắt khoảng trắng thừa ở đầu/cuối, không đổi chữ hoa/thường khi đăng ký hoặc đăng nhập. Lưu ý: unique index hiện tại của database chuẩn hóa chữ thường, nên không thể tồn tại hai tài khoản chỉ khác nhau về chữ hoa/thường (đăng ký trùng sẽ trả `409`).
+
+### Chạy kiểm thử
+`npm test` (Node.js 20). Các test cần database PostgreSQL **cục bộ** đã nạp `database/schema.sql`; đặt `TEST_DATABASE_URL` (host cục bộ, tên database chứa `test`, ví dụ `postgresql://user:pass@127.0.0.1:5432/choapp_test?sslmode=disable`). Test từ chối chạy nếu URL trỏ ra ngoài (ví dụ Supabase) vì có xóa dữ liệu. Không đặt biến này thì chỉ chạy các test không cần database.
