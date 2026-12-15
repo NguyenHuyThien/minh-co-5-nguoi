@@ -25,7 +25,7 @@ async function findAll({ marketId, areaId, status } = {}) {
     conditions.push(`s.area_id = $${params.length}`);
   }
 
-  if (status) {
+  if (status && status !== 'all') {
     params.push(status);
     conditions.push(`s.status = $${params.length}`);
   }
