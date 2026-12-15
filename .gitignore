@@ -56,3 +56,5 @@ backend-prompt.txt
 baocao.txt
 test.txt
 nhiemvu.txt
+*.diff
+prompt.txt
