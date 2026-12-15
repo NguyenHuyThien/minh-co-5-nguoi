@@ -4,7 +4,7 @@
 const productRepository = require('../repositories/product.repository');
 
 // Lấy danh sách sản phẩm với bộ lọc, tìm kiếm và phân trang
-async function getAllProducts({ stallId, marketId, areaId, search, page, limit } = {}) {
+async function getAllProducts({ stallId, marketId, areaId, search, status, isAdmin, page, limit } = {}) {
   const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
 
@@ -13,6 +13,8 @@ async function getAllProducts({ stallId, marketId, areaId, search, page, limit }
     marketId,
     areaId,
     search,
+    status,
+    isAdmin,
     page: parsedPage,
     limit: parsedLimit,
   });
@@ -39,4 +41,19 @@ async function getProductById(id) {
   return product;
 }
 
-module.exports = { getAllProducts, getProductById };
+async function updateStatus(id, body = {}) {
+  const { status } = body || {};
+  const allowed = ["pending","approved","hidden","rejected"];
+  if (!allowed.includes(status)) {
+    const err = new Error('Invalid status'); err.status = 400; throw err;
+  }
+  const reason = body.rejection_reason ?? body.rejectionReason ?? body.reason ?? null;
+  if (reason !== null && typeof reason !== 'string') {
+    const err = new Error('Invalid reason'); err.status = 400; throw err;
+  }
+  const result = await productRepository.updateStatus(id, status, ['locked','rejected','hidden'].includes(status) ? reason : null);
+  if (!result) { const err = new Error('Product not found'); err.status = 404; throw err; }
+  return result;
+}
+
+module.exports = { getAllProducts, getProductById, updateStatus };
