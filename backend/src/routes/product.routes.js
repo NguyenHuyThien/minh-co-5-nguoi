@@ -28,6 +28,7 @@ async function requireAdmin(req, res, next) {
 router.get(
   '/',
   (req, res, next) => req.headers.authorization ? authMiddleware(req, res, next) : next(),
+  (req, res, next) => req.user?.role === 'admin' ? requireAdmin(req, res, next) : next(),
   validateUuidQueryParams(['stallId', 'marketId', 'areaId']),
   validatePagination,
   getProducts
