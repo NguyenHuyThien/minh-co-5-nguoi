@@ -22,7 +22,7 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin, pag
   if (!isAdmin) conditions.push("p.status = 'approved'", "s.status = 'approved'");
   if (isAdmin && status && status !== 'all') {
     params.push(status);
-    conditions.push(`p.status = $\{params.length}`);
+    conditions.push(`p.status = ${params.length}`);
   }
 
   if (stallId) {
