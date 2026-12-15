@@ -24,4 +24,11 @@ async function getStallById(req, res, next) {
   }
 }
 
-module.exports = { getStalls, getStallById };
+async function updateStatus(req, res, next) {
+  try {
+    const data = await stallService.updateStatus(req.params.id, req.body);
+    res.json({ data });
+  } catch (err) { next(err); }
+}
+
+module.exports = { getStalls, getStallById, updateStatus };
