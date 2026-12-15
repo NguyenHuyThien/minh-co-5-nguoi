@@ -54,4 +54,12 @@ async function findById(id) {
   return rows[0] || null;
 }
 
-module.exports = { findAll, findById };
+async function updateStatus(id, status, reason) {
+  const { rows } = await pool.query(
+    'UPDATE stalls SET status = $2, rejection_reason = $3, updated_at = now() WHERE id = $1 RETURNING *',
+    [id, status, reason]
+  );
+  return rows[0] || null;
+}
+
+module.exports = { findAll, findById, updateStatus };
