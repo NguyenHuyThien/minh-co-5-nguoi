@@ -19,4 +19,19 @@ async function getStallById(id) {
   return stall;
 }
 
-module.exports = { getAllStalls, getStallById };
+async function updateStatus(id, body = {}) {
+  const { status } = body || {};
+  const allowed = ["pending","approved","locked","rejected"];
+  if (!allowed.includes(status)) {
+    const err = new Error('Invalid status'); err.status = 400; throw err;
+  }
+  const reason = body.rejection_reason ?? body.rejectionReason ?? body.reason ?? null;
+  if (reason !== null && typeof reason !== 'string') {
+    const err = new Error('Invalid reason'); err.status = 400; throw err;
+  }
+  const result = await stallRepository.updateStatus(id, status, ['locked','rejected','hidden'].includes(status) ? reason : null);
+  if (!result) { const err = new Error('Stall not found'); err.status = 404; throw err; }
+  return result;
+}
+
+module.exports = { getAllStalls, getStallById, updateStatus };
