@@ -15,10 +15,15 @@ const { pool } = require('../config/database');
  * @param {number} [options.limit]     - Items per page
  * @returns {{ rows: Array, total: number }}
  */
-async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20 } = {}) {
+async function findAll({ stallId, marketId, areaId, search, status, isAdmin, page = 1, limit = 20 } = {}) {
   // Only return products that are approved (allowed to be sold)
-  const conditions = ["p.status = 'approved'"];
+  const conditions = [];
   const params = [];
+  if (!isAdmin) conditions.push("p.status = 'approved'", "s.status = 'approved'");
+  if (isAdmin && status && status !== 'all') {
+    params.push(status);
+    conditions.push(`p.status = $\{params.length}`);
+  }
 
   if (stallId) {
     params.push(stallId);
@@ -92,4 +97,12 @@ async function findById(id) {
   return rows[0] || null;
 }
 
-module.exports = { findAll, findById };
+async function updateStatus(id, status, reason) {
+  const { rows } = await pool.query(
+    'UPDATE products SET status = $2, rejection_reason = $3, updated_at = now() WHERE id = $1 RETURNING *',
+    [id, status, reason]
+  );
+  return rows[0] || null;
+}
+
+module.exports = { findAll, findById, updateStatus };
