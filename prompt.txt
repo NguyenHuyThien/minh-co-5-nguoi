@@ -1,0 +1,72 @@
+# NHIỆM VỤ: BỔ SUNG API ADMIN KHÓA VÀ MỞ KHÓA SẠP
+
+Triển khai API cập nhật trạng thái sạp hàng trong backend hiện tại.
+
+## 1. Endpoint
+
+`PATCH /api/stalls/:id/status`
+
+Request Body:
+
+```json
+{
+  "status": "locked"
+}
+```
+
+Các trạng thái được phép gửi lên:
+- `locked`: Khóa sạp.
+- `approved`: Mở khóa sạp.
+
+Chỉ tài khoản có role `admin` mới được sử dụng API này.
+
+## 2. Phân tầng triển khai
+
+Triển khai đầy đủ theo kiến trúc hiện tại:
+
+- `backend/src/routes/stall.routes.js`
+- `backend/src/controllers/stall.controller.js`
+- `backend/src/services/stall.service.js`
+- `backend/src/repositories/stall.repository.js`
+
+Có thể bổ sung validator riêng nếu cần, nhưng ưu tiên tái sử dụng cấu trúc validation hiện có.
+
+## 3. Quy tắc nghiệp vụ
+
+- Kiểm tra JWT và quyền Admin.
+- Kiểm tra UUID của stall ID.
+- Kiểm tra sạp có tồn tại hay không.
+- Chỉ cho phép chuyển đổi `approved` sang `locked` và `locked` sang `approved`.
+- Không cho phép cập nhật sạp đang `pending` hoặc `rejected` bằng API này.
+- Cập nhật `status` và `updated_at`.
+- Không cho phép client cập nhật các trường khác.
+- Trả 404 nếu không tìm thấy sạp.
+- Trả 400 nếu trạng thái gửi lên không hợp lệ.
+- Trả 409 nếu trạng thái hiện tại không cho phép chuyển đổi.
+- Trả 403 nếu người dùng không có quyền Admin.
+
+## 4. Response
+
+Thành công:
+
+```json
+{
+  "message": "Stall status updated successfully",
+  "data": {
+    "id": "uuid",
+    "status": "locked",
+    "updated_at": "..."
+  }
+}
+```
+
+## 5. Yêu cầu
+
+- Giữ nguyên các API GET hiện có.
+- Không sửa database/schema.sql.
+- Không thay đổi cấu trúc bảng PostgreSQL.
+- Không tạo endpoint trùng lặp.
+- Không sửa các chức năng đăng ký, duyệt hoặc từ chối đơn đăng ký sạp.
+- Cập nhật `backend/api.md`.
+- Kiểm tra lại các route và luồng xử lý sau khi triển khai.
+- Báo cáo rõ những file đã sửa, endpoint mới và kết quả kiểm thử.
