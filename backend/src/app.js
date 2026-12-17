@@ -13,6 +13,7 @@ const marketRoutes = require('./routes/market.routes');
 const areaRoutes = require('./routes/area.routes');
 const stallRoutes = require('./routes/stall.routes');
 const productRoutes = require('./routes/product.routes');
+const adminList = require('./routes/admin-list.routes');
 const errorMiddleware = require('./middleware/error.middleware');
 
 const app = express();
@@ -30,6 +31,9 @@ app.use('/api/areas', areaRoutes);
 app.use('/api/stalls', stallRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/products', productImageRoutes);
+
+app.use('/api/orders', adminList('orders', [['marketId', 'market_id'], ['customerId', 'customer_id']]));
+app.use('/api/complaints', adminList('complaints', [['orderId', 'order_id'], ['customerId', 'customer_id']]));
 
 // Centralized error handling
 app.use(errorMiddleware);
