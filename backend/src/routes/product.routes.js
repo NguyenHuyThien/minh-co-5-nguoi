@@ -35,9 +35,10 @@ const {
 
 const router = express.Router();
 
-// GET /api/products - Lấy danh sách sản phẩm công khai (hỗ trợ lọc, tìm kiếm, phân trang)
+// GET /api/products - Lấy danh sách sản phẩm công khai (Admin có token được xem và lọc mọi trạng thái)
 router.get(
   '/',
+  (req, res, next) => (req.headers.authorization ? authMiddleware(req, res, next) : next()),
   validateUuidQueryParams(['stallId', 'marketId', 'areaId']),
   validatePagination,
   getProducts
@@ -115,13 +116,18 @@ router.patch(
   updateProductPrice
 );
 
-// PATCH /api/products/:id/status - Tiểu thương cập nhật trạng thái sản phẩm hợp lệ
+// PATCH /api/products/:id/status - Tiểu thương ẩn sản phẩm hoặc Admin cập nhật trạng thái kiểm duyệt
 router.patch(
   '/:id/status',
   authMiddleware,
-  roleMiddleware([USER_ROLES.MERCHANT]),
+  roleMiddleware([USER_ROLES.MERCHANT, USER_ROLES.ADMIN]),
   validateIdParam,
-  validateUpdateProductStatus,
+  (req, res, next) => {
+    if (req.user.role === USER_ROLES.ADMIN) {
+      return next();
+    }
+    return validateUpdateProductStatus(req, res, next);
+  },
   updateProductStatus
 );
 

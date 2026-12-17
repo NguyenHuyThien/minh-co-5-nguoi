@@ -50,11 +50,17 @@ async function withTransaction(callback) {
   }
 }
 
-// Truy vấn danh sách sản phẩm công khai đã duyệt theo bộ lọc
-async function findAll({ stallId, marketId, areaId, search, page = 1, limit = 20 } = {}) {
-  // Chỉ trả sản phẩm đã duyệt, thuộc sạp đã duyệt và chợ đang hoạt động
-  const conditions = [...PUBLIC_VISIBILITY_CONDITIONS];
+// Truy vấn danh sách sản phẩm công khai (Admin có thể lọc mọi trạng thái) theo bộ lọc
+async function findAll({ stallId, marketId, areaId, search, status, isAdmin = false, page = 1, limit = 20 } = {}) {
+  // Khách công khai chỉ thấy sản phẩm đã duyệt thuộc sạp đã duyệt và chợ đang hoạt động
+  const conditions = [];
   const params = [];
+  if (!isAdmin) {
+    conditions.push(...PUBLIC_VISIBILITY_CONDITIONS);
+  } else if (status && status !== 'all') {
+    params.push(status);
+    conditions.push(`p.status = $${params.length}`);
+  }
 
   if (stallId) {
     params.push(stallId);

@@ -38,8 +38,8 @@ function sanitizeMerchantProduct(row) {
   return safeProduct;
 }
 
-// Lấy danh sách sản phẩm công khai có phân trang và bộ lọc
-async function getAllProducts({ stallId, marketId, areaId, search, page, limit } = {}) {
+// Lấy danh sách sản phẩm công khai (Admin được lọc theo mọi trạng thái) có phân trang và bộ lọc
+async function getAllProducts({ stallId, marketId, areaId, search, status, isAdmin = false, page, limit } = {}) {
   const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
 
@@ -48,6 +48,8 @@ async function getAllProducts({ stallId, marketId, areaId, search, page, limit }
     marketId,
     areaId,
     search,
+    status,
+    isAdmin,
     page: parsedPage,
     limit: parsedLimit,
   });
@@ -270,6 +272,56 @@ async function updateProductStatus(userId, productId, targetStatus) {
   return sanitizeMerchantProduct(detail);
 }
 
+// Admin cập nhật trạng thái kiểm duyệt sản phẩm qua PATCH /api/products/:id/status
+async function updateProductStatusByAdmin(actor, productId, body = {}) {
+  assertAdmin(actor);
+
+  const { status } = body || {};
+  const allowed = ['pending', 'approved', 'hidden', 'rejected'];
+  if (!allowed.includes(status)) {
+    throw createError('Invalid status', 400, 'VALIDATION_ERROR');
+  }
+
+  const reason = body.rejection_reason ?? body.rejectionReason ?? body.reason ?? null;
+  if (reason !== null && typeof reason !== 'string') {
+    throw createError('Invalid reason', 400, 'VALIDATION_ERROR');
+  }
+
+  const updatedId = await productRepository.withTransaction(async (client) => {
+    let product;
+    if (status === 'approved') {
+      const locked = await productRepository.lockProductHierarchyForUpdate(productId, client);
+      if (!locked) {
+        throw createError('Product not found', 404, 'PRODUCT_NOT_FOUND');
+      }
+      if (!locked.consistent) {
+        throw createError('Product was moved by another request, please retry', 409, 'STATUS_CONFLICT');
+      }
+      product = locked.product;
+      if (product.stall_status !== 'approved') {
+        throw createError(
+          `Cannot approve a product of a stall that is ${product.stall_status}`,
+          409,
+          'STALL_NOT_APPROVED'
+        );
+      }
+      if (product.market_status !== 'active') {
+        throw createError('Cannot approve a product of an inactive market', 409, 'MARKET_INACTIVE');
+      }
+    } else {
+      product = await productRepository.findDetailByIdForUpdate(productId, client);
+      if (!product) {
+        throw createError('Product not found', 404, 'PRODUCT_NOT_FOUND');
+      }
+    }
+
+    await productRepository.updateProductStatus(productId, status, client);
+    return product.id;
+  });
+
+  return productRepository.findDetailById(updatedId);
+}
+
 // Admin lấy danh sách sản phẩm (mọi trạng thái) có phân trang và bộ lọc
 async function getAdminProducts(actor, { status, stallId, marketId, areaId, search, page, limit } = {}) {
   assertAdmin(actor);
@@ -387,4 +439,5 @@ module.exports = {
   updateProduct,
   updateProductPrice,
   updateProductStatus,
+  updateProductStatusByAdmin,
 };

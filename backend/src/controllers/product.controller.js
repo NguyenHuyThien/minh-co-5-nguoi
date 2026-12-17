@@ -2,16 +2,19 @@
 // Tầng controller cho sản phẩm – Nhận request, gọi service và trả response
 
 const productService = require('../services/product.service');
+const { USER_ROLES } = require('../constants/roles');
 
-// Xử lý request lấy danh sách sản phẩm công khai
+// Xử lý request lấy danh sách sản phẩm công khai (Admin có token được lọc mọi trạng thái)
 async function getProducts(req, res, next) {
   try {
-    const { stallId, marketId, areaId, search, page, limit } = req.query;
+    const { stallId, marketId, areaId, search, status, page, limit } = req.query;
     const result = await productService.getAllProducts({
       stallId,
       marketId,
       areaId,
       search,
+      status,
+      isAdmin: req.user?.role === USER_ROLES.ADMIN,
       page,
       limit,
     });
@@ -92,17 +95,26 @@ async function updateProductPrice(req, res, next) {
   }
 }
 
-// Xử lý request tiểu thương cập nhật trạng thái sản phẩm
+// Xử lý request cập nhật trạng thái sản phẩm (tiểu thương ẩn sản phẩm hoặc Admin kiểm duyệt)
 async function updateProductStatus(req, res, next) {
   try {
+    if (req.user?.role === USER_ROLES.ADMIN) {
+      const product = await productService.updateProductStatusByAdmin(
+        req.user,
+        req.params.id,
+        req.body
+      );
+      return res.json({ data: product });
+    }
+
     const product = await productService.updateProductStatus(
       req.user.id,
       req.params.id,
       req.body.status
     );
-    res.json({ data: product });
+    return res.json({ data: product });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 }
 
