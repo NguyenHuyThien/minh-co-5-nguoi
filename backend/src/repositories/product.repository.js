@@ -99,8 +99,8 @@ async function findById(id) {
 
 async function updateStatus(id, status, reason) {
   const { rows } = await pool.query(
-    'UPDATE products SET status = $2, rejection_reason = $3, updated_at = now() WHERE id = $1 RETURNING *',
-    [id, status, reason]
+    'UPDATE products SET status = $2, updated_at = now() WHERE id = $1 RETURNING *',
+    [id, status]
   );
   return rows[0] || null;
 }
