@@ -25,11 +25,14 @@ async function updateStatus(id, body = {}) {
   if (!allowed.includes(status)) {
     const err = new Error('Invalid status'); err.status = 400; throw err;
   }
-  const reason = body.rejection_reason ?? body.rejectionReason ?? body.reason ?? null;
+  const reason = body.rejection_reason ?? body.rejectionReason ?? body.reason ?? body.lock_reason ?? body.lockReason ?? null;
   if (reason !== null && typeof reason !== 'string') {
     const err = new Error('Invalid reason'); err.status = 400; throw err;
   }
-  const result = await stallRepository.updateStatus(id, status, ['locked','rejected','hidden'].includes(status) ? reason : null);
+  if (['locked', 'rejected'].includes(status) && (!reason || !reason.trim())) {
+    const err = new Error('Reason is required'); err.status = 400; throw err;
+  }
+  const result = await stallRepository.updateStatus(id, status, ['locked','rejected','hidden'].includes(status) ? reason.trim() : null);
   if (!result) { const err = new Error('Stall not found'); err.status = 404; throw err; }
   return result;
 }
