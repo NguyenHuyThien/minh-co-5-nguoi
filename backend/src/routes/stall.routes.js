@@ -12,9 +12,10 @@ const router = express.Router();
 async function requireAdmin(req, res, next) {
   try {
     const { rows } = await pool.query('SELECT role, status FROM users WHERE id = $1', [req.user.id]);
-    if (req.user.role !== 'admin' || rows[0]?.role !== 'admin' || rows[0]?.status !== 'active') {
+    if (rows[0]?.role !== 'admin' || rows[0]?.status !== 'active') {
       return res.status(403).json({ error: 'Admin access required' });
     }
+    req.user.role = rows[0].role;
     next();
   } catch (err) { next(err); }
 }
