@@ -16,9 +16,10 @@ const router = express.Router();
 async function requireAdmin(req, res, next) {
   try {
     const { rows } = await pool.query('SELECT role, status FROM users WHERE id = $1', [req.user.id]);
-    if (req.user.role !== 'admin' || rows[0]?.role !== 'admin' || rows[0]?.status !== 'active') {
+    if (rows[0]?.role !== 'admin' || rows[0]?.status !== 'active') {
       return res.status(403).json({ error: 'Admin access required' });
     }
+    req.user.role = rows[0].role;
     next();
   } catch (err) { next(err); }
 }
@@ -28,7 +29,14 @@ async function requireAdmin(req, res, next) {
 router.get(
   '/',
   (req, res, next) => req.headers.authorization ? authMiddleware(req, res, next) : next(),
-  (req, res, next) => req.user?.role === 'admin' ? requireAdmin(req, res, next) : next(),
+  async (req, res, next) => {
+    if (!req.user) return next();
+    try {
+      const { rows } = await pool.query('SELECT role, status FROM users WHERE id = $1', [req.user.id]);
+      req.user.role = rows[0]?.status === 'active' ? rows[0].role : null;
+      next();
+    } catch (err) { next(err); }
+  },
   validateUuidQueryParams(['stallId', 'marketId', 'areaId']),
   validatePagination,
   getProducts
