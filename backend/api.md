@@ -604,6 +604,135 @@ Admin từ chối đơn đang chờ xử lý.
 
 ---
 
+## 7. ORDERS – Đặt hàng và theo dõi đơn hàng
+
+Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
+
+### GET /api/orders
+Admin xem danh sách tất cả đơn hàng.
+- **Quyền:** `admin` (`active`)
+- **Query Parameters:** `marketId` (hoặc `market_id`), `customerId` (hoặc `customer_id`), `status`, `page` (mặc định `1`), `limit` (mặc định `100`, tối đa `100`)
+- **Response (200):** `{ "data": [...], "pagination": { "page": 1, "limit": 100, "total": ..., "totalPages": ... } }`
+
+### POST /api/orders
+Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một chợ**, nhưng có thể chứa sản phẩm từ **nhiều sạp trong cùng chợ**. Toàn bộ thao tác kiểm tra trạng thái chợ/sạp/sản phẩm, khóa dòng chống đặt vượt tồn kho (`FOR SHARE` chợ/sạp → `FOR UPDATE` sản phẩm), trừ tồn kho, tạo `orders`, `order_items` và ghi `order_status_history` được thực hiện trong **một PostgreSQL transaction**.
+
+- **Quyền:** `customer` (`active`)
+- **Request Body:**
+```json
+{
+  "marketId": "uuid (tùy chọn; nếu gửi sẽ đối chiếu khớp chợ của toàn bộ sản phẩm)",
+  "deliveryAddress": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+  "deliveryNote": "Giao giờ hành chính",
+  "deliverySlot": "2026-12-19T09:00:00.000Z",
+  "items": [
+    {
+      "productId": "uuid",
+      "quantity": 2,
+      "note": "Chọn phần tươi"
+    }
+  ]
+}
+```
+- **Lưu ý bảo mật & nghiệp vụ:**
+  - `customer_id` luôn lấy từ JWT; từ chối (`400`) nếu client gửi `customer_id`, `customerId`, `user_id`, `userId`, `status`, `payment_status`, `subtotal`, `delivery_fee`, `total_amount`, `unit_price`, `price`, `line_total` hoặc các trường hệ thống.
+  - Giá sản phẩm (`unit_price`), tên sản phẩm (`product_name`), đơn vị tính (`unit`) được chụp (snapshot) trực tiếp từ database tại thời điểm đặt hàng.
+  - `subtotal`, `delivery_fee` (tạm theo `DEFAULT 0` của schema do chưa chốt công thức phí giao hàng) và `total_amount` do backend tính toán.
+  - `orders.status` khởi tạo là `pending`; `orders.payment_status` khởi tạo là `pending`.
+- **Response (201):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "market_id": "uuid",
+    "market_name": "Chợ Bến Thành",
+    "market_address": "...",
+    "customer_id": "uuid",
+    "shopper_id": null,
+    "assigned_by": null,
+    "delivery_address": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+    "delivery_note": "Giao giờ hành chính",
+    "delivery_slot": "2026-12-19T09:00:00.000Z",
+    "subtotal": "30000.00",
+    "delivery_fee": "0.00",
+    "total_amount": "30000.00",
+    "payment_status": "pending",
+    "status": "pending",
+    "created_at": "...",
+    "updated_at": "...",
+    "items": [
+      {
+        "id": "uuid",
+        "order_id": "uuid",
+        "market_id": "uuid",
+        "product_id": "uuid",
+        "stall_id": "uuid",
+        "stall_name": "Sạp rau xanh",
+        "stall_code": "B01",
+        "stall_status": "approved",
+        "area_id": "uuid",
+        "area_name": "Khu rau củ",
+        "product_name": "Rau muống",
+        "unit": "bó",
+        "unit_price": "15000.00",
+        "quantity": 2,
+        "note": "Chọn phần tươi",
+        "line_total": "30000.00",
+        "product_image_url": "..."
+      }
+    ],
+    "status_history": [
+      {
+        "id": "uuid",
+        "order_id": "uuid",
+        "old_status": null,
+        "new_status": "pending",
+        "changed_by": "uuid",
+        "note": "Đơn hàng được tạo",
+        "created_at": "..."
+      }
+    ]
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (dữ liệu không hợp lệ, gửi trường bị cấm, hoặc sản phẩm thuộc nhiều chợ khác nhau), `401` (thiếu/sai JWT), `403` (không phải `customer` hoặc tài khoản bị khóa), `404` (không tìm thấy chợ hoặc sản phẩm), `409` (chợ ngừng hoạt động, sạp chưa duyệt/bị khóa, sản phẩm chưa duyệt/ẩn/từ chối, hoặc tồn kho không đủ), `500` (lỗi hệ thống).
+
+### GET /api/orders/mine
+Khách hàng xem danh sách đơn hàng của chính mình.
+- **Quyền:** `customer` (`active`)
+- **Query Parameters:** `status` (`pending|confirmed|preparing|ready|delivering|completed|cancelled`), `paymentStatus` (`pending|paid|failed|refunded`), `marketId` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+- **Response (200):**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "customer_id": "uuid",
+      "delivery_address": "...",
+      "subtotal": "30000.00",
+      "delivery_fee": "0.00",
+      "total_amount": "30000.00",
+      "payment_status": "pending",
+      "status": "pending",
+      "item_count": 1,
+      "created_at": "...",
+      "updated_at": "..."
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+### GET /api/orders/mine/:id
+Khách hàng xem chi tiết một đơn hàng của chính mình (bao gồm danh sách sản phẩm, sạp hàng, số lượng, đơn giá, thành tiền và lịch sử trạng thái).
+- **Quyền:** `customer` (`active`, là chủ đơn hàng)
+- **Response (200):** `{ "data": { "...": "...", "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (ID không đúng định dạng UUID), `401` (thiếu/sai JWT), `403` (không phải `customer` hoặc đơn hàng thuộc khách hàng khác), `404` (không tìm thấy đơn hàng), `500`.
+
+---
+
 ## Quy tắc chung
 - Dữ liệu trao đổi sử dụng JSON.
 - API cần xác thực JWT (trừ các endpoint công khai đọc dữ liệu).
