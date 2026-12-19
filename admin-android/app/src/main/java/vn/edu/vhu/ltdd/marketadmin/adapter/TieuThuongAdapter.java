@@ -1,14 +1,20 @@
 package vn.edu.vhu.ltdd.marketadmin.adapter;
 
 import android.graphics.Color;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
+
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import vn.edu.vhu.ltdd.marketadmin.R;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
@@ -18,6 +24,8 @@ import vn.edu.vhu.ltdd.marketadmin.model.TieuThuong;
 public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.TieuThuongViewHolder> {
 
     private List<TieuThuong> listTieuThuong;
+    private Map<String, List<SapHang>> sapTheoTieuThuong = new HashMap<>();
+    private Map<String, List<String>> lichSuViPhamTheoTT = new HashMap<>();
     private final OnTieuThuongClickListener listener;
 
     public interface OnTieuThuongClickListener {
@@ -34,6 +42,15 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
         notifyDataSetChanged();
     }
 
+    public void updateData(List<TieuThuong> newList,
+                           Map<String, List<SapHang>> sapMap,
+                           Map<String, List<String>> viPhamMap) {
+        this.listTieuThuong = newList;
+        this.sapTheoTieuThuong = sapMap != null ? sapMap : new HashMap<>();
+        this.lichSuViPhamTheoTT = viPhamMap != null ? viPhamMap : new HashMap<>();
+        notifyDataSetChanged();
+    }
+
     @NonNull
     @Override
     public TieuThuongViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -44,34 +61,45 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
     @Override
     public void onBindViewHolder(@NonNull TieuThuongViewHolder holder, int position) {
         TieuThuong tt = listTieuThuong.get(position);
-        List<SapHang> dsSapSoHuu = MarketRepository.laySapCuaTieuThuong(tt.maTT);
 
-        holder.tvMaTT.setText(tt.hoTen + " · " + tt.maTT);
-
-        if (dsSapSoHuu.isEmpty()) {
-            holder.tvKhuVucNho.setText("0 gian");
-            holder.tvHoTenTT.setText("Chưa phân bổ sạp");
-        } else {
-            holder.tvKhuVucNho.setText(dsSapSoHuu.size() + " gian");
-            StringBuilder sbSap = new StringBuilder("Sạp sở hữu: ");
-            for (int i = 0; i < dsSapSoHuu.size(); i++) {
-                if (i > 0) sbSap.append(", ");
-                sbSap.append(dsSapSoHuu.get(i).maSap);
-            }
-            holder.tvHoTenTT.setText(sbSap.toString());
+        List<SapHang> dsSapSoHuu = sapTheoTieuThuong.containsKey(tt.maTT)
+                ? sapTheoTieuThuong.get(tt.maTT)
+                : MarketRepository.laySapCuaTieuThuong(tt.maTT);
+        if (dsSapSoHuu == null) {
+            dsSapSoHuu = Collections.emptyList();
         }
 
-        holder.tvSdtTT.setText("SĐT: " + tt.soDienThoai + " • Vi phạm: " + tt.lichSuViPham.size() + " lần");
+        List<String> dsViPham = lichSuViPhamTheoTT.containsKey(tt.maTT)
+                ? lichSuViPhamTheoTT.get(tt.maTT)
+                : (tt.lichSuViPham != null ? tt.lichSuViPham : Collections.emptyList());
 
+        int tongSap = dsSapSoHuu.size();
+        int soDuocDuyet = 0;
         int soBiKhoa = 0;
         StringBuilder lyDoKhoa = new StringBuilder();
+
         for (SapHang s : dsSapSoHuu) {
-            if (s.trangThai == -2) {
+            if (s.trangThai == 1) {
+                soDuocDuyet++;
+            } else if (s.trangThai == -2) {
                 soBiKhoa++;
                 if (lyDoKhoa.length() > 0) lyDoKhoa.append("; ");
-                lyDoKhoa.append(s.maSap).append(": ").append(s.lyDo);
+                lyDoKhoa.append(s.maSap);
+                if (!TextUtils.isEmpty(s.lyDo)) {
+                    lyDoKhoa.append(": ").append(s.lyDo.trim());
+                }
             }
         }
+
+        String tieuDe = (tt.hoTen == null || tt.hoTen.trim().isEmpty())
+                ? "Chưa gán chủ sạp" : tt.hoTen.trim();
+        holder.tvMaTT.setText(tieuDe);
+        holder.tvHoTenTT.setText("Đang sở hữu: " + soDuocDuyet + " sạp hàng");
+
+        String sdtHienThi = (tt.soDienThoai == null || tt.soDienThoai.trim().isEmpty())
+                ? "Chưa có" : tt.soDienThoai.trim();
+        holder.tvSdtTT.setText("SĐT: " + sdtHienThi);
+        holder.tvViPhamTT.setText("Vi phạm: " + dsViPham.size() + " lần");
 
         if (lyDoKhoa.length() > 0) {
             holder.tvLyDoTT.setVisibility(View.VISIBLE);
@@ -80,16 +108,16 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
             holder.tvLyDoTT.setVisibility(View.GONE);
         }
 
-        if (dsSapSoHuu.isEmpty()) {
+        if (tongSap == 0) {
             holder.tvTrangThaiTT.setText("Chưa có sạp");
             holder.tvTrangThaiTT.setTextColor(Color.parseColor("#475569"));
             holder.tvTrangThaiTT.setBackgroundColor(Color.parseColor("#E2E8F0"));
-        } else if (soBiKhoa == dsSapSoHuu.size()) {
+        } else if (soBiKhoa == tongSap) {
             holder.tvTrangThaiTT.setText("Đã khóa");
             holder.tvTrangThaiTT.setTextColor(Color.parseColor("#B91C1C"));
             holder.tvTrangThaiTT.setBackgroundColor(Color.parseColor("#FEE2E2"));
         } else if (soBiKhoa > 0) {
-            holder.tvTrangThaiTT.setText("Khóa " + soBiKhoa + "/" + dsSapSoHuu.size());
+            holder.tvTrangThaiTT.setText("Khóa " + soBiKhoa + "/" + tongSap);
             holder.tvTrangThaiTT.setTextColor(Color.parseColor("#B45309"));
             holder.tvTrangThaiTT.setBackgroundColor(Color.parseColor("#FEF3C7"));
         } else {
@@ -103,20 +131,20 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
 
     @Override
     public int getItemCount() {
-        return listTieuThuong.size();
+        return listTieuThuong != null ? listTieuThuong.size() : 0;
     }
 
     static class TieuThuongViewHolder extends RecyclerView.ViewHolder {
         ImageView ivAvatarTT;
-        TextView tvMaTT, tvKhuVucNho, tvHoTenTT, tvSdtTT, tvLyDoTT, tvTrangThaiTT;
+        TextView tvMaTT, tvHoTenTT, tvSdtTT, tvViPhamTT, tvLyDoTT, tvTrangThaiTT;
 
         public TieuThuongViewHolder(@NonNull View itemView) {
             super(itemView);
             ivAvatarTT = itemView.findViewById(R.id.ivAvatarTT);
             tvMaTT = itemView.findViewById(R.id.tvMaTT);
-            tvKhuVucNho = itemView.findViewById(R.id.tvKhuVucNho);
             tvHoTenTT = itemView.findViewById(R.id.tvHoTenTT);
             tvSdtTT = itemView.findViewById(R.id.tvSdtTT);
+            tvViPhamTT = itemView.findViewById(R.id.tvViPhamTT);
             tvLyDoTT = itemView.findViewById(R.id.tvLyDoTT);
             tvTrangThaiTT = itemView.findViewById(R.id.tvTrangThaiTT);
         }

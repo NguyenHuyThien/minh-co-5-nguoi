@@ -334,5 +334,17 @@
             </androidx.cardview.widget.CardView>
 
         </GridLayout>
+
+        <Button
+            android:id="@+id/btnDangXuat"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:backgroundTint="#DC2626"
+            android:paddingVertical="12dp"
+            android:text="Đăng xuất"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

@@ -1,5 +1,6 @@
 package vn.edu.vhu.ltdd.marketadmin.api;
 
+import java.util.List;
 import java.util.Map;
 
 import okhttp3.RequestBody;
@@ -74,5 +75,58 @@ public interface ApiService {
             @Path("id") String id,
             @Header("Content-Type") String contentType,
             @Body RequestBody imageBody
+    );
+
+    // Orders
+    @GET("orders")
+    Call<ApiModels.ListResponse<ApiModels.Order>> getOrders(
+            @Query("customer_id") String customerId,
+            @Query("shopper_id") String shopperId,
+            @Query("status") String status,
+            @Query("market_id") String marketId
+    );
+
+    @GET("orders/{id}")
+    Call<ApiModels.Order> getOrderById(@Path("id") String id);
+
+    @PATCH("orders/{id}/status")
+    Call<ApiModels.Order> updateOrderStatus(
+            @Path("id") String id,
+            @Body ApiModels.UpdateStatusRequest body
+    );
+
+    @PATCH("orders/{id}/assign")
+    Call<ApiModels.OrderActionResponse> assignOrderShopper(
+            @Path("id") String id,
+            @Body ApiModels.AssignShopperRequest body
+    );
+
+    // Complaints
+    @GET("complaints")
+    Call<ApiModels.ListResponse<ApiModels.Complaint>> getComplaints(
+            @Query("customer_id") String customerId,
+            @Query("order_id") String orderId,
+            @Query("status") String status
+    );
+    @GET("complaints/{id}")
+    Call<ApiModels.Complaint> getComplaintById(@Path("id") String id);
+
+    @PATCH("complaints/{id}/status")
+    Call<ApiModels.ComplaintActionResponse> updateComplaintStatus(
+            @Path("id") String id,
+            @Body ApiModels.UpdateComplaintStatusRequest body
+    );
+
+    // Reports
+    @GET("reports/orders")
+    Call<ApiModels.OrderReport> getOrderReport(
+            @Query("from") String from,
+            @Query("to") String to
+    );
+
+    @GET("reports/markets")
+    Call<List<ApiModels.MarketRevenueReport>> getMarketRevenueReport(
+            @Query("from") String from,
+            @Query("to") String to
     );
 }

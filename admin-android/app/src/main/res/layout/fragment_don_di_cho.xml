@@ -40,6 +40,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
+        android:clipToPadding="false"
+        android:paddingEnd="14dp"
         android:scrollbars="none">
 
         <LinearLayout
@@ -76,7 +78,7 @@
                 android:layout_marginEnd="6dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
-                android:text="Đang đi chợ"
+                android:text="Đang xử lý"
                 android:textAllCaps="false"
                 android:textSize="12sp" />
 

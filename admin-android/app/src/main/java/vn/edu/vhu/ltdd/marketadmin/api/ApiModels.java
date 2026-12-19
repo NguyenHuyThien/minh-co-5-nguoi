@@ -147,4 +147,137 @@ public class ApiModels {
             this.phone = phone;
         }
     }
+    public static class Order {
+        public String id;
+        @SerializedName("market_id")
+        public String marketId;
+        @SerializedName("customer_id")
+        public String customerId;
+        @SerializedName("customer_name")
+        public String customerName;
+        @SerializedName("shopper_id")
+        public String shopperId;
+        @SerializedName("delivery_address")
+        public String deliveryAddress;
+        @SerializedName("delivery_note")
+        public String deliveryNote;
+        @SerializedName("delivery_slot")
+        public String deliverySlot;
+        public double subtotal;
+        @SerializedName("delivery_fee")
+        public double deliveryFee;
+        @SerializedName("total_amount")
+        public double totalAmount;
+        public String status;
+        @SerializedName("created_at")
+        public String createdAt;
+        @SerializedName("updated_at")
+        public String updatedAt;
+        public List<OrderItem> items;
+    }
+
+    public static class OrderItem {
+        public String id;
+        @SerializedName("order_id")
+        public String orderId;
+        @SerializedName("product_id")
+        public String productId;
+        @SerializedName("stall_id")
+        public String stallId;
+        @SerializedName("product_name")
+        public String productName;
+        @SerializedName("unit_price")
+        public double unitPrice;
+        public int quantity;
+        public String note;
+        @SerializedName("line_total")
+        public double lineTotal;
+    }
+
+    public static class AssignShopperRequest {
+        @SerializedName("shopper_id")
+        public String shopperId;
+
+        public AssignShopperRequest(String shopperId) {
+            this.shopperId = shopperId;
+        }
+    }
+
+    public static class UpdateStatusRequest {
+        public String status;
+
+        public UpdateStatusRequest(String status) {
+            this.status = status;
+        }
+    }
+
+    public static class Complaint {
+        public String id;
+        @SerializedName("order_id")
+        public String orderId;
+        @SerializedName("customer_id")
+        public String customerId;
+        public String title;
+        public String content;
+        public String status;
+        @SerializedName("admin_response")
+        public String adminResponse;
+        @SerializedName("created_at")
+        public String createdAt;
+        @SerializedName("resolved_at")
+        public String resolvedAt;
+        public List<ComplaintImage> images;
+    }
+
+    public static class ComplaintImage {
+        public String id;
+        @SerializedName("complaint_id")
+        public String complaintId;
+        @SerializedName("image_url")
+        public String imageUrl;
+        @SerializedName("created_at")
+        public String createdAt;
+    }
+
+    public static class UpdateComplaintStatusRequest {
+        public String status;
+        @SerializedName("admin_response")
+        public String adminResponse;
+
+        public UpdateComplaintStatusRequest(String status, String adminResponse) {
+            this.status = status;
+            this.adminResponse = adminResponse;
+        }
+    }
+
+    public static class OrderReport {
+        @SerializedName("total_orders")
+        public long totalOrders;
+        @SerializedName("pending_orders")
+        public long pendingOrders;
+        @SerializedName("completed_orders")
+        public long completedOrders;
+        @SerializedName("cancelled_orders")
+        public long cancelledOrders;
+        @SerializedName("completed_revenue")
+        public double completedRevenue;
+    }
+
+    public static class MarketRevenueReport {
+        @SerializedName("market_id")
+        public String marketId;
+        @SerializedName("total_orders")
+        public long totalOrders;
+        @SerializedName("total_revenue")
+        public double totalRevenue;
+    }
+    public static class OrderActionResponse {
+        public String message;
+        public Order order;
+    }
+
+    public static class ComplaintActionResponse {
+        public String message;
+        public Complaint complaint;
+    }
 }

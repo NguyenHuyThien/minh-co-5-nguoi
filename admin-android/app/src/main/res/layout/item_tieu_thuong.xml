@@ -6,7 +6,7 @@
     android:layout_marginBottom="10dp"
     android:foreground="?attr/selectableItemBackground"
     app:cardBackgroundColor="@android:color/white"
-    app:cardCornerRadius="12dp"
+    app:cardCornerRadius="14dp"
     app:cardElevation="2dp">
 
     <LinearLayout
@@ -18,70 +18,71 @@
 
         <ImageView
             android:id="@+id/ivAvatarTT"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:scaleType="centerCrop"
-            android:src="@android:drawable/ic_menu_myplaces" />
+            android:src="@android:drawable/ic_menu_myplaces"
+            app:tint="#0F766E" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
+            android:layout_marginEnd="10dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/tvMaTT"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvMaTT"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Tiểu thương TT-01"
-                    android:textColor="#1E293B"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvKhuVucNho"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:background="#F1F5F9"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="2dp"
-                    android:text="Rau củ"
-                    android:textColor="#475569"
-                    android:textSize="10sp" />
-            </LinearLayout>
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Chưa gán chủ sạp"
+                android:textColor="#1E293B"
+                android:textSize="15sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvHoTenTT"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Chủ sạp: Cô Tư Rau"
-                android:textColor="#475569"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Đang sở hữu: 0 sạp hàng"
+                android:textColor="#334155"
                 android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvSdtTT"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="SĐT: 0901 234 501"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="SĐT: Chưa có"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvViPhamTT"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Vi phạm: 0 lần"
                 android:textColor="#64748B"
                 android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/tvLyDoTT"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Lý do: Nghỉ phép cá nhân"
+                android:ellipsize="end"
+                android:maxLines="2"
                 android:textColor="#B91C1C"
                 android:textSize="11sp"
                 android:textStyle="italic"
@@ -93,8 +94,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="#DCFCE7"
+            android:maxLines="1"
             android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
+            android:paddingVertical="5dp"
             android:text="Hoạt động"
             android:textColor="#15803D"
             android:textSize="11sp"

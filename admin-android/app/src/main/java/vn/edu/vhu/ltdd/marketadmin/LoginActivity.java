@@ -167,7 +167,7 @@ public class LoginActivity extends AppCompatActivity {
                 return;
             }
 
-            ApiModels.RegisterRequest req = new ApiModels.RegisterRequest(email, matKhau, hoTen, "customer", sdt);
+            ApiModels.RegisterRequest req = new ApiModels.RegisterRequest(email, matKhau, hoTen, "admin", sdt);
             ApiClient.get(this).register(req).enqueue(new Callback<ApiModels.ItemResponse<ApiModels.User>>() {
                 @Override
                 public void onResponse(Call<ApiModels.ItemResponse<ApiModels.User>> call,

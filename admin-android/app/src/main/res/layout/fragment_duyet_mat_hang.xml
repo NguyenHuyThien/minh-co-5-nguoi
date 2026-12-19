@@ -96,7 +96,7 @@
                 android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
-                android:text="Cấm bán"
+                android:text=" Ngừng bán"
                 android:textAllCaps="false"
                 android:textSize="12sp" />
         </LinearLayout>
