@@ -14,6 +14,7 @@ Future<void> fill(WidgetTester tester, String key, String value) async {
 
 Future<void> submit(WidgetTester tester, String key) async {
   await tester.ensureVisible(field(key));
+  await tester.pumpAndSettle();
   await tester.tap(field(key));
   await tester.pumpAndSettle();
 }

@@ -1,19 +1,29 @@
 import 'package:flutter/material.dart';
 
 import '../models/cart_item.dart';
+import 'checkout_page.dart';
 import '../state/cart_controller.dart';
 import '../state/cart_scope.dart';
 import '../utils/currency_formatter.dart';
 import '../widgets/cart_note_dialog.dart';
 
 class CartPage extends StatefulWidget {
-  const CartPage({super.key});
+  const CartPage({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   State<CartPage> createState() => _CartPageState();
 }
 
 class _CartPageState extends State<CartPage> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   void _message(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -94,153 +104,171 @@ class _CartPageState extends State<CartPage> {
       groups.putIfAbsent(item.product.stallId, () => []).add(item);
     }
     final ordered = groups.values.expand((items) => items).toList();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Giỏ hàng · Demo')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView.builder(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.all(16),
-              itemCount: ordered.length + 2,
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Column(
+    final body = SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView.builder(
+            key: const PageStorageKey('demo_cart_list'),
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.all(16),
+            itemCount: ordered.length + 2,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      cart?.market?.name ?? 'Chưa chọn chợ',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Giỏ hàng và giá đều là dữ liệu mẫu. Giỏ chỉ giữ trong bộ nhớ, '
+                      'sẽ mất khi khởi động lại ứng dụng.',
+                    ),
+                    if (ordered.isEmpty) ...[
+                      const SizedBox(height: 24),
+                      const Text('Giỏ hàng đang trống.'),
+                    ],
+                  ],
+                );
+              }
+              if (index == ordered.length + 1) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        cart?.market?.name ?? 'Chưa chọn chợ',
+                        'Tạm tính tiền hàng: ${formatVnd(cart?.totalVnd ?? 0)}',
+                        key: const ValueKey('cart_total'),
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Giỏ hàng và giá đều là dữ liệu mẫu. Giỏ chỉ giữ trong bộ nhớ, '
-                        'sẽ mất khi khởi động lại ứng dụng.',
+                        'Chưa gồm phí dịch vụ. Không phải số tiền thanh toán chính thức; '
+                        'Backend cần kiểm tra lại giá và trạng thái trước khi đặt đơn.',
                       ),
-                      if (ordered.isEmpty) ...[
-                        const SizedBox(height: 24),
-                        const Text('Giỏ hàng đang trống.'),
-                      ],
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        key: const ValueKey('open_checkout'),
+                        onPressed: ordered.isEmpty
+                            ? null
+                            : () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const CheckoutPage(),
+                                ),
+                              ),
+                        child: const Text('Tiếp tục checkout · Demo'),
+                      ),
                     ],
-                  );
-                }
-                if (index == ordered.length + 1) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'Tạm tính tiền hàng: ${formatVnd(cart?.totalVnd ?? 0)}',
-                          key: const ValueKey('cart_total'),
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Chưa gồm phí dịch vụ. Không phải số tiền thanh toán chính thức; '
-                          'Backend cần kiểm tra lại giá và trạng thái trước khi đặt đơn.',
-                        ),
-                      ],
-                    ),
-                  );
-                }
-                final item = ordered[index - 1];
-                final startGroup =
-                    index == 1 ||
-                    ordered[index - 2].product.stallId != item.product.stallId;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (startGroup)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 24, bottom: 8),
-                        child: Text(
-                          'Gian hàng: ${item.product.stallName}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                    Card(
-                      key: ValueKey('cart_item_${item.id}'),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              item.product.name,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Giá mẫu: ${formatVnd(item.product.priceVnd)} / ${item.product.unit}',
-                            ),
-                            Text(
-                              'Số lượng: ${item.quantity} ${item.product.unit}',
-                            ),
-                            Text(
-                              'Ghi chú: ${item.note.isEmpty ? "Chưa có" : item.note}',
-                            ),
-                            Text(
-                              'Thành tiền mẫu: ${formatVnd(item.subtotalVnd)}',
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                IconButton(
-                                  key: ValueKey('cart_decrease_${item.id}'),
-                                  tooltip: 'Giảm số lượng',
-                                  onPressed: () {
-                                    if (item.quantity == 1) {
-                                      _delete(cart!, item);
-                                    } else {
-                                      _changeQuantity(
-                                        cart!,
-                                        item,
-                                        item.quantity - 1,
-                                      );
-                                    }
-                                  },
-                                  icon: const Icon(Icons.remove),
-                                ),
-                                IconButton(
-                                  key: ValueKey('cart_increase_${item.id}'),
-                                  tooltip: 'Tăng số lượng',
-                                  onPressed: () => _changeQuantity(
-                                    cart!,
-                                    item,
-                                    item.quantity + 1,
-                                  ),
-                                  icon: const Icon(Icons.add),
-                                ),
-                                TextButton.icon(
-                                  key: ValueKey('cart_note_${item.id}'),
-                                  onPressed: () => _editNote(cart!, item),
-                                  icon: const Icon(Icons.edit_note),
-                                  label: const Text('Sửa ghi chú'),
-                                ),
-                                IconButton(
-                                  key: ValueKey('cart_delete_${item.id}'),
-                                  tooltip: 'Xóa dòng hàng',
-                                  onPressed: () => _delete(cart!, item),
-                                  icon: const Icon(Icons.delete_outline),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 );
-              },
-            ),
+              }
+              final item = ordered[index - 1];
+              final startGroup =
+                  index == 1 ||
+                  ordered[index - 2].product.stallId != item.product.stallId;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (startGroup)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 24, bottom: 8),
+                      child: Text(
+                        'Gian hàng: ${item.product.stallName}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  Card(
+                    key: ValueKey('cart_item_${item.id}'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            item.product.name,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Giá mẫu: ${formatVnd(item.product.priceVnd)} / ${item.product.unit}',
+                          ),
+                          Text(
+                            'Số lượng: ${item.quantity} ${item.product.unit}',
+                          ),
+                          Text(
+                            'Ghi chú: ${item.note.isEmpty ? "Chưa có" : item.note}',
+                          ),
+                          Text(
+                            'Thành tiền mẫu: ${formatVnd(item.subtotalVnd)}',
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              IconButton(
+                                key: ValueKey('cart_decrease_${item.id}'),
+                                tooltip: 'Giảm số lượng',
+                                onPressed: () {
+                                  if (item.quantity == 1) {
+                                    _delete(cart!, item);
+                                  } else {
+                                    _changeQuantity(
+                                      cart!,
+                                      item,
+                                      item.quantity - 1,
+                                    );
+                                  }
+                                },
+                                icon: const Icon(Icons.remove),
+                              ),
+                              IconButton(
+                                key: ValueKey('cart_increase_${item.id}'),
+                                tooltip: 'Tăng số lượng',
+                                onPressed: () => _changeQuantity(
+                                  cart!,
+                                  item,
+                                  item.quantity + 1,
+                                ),
+                                icon: const Icon(Icons.add),
+                              ),
+                              TextButton.icon(
+                                key: ValueKey('cart_note_${item.id}'),
+                                onPressed: () => _editNote(cart!, item),
+                                icon: const Icon(Icons.edit_note),
+                                label: const Text('Sửa ghi chú'),
+                              ),
+                              IconButton(
+                                key: ValueKey('cart_delete_${item.id}'),
+                                tooltip: 'Xóa dòng hàng',
+                                onPressed: () => _delete(cart!, item),
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
+    return widget.embedded
+        ? body
+        : Scaffold(
+            appBar: AppBar(title: const Text('Giỏ hàng · Demo')),
+            body: body,
+          );
   }
 }

@@ -27,20 +27,19 @@ class _CartNoteDialogState extends State<CartNoteDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Ghi chú dòng hàng'),
-      content: SingleChildScrollView(
-        child: TextField(
-          key: const ValueKey('edit_cart_note'),
-          controller: _controller,
-          autofocus: true,
-          minLines: 1,
-          maxLines: 3,
-          keyboardType: TextInputType.multiline,
-          decoration: const InputDecoration(
-            labelText: 'Ghi chú',
-            hintText: 'Có thể để trống',
-            border: OutlineInputBorder(),
-          ),
+      content: TextField(
+        key: const ValueKey('edit_cart_note'),
+        controller: _controller,
+        autofocus: true,
+        minLines: 1,
+        maxLines: 3,
+        keyboardType: TextInputType.multiline,
+        decoration: const InputDecoration(
+          labelText: 'Ghi chú',
+          hintText: 'Có thể để trống',
+          border: OutlineInputBorder(),
         ),
       ),
       actions: [

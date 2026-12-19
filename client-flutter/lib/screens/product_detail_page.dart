@@ -180,7 +180,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                         const SizedBox(height: 16),
                         const Text(
                           'Giỏ chỉ giữ trong bộ nhớ và mất khi khởi động lại ứng dụng. '
-                          'Giá và tạm tính là dữ liệu mẫu; chưa đặt đơn hoặc thanh toán.',
+                          'Giá và tạm tính là dữ liệu mẫu; chưa đặt đơn thật hoặc thanh toán.',
                         ),
                       ],
                     ),
