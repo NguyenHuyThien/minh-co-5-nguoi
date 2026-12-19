@@ -1,9 +1,10 @@
+import 'catalog_services.dart';
 import '../models/product.dart';
 import 'mock_market_directory_service.dart';
 import 'mock_market_service.dart';
 
 // Chỉ cung cấp sản phẩm và giá minh họa trong bộ nhớ, không gọi API.
-class MockProductService {
+class MockProductService extends ProductService {
   MockProductService({
     this.scenario = MockMarketScenario.data,
     this.delay = const Duration(milliseconds: 600),
@@ -54,6 +55,7 @@ class MockProductService {
     return const ['kg', 'kg', 'gói'];
   }
 
+  @override
   Future<List<Product>> getProducts({
     required String marketId,
     String? stallId,

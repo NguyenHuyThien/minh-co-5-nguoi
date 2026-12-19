@@ -27,10 +27,25 @@ class CartController extends ChangeNotifier {
   Market? _market;
   int _nextId = 0;
   int _generation = 0;
+  int _revision = 0;
+  int get revision => _revision;
+  // Đổi chợ/tạo đơn thành công bắt đầu phiên giỏ mới.
+  int get generation => _generation;
 
   Market? get market => _market;
   List<CartItem> get items => List.unmodifiable(_items);
   int get totalVnd => _items.fold(0, (total, item) => total + item.subtotalVnd);
+
+  // Giữ chợ nhưng kết thúc phiên giỏ, vô hiệu mọi phiếu Hoàn tác cũ.
+  void clearAfterCheckout({required int expectedRevision}) {
+    if (_revision != expectedRevision) {
+      throw const CartException('Giỏ đã thay đổi, chưa thể xóa sau checkout.');
+    }
+    _items.clear();
+    _generation++;
+    _revision++;
+    notifyListeners();
+  }
 
   CartItem? itemById(String id) {
     for (final item in _items) {
@@ -51,6 +66,7 @@ class CartController extends ChangeNotifier {
     _items.clear();
     _generation++;
     _market = market;
+    _revision++;
     notifyListeners();
   }
 
@@ -91,6 +107,7 @@ class CartController extends ChangeNotifier {
     _items
       ..clear()
       ..addAll(items);
+    _revision++;
     notifyListeners();
   }
 
@@ -184,6 +201,7 @@ class CartController extends ChangeNotifier {
     if (index < 0) return null;
     final removal = CartRemoval._(_items[index], index, _generation, this);
     _items.removeAt(index);
+    _revision++;
     notifyListeners();
     return removal;
   }

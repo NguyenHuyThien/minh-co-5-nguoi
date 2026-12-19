@@ -1,9 +1,10 @@
+import 'catalog_services.dart';
 import '../models/market.dart';
 
 enum MockMarketScenario { data, empty, errorThenSuccess }
 
 // Chỉ cung cấp dữ liệu mẫu trong bộ nhớ; không gọi API hay lấy vị trí.
-class MockMarketService {
+class MockMarketService extends MarketService {
   MockMarketService({
     this.scenario = MockMarketScenario.data,
     this.delay = const Duration(milliseconds: 600),
@@ -31,6 +32,7 @@ class MockMarketService {
     ),
   ];
 
+  @override
   Future<List<Market>> getMarkets() async {
     final attempt = ++_attempts;
     await Future<void>.delayed(delay);

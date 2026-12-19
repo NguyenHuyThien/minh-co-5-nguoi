@@ -1,10 +1,11 @@
+import 'catalog_services.dart';
 import '../models/market_area.dart';
 import '../models/stall.dart';
 import 'mock_market_service.dart';
 
 // Dữ liệu minh họa trong bộ nhớ, không gọi API.
 // Dùng lại danh sách ID chợ để giữ nhất quán với màn hình chọn chợ.
-class MockMarketDirectoryService {
+class MockMarketDirectoryService extends MarketDirectoryService {
   MockMarketDirectoryService({
     this.scenario = MockMarketScenario.data,
     this.delay = const Duration(milliseconds: 600),
@@ -58,12 +59,14 @@ class MockMarketDirectoryService {
     }
   }
 
+  @override
   Future<List<MarketArea>> getAreas(String marketId) async {
     await _simulateLoad('areas:$marketId');
     if (scenario == MockMarketScenario.empty) return const [];
     return sampleAreas.where((area) => area.marketId == marketId).toList();
   }
 
+  @override
   Future<List<Stall>> getStalls(String marketId, String areaId) async {
     await _simulateLoad('stalls:$marketId:$areaId');
     if (scenario == MockMarketScenario.empty) return const [];
