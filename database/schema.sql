@@ -288,39 +288,6 @@ AFTER UPDATE OF price
 ON products FOR EACH ROW EXECUTE FUNCTION record_product_price_change();
 
 
--- DATA INTEGRITY: one non-rejected stall per owner per market.
--- NULL owner remains valid for unassigned/demo stalls.
-CREATE UNIQUE INDEX uq_stall_owner_market_active
-    ON stalls (market_id, owner_id)
-    WHERE owner_id IS NOT NULL AND status IN ('pending','approved','locked');
-
--- Prevent simultaneous duplicate applications and repeated approvals.
--- Rejected applications remain as history and may be resubmitted.
-CREATE UNIQUE INDEX uq_application_market_applicant_active
-    ON stall_applications (market_id, applicant_id)
-    WHERE status IN ('pending','approved');
-
--- Reject new pending applications from owners already holding a stall.
-CREATE OR REPLACE FUNCTION check_stall_application_eligibility()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF NEW.status = 'pending' AND EXISTS (
-        SELECT 1 FROM stalls
-        WHERE market_id = NEW.market_id AND owner_id = NEW.applicant_id
-          AND status IN ('pending','approved','locked')
-    ) THEN
-        RAISE EXCEPTION 'Chủ sạp đã có gian hàng trong chợ này'
-            USING ERRCODE = '23514';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_check_stall_application_eligibility
-BEFORE INSERT OR UPDATE OF market_id, applicant_id, status
-ON stall_applications FOR EACH ROW
-EXECUTE FUNCTION check_stall_application_eligibility();
-
 -- Case-insensitive uniqueness for identifiers and email.
 CREATE UNIQUE INDEX uq_stall_code_market_normalized
     ON stalls (market_id, lower(btrim(stall_code)));
@@ -378,3 +345,98 @@ DROP TRIGGER IF EXISTS trg_sync_product_stock_flag ON products;
 CREATE TRIGGER trg_sync_product_stock_flag
 BEFORE INSERT OR UPDATE OF stock_quantity, is_in_stock
 ON products FOR EACH ROW EXECUTE FUNCTION sync_product_stock_flag();
+
+-- Bổ sung cho sơ đồ, kiểm duyệt, phân công và lịch sử khóa.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS market_id uuid REFERENCES markets(id);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS product_code varchar(32) UNIQUE,
+    ADD COLUMN IF NOT EXISTS rejection_reason text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancellation_reason text;
+ALTER TABLE stall_applications ADD COLUMN IF NOT EXISTS stall_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stall_area_market ON stalls(id,area_id,market_id);
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='stall_applications'::regclass AND conname='fk_requested_position') THEN
+   ALTER TABLE stall_applications ADD CONSTRAINT fk_requested_position
+     FOREIGN KEY(stall_id,area_id,market_id) REFERENCES stalls(id,area_id,market_id);
+ END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pending_position ON stall_applications(stall_id) WHERE status='pending';
+CREATE TABLE IF NOT EXISTS merchant_violations (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ merchant_id uuid NOT NULL REFERENCES users(id),
+ market_id uuid NOT NULL,
+ stall_id uuid NOT NULL,
+ reason text NOT NULL CHECK (btrim(reason)<>''),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ FOREIGN KEY(stall_id,market_id) REFERENCES stalls(id,market_id)
+);
+CREATE OR REPLACE FUNCTION record_stall_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.status='locked' AND OLD.status<>'locked' AND NEW.owner_id IS NOT NULL THEN
+   INSERT INTO merchant_violations(merchant_id,market_id,stall_id,reason)
+   VALUES(NEW.owner_id,NEW.market_id,NEW.id,NEW.rejection_reason);
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_record_lock ON stalls;
+CREATE TRIGGER trg_record_lock AFTER UPDATE OF status ON stalls
+ FOR EACH ROW EXECUTE FUNCTION record_stall_lock();
+-- Hai suất thuê mỗi tiểu thương trong một chợ. Chỉ mục bảo vệ cả khi ghi đồng thời.
+ALTER TABLE stalls ADD COLUMN IF NOT EXISTS owner_slot smallint NOT NULL DEFAULT 1 CHECK(owner_slot IN (1,2));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_owner_slot ON stalls(market_id,owner_id,owner_slot)
+ WHERE owner_id IS NOT NULL AND status<>'rejected';
+DROP INDEX IF EXISTS uq_stall_owner_market_active;
+CREATE OR REPLACE FUNCTION choose_owner_slot() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.owner_id IS NOT NULL AND NEW.status<>'rejected' THEN
+  NEW.owner_slot := CASE WHEN EXISTS(SELECT FROM stalls WHERE market_id=NEW.market_id
+    AND owner_id=NEW.owner_id AND id<>NEW.id AND status<>'rejected' AND owner_slot=1) THEN 2 ELSE 1 END;
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_owner_slot ON stalls;
+CREATE TRIGGER trg_owner_slot BEFORE INSERT OR UPDATE OF owner_id,market_id,status ON stalls
+ FOR EACH ROW EXECUTE FUNCTION choose_owner_slot();
+CREATE UNIQUE INDEX IF NOT EXISTS uq_one_pending_application ON stall_applications(market_id,applicant_id)
+ WHERE status='pending';
+DROP INDEX IF EXISTS uq_application_market_applicant_active;
+CREATE OR REPLACE FUNCTION check_stall_application_eligibility() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.status='pending' THEN
+  IF (SELECT count(*) FROM stalls WHERE market_id=NEW.market_id AND owner_id=NEW.applicant_id AND status<>'rejected')>=2 THEN
+   RAISE EXCEPTION 'Đã giữ đủ hai sạp' USING ERRCODE='23514';
+  END IF;
+  IF NEW.stall_id IS NOT NULL AND NOT EXISTS(SELECT FROM stalls WHERE id=NEW.stall_id AND owner_id IS NULL AND status='pending' FOR UPDATE) THEN
+   RAISE EXCEPTION 'Vị trí không trống' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_check_stall_application_eligibility ON stall_applications;
+CREATE TRIGGER trg_check_stall_application_eligibility BEFORE INSERT OR UPDATE OF market_id,applicant_id,status,stall_id
+ ON stall_applications FOR EACH ROW EXECUTE FUNCTION check_stall_application_eligibility();
+-- PATCH sạp trên sơ đồ cũng xử lý hồ sơ đang chờ của đúng vị trí.
+CREATE OR REPLACE FUNCTION review_position() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ap stall_applications%ROWTYPE;
+BEGIN
+ IF OLD.owner_id IS NULL AND OLD.status='pending' AND NEW.status IN ('approved','rejected') THEN
+   SELECT * INTO ap FROM stall_applications WHERE stall_id=OLD.id AND status='pending' FOR UPDATE;
+   IF FOUND THEN
+     UPDATE stall_applications SET status=NEW.status,admin_note=NEW.rejection_reason,reviewed_at=now() WHERE id=ap.id;
+     IF NEW.status='approved' THEN
+       NEW.owner_id:=ap.applicant_id;
+       NEW.name:=ap.requested_stall_name;
+       NEW.contact_phone:=ap.contact_phone;
+     ELSE
+       NEW.status:='pending';
+       NEW.rejection_reason:=NULL;
+     END IF;
+   ELSIF NEW.status='approved' AND NEW.owner_id IS NULL THEN
+     RAISE EXCEPTION 'Chưa có hồ sơ cho vị trí này' USING ERRCODE='23514';
+   END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+-- PostgreSQL thực thi trigger theo thứ tự tên, trước khi chọn suất thuê.
+DROP TRIGGER IF EXISTS trg_apply_position ON stalls;
+CREATE TRIGGER trg_apply_position BEFORE UPDATE OF status ON stalls
+ FOR EACH ROW EXECUTE FUNCTION review_position();

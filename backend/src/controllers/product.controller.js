@@ -6,7 +6,7 @@ const productService = require('../services/product.service');
 // Xử lý request lấy danh sách sản phẩm
 async function getProducts(req, res, next) {
   try {
-    const { stallId, marketId, areaId, search, status, page, limit } = req.query;
+    const { stallId, marketId = req.query.market_id, areaId, search, status, page, limit } = req.query;
     const result = await productService.getAllProducts({
       stallId,
       marketId,
@@ -26,7 +26,7 @@ async function getProducts(req, res, next) {
 // Xử lý request lấy chi tiết một sản phẩm
 async function getProductById(req, res, next) {
   try {
-    const product = await productService.getProductById(req.params.id);
+    const product = await productService.getProductById(req.params.id, req.user?.role === 'admin');
     res.json({ data: product });
   } catch (err) {
     next(err);
@@ -41,3 +41,4 @@ async function updateStatus(req, res, next) {
 }
 
 module.exports = { getProducts, getProductById, updateStatus };
+

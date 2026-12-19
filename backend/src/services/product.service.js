@@ -31,8 +31,8 @@ async function getAllProducts({ stallId, marketId, areaId, search, status, isAdm
 }
 
 // Lấy chi tiết sản phẩm theo ID, trả lỗi 404 nếu không tìm thấy
-async function getProductById(id) {
-  const product = await productRepository.findById(id);
+async function getProductById(id, isAdmin = false) {
+  const product = await productRepository.findById(id, isAdmin);
   if (!product) {
     const err = new Error('Product not found');
     err.status = 404;
@@ -51,9 +51,13 @@ async function updateStatus(id, body = {}) {
   if (reason !== null && typeof reason !== 'string') {
     const err = new Error('Invalid reason'); err.status = 400; throw err;
   }
+  if (status === 'rejected' && !reason?.trim()) {
+    const err = new Error('Reason is required'); err.status = 400; throw err;
+  }
   const result = await productRepository.updateStatus(id, status, ['locked','rejected','hidden'].includes(status) ? reason : null);
   if (!result) { const err = new Error('Product not found'); err.status = 404; throw err; }
   return result;
 }
 
 module.exports = { getAllProducts, getProductById, updateStatus };
+

@@ -26,8 +26,7 @@ async function requireAdmin(req, res, next) {
 
 
 // GET /api/products - Lấy danh sách sản phẩm (hỗ trợ filter, search, pagination)
-router.get(
-  '/',
+const optionalUser = [
   (req, res, next) => req.headers.authorization ? authMiddleware(req, res, next) : next(),
   async (req, res, next) => {
     if (!req.user) return next();
@@ -37,14 +36,18 @@ router.get(
       next();
     } catch (err) { next(err); }
   },
-  validateUuidQueryParams(['stallId', 'marketId', 'areaId']),
+];
+router.get(
+  '/', ...optionalUser,
+  validateUuidQueryParams(['stallId', 'marketId', 'market_id', 'areaId']),
   validatePagination,
   getProducts
 );
 
 // GET /api/products/:id - Lấy chi tiết sản phẩm
-router.get('/:id', validateIdParam, getProductById);
+router.get('/:id', ...optionalUser, validateIdParam, getProductById);
 
 router.patch('/:id/status', authMiddleware, requireAdmin, validateIdParam, updateStatus);
 
 module.exports = router;
+

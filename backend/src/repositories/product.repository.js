@@ -22,7 +22,7 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin, pag
   if (!isAdmin) conditions.push("p.status = 'approved'", "s.status = 'approved'");
   if (isAdmin && status && status !== 'all') {
     params.push(status);
-    conditions.push(`p.status = ${params.length}`);
+    conditions.push(`p.status = $${params.length}`);
   }
 
   if (stallId) {
@@ -54,6 +54,7 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin, pag
     SELECT COUNT(*) AS total
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
+    LEFT JOIN users u ON u.id = s.owner_id
     ${whereClause}
   `;
   const countResult = await pool.query(countQuery, params);
@@ -67,11 +68,13 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin, pag
   const offsetPlaceholder = `$${params.length}`;
 
   const dataQuery = `
-    SELECT p.*, s.name AS stall_name, s.market_id, s.area_id
+    SELECT p.*, s.name AS stall_name, s.stall_code, s.market_id, s.area_id,
+           s.owner_id, u.full_name AS owner_name
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
+    LEFT JOIN users u ON u.id = s.owner_id
     ${whereClause}
-    ORDER BY p.created_at DESC
+    ORDER BY p.created_at DESC, p.id
     LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}
   `;
 
@@ -86,23 +89,26 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin, pag
 /**
  * Get a single product by ID, including stall info.
  */
-async function findById(id) {
+async function findById(id, isAdmin = false) {
   const query = `
-    SELECT p.*, s.name AS stall_name, s.market_id, s.area_id
+    SELECT p.*, s.name AS stall_name, s.stall_code, s.market_id, s.area_id,
+           s.owner_id, u.full_name AS owner_name
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
-    WHERE p.id = $1
+    LEFT JOIN users u ON u.id = s.owner_id
+    WHERE p.id = $1 AND ($2::boolean OR (p.status='approved' AND s.status='approved'))
   `;
-  const { rows } = await pool.query(query, [id]);
+  const { rows } = await pool.query(query, [id, isAdmin]);
   return rows[0] || null;
 }
 
 async function updateStatus(id, status, reason) {
   const { rows } = await pool.query(
-    'UPDATE products SET status = $2, updated_at = now() WHERE id = $1 RETURNING *',
-    [id, status]
+    'UPDATE products SET status = $2, rejection_reason = $3, updated_at = now() WHERE id = $1 RETURNING *',
+    [id, status, reason]
   );
   return rows[0] || null;
 }
 
 module.exports = { findAll, findById, updateStatus };
+
