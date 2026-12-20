@@ -1,113 +1,135 @@
 package vn.edu.vhu.ltdd.marketadmin.adapter;
 
 import android.graphics.Color;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+
 import androidx.annotation.NonNull;
-import androidx.cardview.widget.CardView;
 import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.ArrayList;
 import java.util.List;
 
 import vn.edu.vhu.ltdd.marketadmin.R;
 import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
 
-public class SapHangAdapter extends RecyclerView.Adapter<SapHangAdapter.SapViewHolder> {
+public class SapHangAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
-    private List<SapHang> listSap;
-    private final OnSapClickListener listener;
+    public static final int MODE_LIST = 0;
+    public static final int MODE_GRID = 1;
 
-    public interface OnSapClickListener {
-        void onSapClick(SapHang sap);
+    public interface OnStallClickListener {
+        void onStallClick(SapHang sap);
     }
 
-    public SapHangAdapter(List<SapHang> listSap, OnSapClickListener listener) {
-        this.listSap = listSap;
+    private final List<SapHang> items = new ArrayList<>();
+    private final OnStallClickListener listener;
+    private final int mode;
+
+    public SapHangAdapter(List<SapHang> initialData, OnStallClickListener listener, int mode) {
+        if (initialData != null) items.addAll(initialData);
         this.listener = listener;
+        this.mode = (mode == MODE_LIST) ? MODE_LIST : MODE_GRID;
     }
 
-    public void updateData(List<SapHang> newList) {
-        this.listSap = newList;
+    public void setData(List<SapHang> list) {
+        items.clear();
+        if (list != null) items.addAll(list);
         notifyDataSetChanged();
+    }
+
+    public void updateData(List<SapHang> list) {
+        setData(list);
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return mode;
     }
 
     @NonNull
     @Override
-    public SapViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_vi_tri_sap, parent, false);
-        return new SapViewHolder(view);
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        LayoutInflater inflater = LayoutInflater.from(parent.getContext());
+        View v = inflater.inflate(R.layout.item_sap_hang, parent, false);
+        return (viewType == MODE_LIST) ? new ListVH(v) : new GridVH(v);
     }
 
     @Override
-    public void onBindViewHolder(@NonNull SapViewHolder holder, int position) {
-        SapHang sap = listSap.get(position);
-        holder.tvMaSap.setText("Sạp " + sap.maSap);
-        holder.tvKhuVucLabel.setText(sap.khuVuc);
-
-        if (sap.trangThai == 2) {
-            holder.tvChuSap.setText(sap.tenGianHang + " • Chủ: " + sap.tenTieuThuong);
-            holder.tvChuSap.setTextColor(Color.parseColor("#334155"));
-            holder.tvTrangThaiBadge.setText("Hoạt động");
-            holder.tvTrangThaiBadge.setTextColor(Color.parseColor("#15803D"));
-            holder.cardTrangThaiBadge.setCardBackgroundColor(Color.parseColor("#DCFCE7"));
-        } else if (sap.trangThai == 1) {
-            holder.tvChuSap.setText("Hồ sơ chờ duyệt: " + sap.tenGianHang + " (" + sap.tenTieuThuong + ")");
-            holder.tvChuSap.setTextColor(Color.parseColor("#B45309"));
-            holder.tvTrangThaiBadge.setText("Chờ duyệt");
-            holder.tvTrangThaiBadge.setTextColor(Color.parseColor("#B45309"));
-            holder.cardTrangThaiBadge.setCardBackgroundColor(Color.parseColor("#FEF3C7"));
-        } else if (sap.trangThai == -2) {
-            String chu = (sap.tenTieuThuong != null && !sap.tenTieuThuong.isEmpty()) ? "Chủ: " + sap.tenTieuThuong + " • " : "";
-            holder.tvChuSap.setText(chu + "Khóa: " + sap.lyDo);
-            holder.tvChuSap.setTextColor(Color.parseColor("#B91C1C"));
-            holder.tvTrangThaiBadge.setText("Tạm khóa");
-            holder.tvTrangThaiBadge.setTextColor(Color.parseColor("#B91C1C"));
-            holder.cardTrangThaiBadge.setCardBackgroundColor(Color.parseColor("#FEE2E2"));
-        } else {
-            holder.tvChuSap.setText("Sạp trống • Sẵn sàng đăng ký");
-            holder.tvChuSap.setTextColor(Color.parseColor("#64748B"));
-            holder.tvTrangThaiBadge.setText("Sạp trống");
-            holder.tvTrangThaiBadge.setTextColor(Color.parseColor("#475569"));
-            holder.cardTrangThaiBadge.setCardBackgroundColor(Color.parseColor("#E2E8F0"));
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+        SapHang sap = items.get(position);
+        if (holder instanceof ListVH) {
+            bindList((ListVH) holder, sap);
+        } else if (holder instanceof GridVH) {
+            bindGrid((GridVH) holder, sap);
         }
+        holder.itemView.setOnClickListener(v -> {
+            if (listener != null) listener.onStallClick(sap);
+        });
+    }
 
-        String khuLower = (sap.khuVuc != null) ? sap.khuVuc.toLowerCase() : "";
-        if (khuLower.contains("rau")) {
-            holder.tvEmojiKhuVuc.setText("🥬");
-            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#DCFCE7"));
-        } else if (khuLower.contains("thịt") || khuLower.contains("cá") || khuLower.contains("thực phẩm")) {
-            holder.tvEmojiKhuVuc.setText("🥩");
-            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#FEE2E2"));
-        } else if (khuLower.contains("khô")) {
-            holder.tvEmojiKhuVuc.setText("🥜");
-            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#FEF3C7"));
+    private void bindGrid(GridVH h, SapHang s) {
+        String code = !TextUtils.isEmpty(s.maSap) ? s.maSap : ("Sạp #" + s.stallId);
+        h.tvMaSap.setText(code);
+
+        if (s.trangThai == 1) {
+            h.layout.setBackgroundResource(R.drawable.bg_stall_pending);
+            h.tvDot.setText("●");
+            h.tvDot.setTextColor(Color.parseColor("#D97706"));
+            h.tvTenChuSap.setText("Chờ duyệt");
+            h.tvTenChuSap.setTextColor(Color.parseColor("#B45309"));
+        } else if (s.trangThai == 0 || s.trangThai == -1) {
+            h.layout.setBackgroundResource(R.drawable.bg_stall_empty);
+            h.tvDot.setText("○");
+            h.tvDot.setTextColor(Color.parseColor("#2563EB"));
+            h.tvTenChuSap.setText("Trống");
+            h.tvTenChuSap.setTextColor(Color.parseColor("#334155"));
         } else {
-            holder.tvEmojiKhuVuc.setText("🍳");
-            holder.cardIconBg.setCardBackgroundColor(Color.parseColor("#E0E7FF"));
+            h.layout.setBackgroundResource(R.drawable.bg_stall_active);
+            h.tvDot.setText("●");
+            h.tvDot.setTextColor(Color.parseColor("#16A34A"));
+            h.tvTenChuSap.setText(!TextUtils.isEmpty(s.tenTieuThuong) ? s.tenTieuThuong : "Hoạt động");
+            h.tvTenChuSap.setTextColor(Color.parseColor("#475569"));
         }
+    }
 
-        holder.itemView.setOnClickListener(v -> listener.onSapClick(sap));
+    private void bindList(ListVH h, SapHang s) {
+        String code = !TextUtils.isEmpty(s.maSap) ? s.maSap : ("Sạp #" + s.stallId);
+        String khu = !TextUtils.isEmpty(s.khuVuc) ? s.khuVuc : "Chưa rõ khu";
+        String owner = !TextUtils.isEmpty(s.tenTieuThuong) ? s.tenTieuThuong : "Sạp trống";
+        h.tvTitle.setText(code + " • " + khu);
+        h.tvSubtitle.setText(owner + (!TextUtils.isEmpty(s.soDienThoai) ? " - " + s.soDienThoai : ""));
     }
 
     @Override
     public int getItemCount() {
-        return listSap.size();
+        return items.size();
     }
 
-    static class SapViewHolder extends RecyclerView.ViewHolder {
-        CardView cardIconBg, cardTrangThaiBadge;
-        TextView tvEmojiKhuVuc, tvMaSap, tvKhuVucLabel, tvChuSap, tvTrangThaiBadge;
+    static class GridVH extends RecyclerView.ViewHolder {
+        LinearLayout layout;
+        TextView tvMaSap, tvDot, tvTenChuSap;
 
-        public SapViewHolder(@NonNull View itemView) {
+        GridVH(@NonNull View itemView) {
             super(itemView);
-            cardIconBg = itemView.findViewById(R.id.cardIconBg);
-            cardTrangThaiBadge = itemView.findViewById(R.id.cardTrangThaiBadge);
-            tvEmojiKhuVuc = itemView.findViewById(R.id.tvEmojiKhuVuc);
+            layout = itemView.findViewById(R.id.layoutStallItem);
             tvMaSap = itemView.findViewById(R.id.tvMaSap);
-            tvKhuVucLabel = itemView.findViewById(R.id.tvKhuVucLabel);
-            tvChuSap = itemView.findViewById(R.id.tvChuSap);
-            tvTrangThaiBadge = itemView.findViewById(R.id.tvTrangThaiBadge);
+            tvDot = itemView.findViewById(R.id.tvDotTrangThai);
+            tvTenChuSap = itemView.findViewById(R.id.tvTenChuSap);
+        }
+    }
+
+    static class ListVH extends RecyclerView.ViewHolder {
+        TextView tvTitle, tvSubtitle;
+
+        ListVH(@NonNull View itemView) {
+            super(itemView);
+            tvTitle = itemView.findViewById(R.id.tvMaSap);
+            tvSubtitle = itemView.findViewById(R.id.tvTenChuSap);
         }
     }
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_trang_chu"
+        android:icon="@android:drawable/ic_menu_today"
+        android:title="Trang chủ" />
+    <item
+        android:id="@+id/nav_cho"
+        android:icon="@android:drawable/ic_dialog_map"
+        android:title="Chợ" />
+    <item
+        android:id="@+id/nav_tieu_thuong"
+        android:icon="@android:drawable/ic_menu_myplaces"
+        android:title="Tiểu thương" />
+    <item
+        android:id="@+id/nav_don_hang"
+        android:icon="@android:drawable/ic_menu_directions"
+        android:title="Đơn hàng" />
+    <item
+        android:id="@+id/nav_bao_cao"
+        android:icon="@android:drawable/ic_menu_recent_history"
+        android:title="Báo cáo" />
+    <item
+        android:id="@+id/nav_toi"
+        android:icon="@android:drawable/ic_lock_power_off"
+        android:title="Tôi" />
+</menu>

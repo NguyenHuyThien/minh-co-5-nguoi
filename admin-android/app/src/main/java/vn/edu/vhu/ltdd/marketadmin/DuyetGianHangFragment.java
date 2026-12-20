@@ -20,6 +20,8 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.card.MaterialCardView;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -39,7 +41,11 @@ public class DuyetGianHangFragment extends Fragment {
     private TextView tvThongKeHoSo;
     private TextView tvTrongHoSo;
     private EditText edtTimKiemHoSo;
-    private Button btnLocAll, btnLocPending, btnLocApproved, btnLocRejected, btnLocLocked;
+    private Button btnLocAll, btnLocApproved, btnLocRejected, btnLocLocked;
+    private MaterialCardView btnLocPending;
+    private TextView tvLabelPending;
+    private MaterialCardView cardTagPending;
+    private TextView tvTagPending;
 
     private final List<HoSoGianHang> tatCaHoSo = new ArrayList<>();
     private final List<HoSoGianHang> danhSachHienThi = new ArrayList<>();
@@ -102,11 +108,14 @@ public class DuyetGianHangFragment extends Fragment {
 
         btnLocAll = view.findViewById(R.id.btnLocAll);
         btnLocPending = view.findViewById(R.id.btnLocPending);
+        tvLabelPending = view.findViewById(R.id.tvLabelPending);
+        cardTagPending = view.findViewById(R.id.cardTagPending);
+        tvTagPending = view.findViewById(R.id.tvTagPending);
         btnLocApproved = view.findViewById(R.id.btnLocApproved);
         btnLocRejected = view.findViewById(R.id.btnLocRejected);
         btnLocLocked = view.findViewById(R.id.btnLocLocked);
 
-        btnLocPending.setText("Chờ duyệt");
+        if (tvLabelPending != null) tvLabelPending.setText("Chờ duyệt");
         btnLocApproved.setText("Đã duyệt");
         btnLocRejected.setText("Từ chối");
         btnLocLocked.setText("Đã khóa");
@@ -190,7 +199,6 @@ public class DuyetGianHangFragment extends Fragment {
                                 String ownerName = st.ownerName != null ? st.ownerName.trim() : "";
                                 String trangThai = chuanHoaTrangThaiHoSo(st.status);
 
-                                // Bỏ qua sạp trống chưa có chủ đăng ký và chưa có trạng thái hồ sơ
                                 boolean coThongTinDangKy = !ownerId.isEmpty() || !ownerName.isEmpty();
                                 if (!coThongTinDangKy && trangThai == null) {
                                     continue;
@@ -312,7 +320,9 @@ public class DuyetGianHangFragment extends Fragment {
 
     private void thietLapBoLocVaTimKiem() {
         btnLocAll.setOnClickListener(v -> chonTrangThaiLoc("all"));
-        btnLocPending.setOnClickListener(v -> chonTrangThaiLoc("pending"));
+        if (btnLocPending != null) {
+            btnLocPending.setOnClickListener(v -> chonTrangThaiLoc("pending"));
+        }
         btnLocApproved.setOnClickListener(v -> chonTrangThaiLoc("approved"));
         btnLocRejected.setOnClickListener(v -> chonTrangThaiLoc("rejected"));
         btnLocLocked.setOnClickListener(v -> chonTrangThaiLoc("locked"));
@@ -341,13 +351,33 @@ public class DuyetGianHangFragment extends Fragment {
     }
 
     private void capNhatMauNutLoc() {
-        Button[] buttons = {btnLocAll, btnLocPending, btnLocApproved, btnLocRejected, btnLocLocked};
-        String[] statuses = {"all", "pending", "approved", "rejected", "locked"};
+        Button[] buttons = {btnLocAll, btnLocApproved, btnLocRejected, btnLocLocked};
+        String[] statuses = {"all", "approved", "rejected", "locked"};
         for (int i = 0; i < buttons.length; i++) {
             boolean active = statuses[i].equals(trangThaiDangLoc);
             buttons[i].setBackgroundColor(Color.parseColor(active ? "#1B5E20" : "#E0E6E0"));
             buttons[i].setTextColor(Color.parseColor(active ? "#FFFFFF" : "#212121"));
         }
+
+        boolean pendingActive = "pending".equals(trangThaiDangLoc);
+        if (btnLocPending != null) {
+            btnLocPending.setCardBackgroundColor(Color.parseColor(pendingActive ? "#1B5E20" : "#E0E6E0"));
+        }
+        if (tvLabelPending != null) {
+            tvLabelPending.setTextColor(Color.parseColor(pendingActive ? "#FFFFFF" : "#212121"));
+        }
+    }
+
+    private void capNhatTagChoDuyet(int soChoDuyet) {
+        if (tvTagPending == null) return;
+        tvTagPending.setText(String.valueOf(Math.max(soChoDuyet, 0)));
+        boolean coViec = soChoDuyet > 0;
+        if (cardTagPending != null) {
+            cardTagPending.setCardBackgroundColor(Color.parseColor(coViec ? "#DC2626" : "#FFFFFF"));
+            cardTagPending.setStrokeColor(Color.parseColor(coViec ? "#DC2626" : "#E2E8F0"));
+            cardTagPending.setStrokeWidth((int) (1 * getResources().getDisplayMetrics().density));
+        }
+        tvTagPending.setTextColor(Color.parseColor(coViec ? "#FFFFFF" : "#64748B"));
     }
 
     private void thietLapRecyclerView() {
@@ -386,6 +416,7 @@ public class DuyetGianHangFragment extends Fragment {
         tvThongKeHoSo.setText("Tổng: " + tatCaHoSo.size()
                 + " · Chờ duyệt: " + soChoDuyet
                 + " · Đã duyệt: " + soDaDuyet);
+        capNhatTagChoDuyet(soChoDuyet);
 
         danhSachHienThi.clear();
         for (HoSoGianHang hoSo : tatCaHoSo) {

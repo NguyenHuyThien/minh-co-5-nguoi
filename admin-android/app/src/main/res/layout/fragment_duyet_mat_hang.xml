@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#F4F6F4"
@@ -44,6 +45,7 @@
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <Button
@@ -57,16 +59,60 @@
                 android:textAllCaps="false"
                 android:textSize="12sp" />
 
-            <Button
+            <com.google.android.material.card.MaterialCardView
                 android:id="@+id/btnLocPendingMH"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
                 android:layout_marginEnd="6dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Chờ duyệt"
-                android:textAllCaps="false"
-                android:textSize="12sp" />
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                app:cardBackgroundColor="#166534"
+                app:cardCornerRadius="999dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp">
+
+                    <TextView
+                        android:id="@+id/tvLabelPendingMH"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Chờ duyệt"
+                        android:textColor="@android:color/white"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/cardTagPendingMH"
+                        android:layout_width="wrap_content"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="6dp"
+                        app:cardBackgroundColor="#DC2626"
+                        app:cardCornerRadius="999dp"
+                        app:cardElevation="0dp"
+                        app:strokeColor="#DC2626"
+                        app:strokeWidth="1dp">
+
+                        <TextView
+                            android:id="@+id/tvTagPendingMH"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:minWidth="18dp"
+                            android:paddingHorizontal="4dp"
+                            android:text="0"
+                            android:textColor="@android:color/white"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
 
             <Button
                 android:id="@+id/btnLocApprovedMH"
@@ -96,7 +142,7 @@
                 android:layout_height="38dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
-                android:text=" Ngừng bán"
+                android:text="Ngừng bán"
                 android:textAllCaps="false"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -121,3 +167,4 @@
         android:layout_weight="1" />
 
 </LinearLayout>
+   

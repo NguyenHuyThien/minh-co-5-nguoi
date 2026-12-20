@@ -1,15 +1,18 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -21,12 +24,19 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.card.MaterialCardView;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -41,7 +51,16 @@ public class DuyetMatHangFragment extends Fragment {
     private TextView tvThongKeMatHang;
     private TextView tvTrongMatHang;
     private EditText edtTimKiemMatHang;
-    private Button btnLocAllMH, btnLocPendingMH, btnLocApprovedMH, btnLocRejectedMH, btnLocLockedMH;
+
+    private View btnLocAllMH;
+    private View btnLocPendingMH;
+    private View btnLocApprovedMH;
+    private View btnLocRejectedMH;
+    private View btnLocLockedMH;
+
+    private TextView tvLabelPendingMH;
+    private MaterialCardView cardTagPendingMH;
+    private TextView tvTagPendingMH;
 
     private final List<MatHangDuyet> tatCaMatHang = new ArrayList<>();
     private final List<MatHangDuyet> danhSachHienThi = new ArrayList<>();
@@ -49,6 +68,10 @@ public class DuyetMatHangFragment extends Fragment {
 
     private String trangThaiDangLoc = "all";
     private String tuKhoaTimKiem = "";
+
+    private static final ExecutorService IMAGE_EXECUTOR = Executors.newFixedThreadPool(3);
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Map<String, Bitmap> IMAGE_CACHE = new HashMap<>();
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuTheoCho(marketId);
@@ -111,7 +134,76 @@ public class DuyetMatHangFragment extends Fragment {
 
     private static void hienThiAnhSanPham(ImageView imageView, MatHangDuyet mh) {
         if (imageView == null) return;
-        imageView.setImageResource(layAnhHopLe(mh.anhResId));
+        int fallbackRes = layAnhHopLe(mh.anhResId);
+        String url = mh.imageUrl != null ? mh.imageUrl.trim() : "";
+
+        imageView.setTag(url);
+        imageView.setImageResource(fallbackRes);
+
+        if (TextUtils.isEmpty(url)) return;
+
+        synchronized (IMAGE_CACHE) {
+            Bitmap cached = IMAGE_CACHE.get(url);
+            if (cached != null) {
+                imageView.setImageBitmap(cached);
+                return;
+            }
+        }
+
+        IMAGE_EXECUTOR.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL targetUrl = new URL(url);
+                connection = (HttpURLConnection) targetUrl.openConnection();
+                connection.setConnectTimeout(6000);
+                connection.setReadTimeout(8000);
+                connection.setDoInput(true);
+                connection.connect();
+
+                if (connection.getResponseCode() == HttpURLConnection.HTTP_OK) {
+                    try (InputStream input = connection.getInputStream()) {
+                        Bitmap bitmap = BitmapFactory.decodeStream(input);
+                        if (bitmap != null) {
+                            synchronized (IMAGE_CACHE) {
+                                if (IMAGE_CACHE.size() > 100) {
+                                    IMAGE_CACHE.clear();
+                                }
+                                IMAGE_CACHE.put(url, bitmap);
+                            }
+                            MAIN_HANDLER.post(() -> {
+                                if (url.equals(imageView.getTag())) {
+                                    imageView.setImageBitmap(bitmap);
+                                }
+                            });
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Giữ ảnh fallback khi tải ảnh lỗi
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        });
+    }
+
+    @Nullable
+    private TextView timTextViewTheoTen(View root, String name) {
+        if (root == null || getContext() == null) return null;
+        int id = getContext().getResources().getIdentifier(name, "id", getContext().getPackageName());
+        if (id == 0) return null;
+        View v = root.findViewById(id);
+        return (v instanceof TextView) ? (TextView) v : null;
+    }
+
+    @Nullable
+    private MaterialCardView timCardTheoTen(View root, String name) {
+        if (root == null || getContext() == null) return null;
+        int id = getContext().getResources().getIdentifier(name, "id", getContext().getPackageName());
+        if (id == 0) return null;
+        View v = root.findViewById(id);
+        return (v instanceof MaterialCardView) ? (MaterialCardView) v : null;
     }
 
     @Nullable
@@ -132,7 +224,13 @@ public class DuyetMatHangFragment extends Fragment {
         btnLocRejectedMH = view.findViewById(R.id.btnLocRejectedMH);
         btnLocLockedMH = view.findViewById(R.id.btnLocLockedMH);
 
-        btnLocLockedMH.setText("Ngừng bán");
+        tvLabelPendingMH = timTextViewTheoTen(view, "tvLabelPendingMH");
+        cardTagPendingMH = timCardTheoTen(view, "cardTagPendingMH");
+        tvTagPendingMH = timTextViewTheoTen(view, "tvTagPendingMH");
+
+        if (btnLocLockedMH instanceof TextView) {
+            ((TextView) btnLocLockedMH).setText("Ngừng bán");
+        }
 
         thietLapBoLocVaTimKiem();
         thietLapRecyclerView();
@@ -329,27 +427,29 @@ public class DuyetMatHangFragment extends Fragment {
     }
 
     private void thietLapBoLocVaTimKiem() {
-        btnLocAllMH.setOnClickListener(v -> chonTrangThaiLoc("all"));
-        btnLocPendingMH.setOnClickListener(v -> chonTrangThaiLoc("pending"));
-        btnLocApprovedMH.setOnClickListener(v -> chonTrangThaiLoc("approved"));
-        btnLocRejectedMH.setOnClickListener(v -> chonTrangThaiLoc("rejected"));
-        btnLocLockedMH.setOnClickListener(v -> chonTrangThaiLoc("hidden"));
+        if (btnLocAllMH != null) btnLocAllMH.setOnClickListener(v -> chonTrangThaiLoc("all"));
+        if (btnLocPendingMH != null) btnLocPendingMH.setOnClickListener(v -> chonTrangThaiLoc("pending"));
+        if (btnLocApprovedMH != null) btnLocApprovedMH.setOnClickListener(v -> chonTrangThaiLoc("approved"));
+        if (btnLocRejectedMH != null) btnLocRejectedMH.setOnClickListener(v -> chonTrangThaiLoc("rejected"));
+        if (btnLocLockedMH != null) btnLocLockedMH.setOnClickListener(v -> chonTrangThaiLoc("hidden"));
 
-        edtTimKiemMatHang.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
+        if (edtTimKiemMatHang != null) {
+            edtTimKiemMatHang.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
 
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                tuKhoaTimKiem = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
-                apDungBoLoc();
-            }
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    tuKhoaTimKiem = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                    apDungBoLoc();
+                }
 
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
+                @Override
+                public void afterTextChanged(Editable s) {
+                }
+            });
+        }
     }
 
     private void chonTrangThaiLoc(String trangThai) {
@@ -359,13 +459,48 @@ public class DuyetMatHangFragment extends Fragment {
     }
 
     private void capNhatMauNutLoc() {
-        Button[] buttons = {btnLocAllMH, btnLocPendingMH, btnLocApprovedMH, btnLocRejectedMH, btnLocLockedMH};
+        View[] views = {btnLocAllMH, btnLocPendingMH, btnLocApprovedMH, btnLocRejectedMH, btnLocLockedMH};
         String[] statuses = {"all", "pending", "approved", "rejected", "hidden"};
-        for (int i = 0; i < buttons.length; i++) {
+
+        int activeBg = Color.parseColor("#1B5E20");
+        int inactiveBg = Color.parseColor("#E0E6E0");
+        int activeText = Color.parseColor("#FFFFFF");
+        int inactiveText = Color.parseColor("#212121");
+
+        for (int i = 0; i < views.length; i++) {
+            View v = views[i];
+            if (v == null) continue;
             boolean active = statuses[i].equals(trangThaiDangLoc);
-            buttons[i].setBackgroundColor(Color.parseColor(active ? "#1B5E20" : "#E0E6E0"));
-            buttons[i].setTextColor(Color.parseColor(active ? "#FFFFFF" : "#212121"));
+
+            if (v instanceof MaterialCardView) {
+                ((MaterialCardView) v).setCardBackgroundColor(active ? activeBg : inactiveBg);
+            } else {
+                v.setBackgroundColor(active ? activeBg : inactiveBg);
+            }
+
+            if (v instanceof TextView) {
+                ((TextView) v).setTextColor(active ? activeText : inactiveText);
+            }
         }
+
+        if (tvLabelPendingMH != null) {
+            boolean pendingActive = "pending".equals(trangThaiDangLoc);
+            tvLabelPendingMH.setTextColor(pendingActive ? activeText : inactiveText);
+        }
+    }
+
+    private void capNhatTagChoDuyet(int soChoDuyet) {
+        if (tvTagPendingMH == null) return;
+        int count = Math.max(soChoDuyet, 0);
+        tvTagPendingMH.setText(String.valueOf(count));
+
+        boolean coViec = count > 0;
+        if (cardTagPendingMH != null && isAdded()) {
+            cardTagPendingMH.setCardBackgroundColor(Color.parseColor(coViec ? "#DC2626" : "#FFFFFF"));
+            cardTagPendingMH.setStrokeColor(Color.parseColor(coViec ? "#DC2626" : "#E2E8F0"));
+            cardTagPendingMH.setStrokeWidth((int) (1 * getResources().getDisplayMetrics().density));
+        }
+        tvTagPendingMH.setTextColor(Color.parseColor(coViec ? "#FFFFFF" : "#64748B"));
     }
 
     private void thietLapRecyclerView() {
@@ -399,8 +534,10 @@ public class DuyetMatHangFragment extends Fragment {
         for (MatHangDuyet mh : tatCaMatHang) {
             if ("pending".equals(mh.trangThai)) soChoDuyet++;
         }
-        tvThongKeMatHang.setText("Tổng: " + tatCaMatHang.size()
-                + " · Chờ duyệt: " + soChoDuyet);
+        if (tvThongKeMatHang != null) {
+            tvThongKeMatHang.setText("Tổng: " + tatCaMatHang.size() + " · Chờ duyệt: " + soChoDuyet);
+        }
+        capNhatTagChoDuyet(soChoDuyet);
 
         danhSachHienThi.clear();
         for (MatHangDuyet mh : tatCaMatHang) {
@@ -418,9 +555,15 @@ public class DuyetMatHangFragment extends Fragment {
             }
         }
 
-        adapter.notifyDataSetChanged();
-        tvTrongMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
-        rvDuyetMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        if (tvTrongMatHang != null) {
+            tvTrongMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        if (rvDuyetMatHang != null) {
+            rvDuyetMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void hienDialogChiTiet(MatHangDuyet mh) {
@@ -580,7 +723,7 @@ public class DuyetMatHangFragment extends Fragment {
         static class MatHangViewHolder extends RecyclerView.ViewHolder {
             ImageView imgAnhMatHang;
             TextView tvTieuDeMatHang, tvBadgeTrangThaiMH, tvGiaVaTonKho, tvGianHangChuSap, tvMoTaMatHang, tvLyDoMatHang;
-            Button btnChiTietMH, btnDuyetMH, btnTuChoiHoacNgungMH;
+            TextView btnChiTietMH, btnDuyetMH, btnTuChoiHoacNgungMH;
 
             MatHangViewHolder(@NonNull View itemView) {
                 super(itemView);
