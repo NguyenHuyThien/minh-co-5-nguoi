@@ -32,7 +32,7 @@ app.use('/api/stalls', stallRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/products', productImageRoutes);
 
-app.use('/api/orders', adminList('orders', [['marketId', 'market_id'], ['customerId', 'customer_id']]));
+app.use('/api/orders', require('./routes/orders.routes'));
 app.use('/api/merchants', adminList('merchantList', [['marketId', 'market_id']]));
 app.use('/api/shoppers', adminList('shopperList', [['marketId', 'market_id']]));
 app.use('/api/stall-applications', adminList('applications', [['marketId', 'market_id']]));
