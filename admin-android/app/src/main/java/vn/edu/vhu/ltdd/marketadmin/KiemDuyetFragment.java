@@ -22,13 +22,21 @@ import com.google.android.material.tabs.TabLayoutMediator;
 
 public class KiemDuyetFragment extends Fragment {
 
+    private static final String ARG_INITIAL_TAB = "INITIAL_TAB";
+    private static final String ARG_INITIAL_FILTER = "INITIAL_FILTER";
+
     private TabLayout tabKiemDuyet;
     private ViewPager2 viewPagerKiemDuyet;
 
     public static KiemDuyetFragment newInstance(int initialTab) {
+        return newInstance(initialTab, "pending");
+    }
+
+    public static KiemDuyetFragment newInstance(int initialTab, String initialFilter) {
         KiemDuyetFragment fragment = new KiemDuyetFragment();
         Bundle args = new Bundle();
-        args.putInt("INITIAL_TAB", initialTab);
+        args.putInt(ARG_INITIAL_TAB, initialTab);
+        args.putString(ARG_INITIAL_FILTER, initialFilter != null ? initialFilter : "pending");
         fragment.setArguments(args);
         return fragment;
     }
@@ -43,14 +51,25 @@ public class KiemDuyetFragment extends Fragment {
         tabKiemDuyet = view.findViewById(R.id.tabKiemDuyet);
         viewPagerKiemDuyet = view.findViewById(R.id.viewPagerKiemDuyet);
 
+        String initialFilter = "pending";
+        int initialTab = 0;
+        if (getArguments() != null) {
+            initialTab = getArguments().getInt(ARG_INITIAL_TAB, 0);
+            String filterArg = getArguments().getString(ARG_INITIAL_FILTER);
+            if (filterArg != null && !filterArg.trim().isEmpty()) {
+                initialFilter = filterArg.trim();
+            }
+        }
+        final String filterForTabs = initialFilter;
+
         viewPagerKiemDuyet.setAdapter(new FragmentStateAdapter(this) {
             @NonNull
             @Override
             public Fragment createFragment(int position) {
                 if (position == 0) {
-                    return new DuyetGianHangFragment();
+                    return DuyetGianHangFragment.newInstance(filterForTabs);
                 } else {
-                    return new DuyetMatHangFragment();
+                    return DuyetMatHangFragment.newInstance(filterForTabs);
                 }
             }
 
@@ -68,15 +87,11 @@ public class KiemDuyetFragment extends Fragment {
             }
         }).attach();
 
-        if (getArguments() != null) {
-            int initialTab = getArguments().getInt("INITIAL_TAB", 0);
-            viewPagerKiemDuyet.setCurrentItem(initialTab, false);
-        }
+        viewPagerKiemDuyet.setCurrentItem(initialTab, false);
 
         return view;
     }
 
-    // Dùng nếu muốn hiện số lượng chờ duyệt trực tiếp trên TabLayout
     public void capNhatBadgeTab(int tabIndex, int soLuongChoDuyet) {
         if (tabKiemDuyet == null) return;
         TabLayout.Tab tab = tabKiemDuyet.getTabAt(tabIndex);
@@ -94,7 +109,6 @@ public class KiemDuyetFragment extends Fragment {
         }
     }
 
-    // Helper dùng chung cho chip/nút lọc "Chờ duyệt" trong DuyetGianHangFragment & DuyetMatHangFragment
     public static void capNhatTagChoDuyet(TextView tvTag, int soLuongChoDuyet) {
         if (tvTag == null) return;
 

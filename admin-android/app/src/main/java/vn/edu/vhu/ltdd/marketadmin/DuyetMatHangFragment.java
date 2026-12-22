@@ -41,11 +41,14 @@ import java.util.concurrent.Executors;
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
+import vn.edu.vhu.ltdd.marketadmin.R;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class DuyetMatHangFragment extends Fragment {
+
+    private static final String ARG_INITIAL_FILTER = "INITIAL_FILTER";
 
     private RecyclerView rvDuyetMatHang;
     private TextView tvThongKeMatHang;
@@ -66,7 +69,7 @@ public class DuyetMatHangFragment extends Fragment {
     private final List<MatHangDuyet> danhSachHienThi = new ArrayList<>();
     private MatHangAdapter adapter;
 
-    private String trangThaiDangLoc = "all";
+    private String trangThaiDangLoc = "pending";
     private String tuKhoaTimKiem = "";
 
     private static final ExecutorService IMAGE_EXECUTOR = Executors.newFixedThreadPool(3);
@@ -75,6 +78,14 @@ public class DuyetMatHangFragment extends Fragment {
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuTheoCho(marketId);
+
+    public static DuyetMatHangFragment newInstance(String initialFilter) {
+        DuyetMatHangFragment fragment = new DuyetMatHangFragment();
+        Bundle args = new Bundle();
+        args.putString(ARG_INITIAL_FILTER, initialFilter != null ? initialFilter : "pending");
+        fragment.setArguments(args);
+        return fragment;
+    }
 
     public static class MatHangDuyet {
         public final String maDinhDanh;
@@ -179,7 +190,6 @@ public class DuyetMatHangFragment extends Fragment {
                     }
                 }
             } catch (Exception ignored) {
-                // Giữ ảnh fallback khi tải ảnh lỗi
             } finally {
                 if (connection != null) {
                     connection.disconnect();
@@ -212,6 +222,13 @@ public class DuyetMatHangFragment extends Fragment {
                              @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_duyet_mat_hang, container, false);
+
+        if (getArguments() != null) {
+            String filterArg = getArguments().getString(ARG_INITIAL_FILTER);
+            if (filterArg != null && !filterArg.trim().isEmpty()) {
+                trangThaiDangLoc = filterArg.trim().toLowerCase(Locale.ROOT);
+            }
+        }
 
         rvDuyetMatHang = view.findViewById(R.id.rvDuyetMatHang);
         tvThongKeMatHang = view.findViewById(R.id.tvThongKeMatHang);

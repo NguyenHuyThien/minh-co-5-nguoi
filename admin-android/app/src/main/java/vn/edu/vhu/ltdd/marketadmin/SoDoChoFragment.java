@@ -9,11 +9,8 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,16 +21,13 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.IOException;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,11 +47,11 @@ public class SoDoChoFragment extends Fragment {
 
     private RecyclerView rvSoDoSap;
     private SapHangAdapter adapter;
-    private Spinner spChonKhuVuc;
     private TextView tvBadgeKiemDuyetCho;
-
-    private String khuVucHienTai = "Tất cả";
-    private boolean dangCapNhatSpinner = false;
+    private TextView tvChuThichCotA;
+    private TextView tvChuThichCotB;
+    private TextView tvChuThichCotC;
+    private TextView tvChuThichCotD;
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuSapTheoCho(marketId);
@@ -73,7 +67,10 @@ public class SoDoChoFragment extends Fragment {
 
         View cardMoKiemDuyet = view.findViewById(R.id.cardMoKiemDuyet);
         tvBadgeKiemDuyetCho = view.findViewById(R.id.tvBadgeKiemDuyetCho);
-        spChonKhuVuc = view.findViewById(R.id.spChonKhuVuc);
+        tvChuThichCotA = view.findViewById(R.id.tvChuThichCotA);
+        tvChuThichCotB = view.findViewById(R.id.tvChuThichCotB);
+        tvChuThichCotC = view.findViewById(R.id.tvChuThichCotC);
+        tvChuThichCotD = view.findViewById(R.id.tvChuThichCotD);
         rvSoDoSap = view.findViewById(R.id.rvSoDoSap);
 
         rvSoDoSap.setLayoutManager(new GridLayoutManager(getContext(), 4));
@@ -95,7 +92,7 @@ public class SoDoChoFragment extends Fragment {
             });
         }
 
-        capNhatSpinnerKhuVuc();
+        capNhatChuThichCot();
         locVaHienThiDanhSach();
         return view;
     }
@@ -116,47 +113,30 @@ public class SoDoChoFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
-        capNhatSpinnerKhuVuc();
+        capNhatChuThichCot();
         locVaHienThiDanhSach();
     }
 
-    private void capNhatSpinnerKhuVuc() {
-        if (getContext() == null || spChonKhuVuc == null) return;
-
-        Set<String> khuVucSet = new LinkedHashSet<>();
-        khuVucSet.add("Tất cả");
-
-        for (SapHang s : MarketRepository.dsSap) {
-            if (s != null && !TextUtils.isEmpty(s.khuVuc)) {
-                khuVucSet.add(s.khuVuc.trim());
+    private void capNhatChuThichCot() {
+        Map<String, String> tenTheoCot = new HashMap<>();
+        for (SapHang sap : MarketRepository.dsSap) {
+            if (sap == null || TextUtils.isEmpty(sap.khuVuc)) continue;
+            String col = layTienToDay(sap);
+            if (!TextUtils.isEmpty(col) && !tenTheoCot.containsKey(col)) {
+                tenTheoCot.put(col, sap.khuVuc.trim());
             }
         }
 
-        List<String> dsKhuVuc = new ArrayList<>(khuVucSet);
-        ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(
-                getContext(),
-                android.R.layout.simple_spinner_item,
-                dsKhuVuc
-        );
-        spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ganNhanCot(tvChuThichCotA, "A", tenTheoCot.get("A"), "Rau củ");
+        ganNhanCot(tvChuThichCotB, "B", tenTheoCot.get("B"), "Thịt cá");
+        ganNhanCot(tvChuThichCotC, "C", tenTheoCot.get("C"), "Gia dụng");
+        ganNhanCot(tvChuThichCotD, "D", tenTheoCot.get("D"), "Đồ khô");
+    }
 
-        dangCapNhatSpinner = true;
-        spChonKhuVuc.setAdapter(spinnerAdapter);
-        int idx = dsKhuVuc.indexOf(khuVucHienTai);
-        spChonKhuVuc.setSelection(Math.max(idx, 0), false);
-        dangCapNhatSpinner = false;
-
-        spChonKhuVuc.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
-                if (dangCapNhatSpinner || position < 0 || position >= dsKhuVuc.size()) return;
-                khuVucHienTai = dsKhuVuc.get(position);
-                locVaHienThiDanhSach();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {}
-        });
+    private void ganNhanCot(TextView tv, String maCot, @Nullable String tenApi, String macDinh) {
+        if (tv == null) return;
+        String nhan = !TextUtils.isEmpty(tenApi) ? tenApi : macDinh;
+        tv.setText(maCot + " · " + nhan);
     }
 
     private void locVaHienThiDanhSach() {
@@ -168,10 +148,7 @@ public class SoDoChoFragment extends Fragment {
             if (sap.trangThai == 1) {
                 demChoDuyet++;
             }
-            if ("Tất cả".equals(khuVucHienTai)
-                    || boDauTiengViet(sap.khuVuc).equals(boDauTiengViet(khuVucHienTai))) {
-                ketQua.add(sap);
-            }
+            ketQua.add(sap);
         }
 
         if (tvBadgeKiemDuyetCho != null) {
@@ -666,20 +643,9 @@ public class SoDoChoFragment extends Fragment {
                 });
     }
 
-    private String boDauTiengViet(String text) {
-        if (text == null) return "";
-        String temp = Normalizer.normalize(text, Normalizer.Form.NFD);
-        Pattern pattern = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
-        return pattern.matcher(temp).replaceAll("")
-                .replace('đ', 'd')
-                .replace('Đ', 'D')
-                .toLowerCase(Locale.ROOT)
-                .trim();
-    }
-
     private void taiDuLieuSapTheoCho(String marketId) {
         if (getContext() == null || marketId == null || marketId.trim().isEmpty()) {
-            capNhatSpinnerKhuVuc();
+            capNhatChuThichCot();
             locVaHienThiDanhSach();
             return;
         }
@@ -765,7 +731,7 @@ public class SoDoChoFragment extends Fragment {
                                             + (TextUtils.isEmpty(chiTietLoi) ? "" : ": " + chiTietLoi),
                                     Toast.LENGTH_SHORT).show();
                         }
-                        capNhatSpinnerKhuVuc();
+                        capNhatChuThichCot();
                         locVaHienThiDanhSach();
                     }
 
@@ -776,7 +742,7 @@ public class SoDoChoFragment extends Fragment {
                         Toast.makeText(getContext(),
                                 "Lỗi kết nối khi tải sơ đồ sạp",
                                 Toast.LENGTH_SHORT).show();
-                        capNhatSpinnerKhuVuc();
+                        capNhatChuThichCot();
                         locVaHienThiDanhSach();
                     }
                 });

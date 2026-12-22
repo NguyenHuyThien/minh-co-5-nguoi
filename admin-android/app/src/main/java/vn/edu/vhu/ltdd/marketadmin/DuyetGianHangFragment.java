@@ -31,11 +31,14 @@ import java.util.Map;
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
+import vn.edu.vhu.ltdd.marketadmin.R;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class DuyetGianHangFragment extends Fragment {
+
+    private static final String ARG_INITIAL_FILTER = "INITIAL_FILTER";
 
     private RecyclerView rvDuyetGianHang;
     private TextView tvThongKeHoSo;
@@ -47,15 +50,23 @@ public class DuyetGianHangFragment extends Fragment {
     private MaterialCardView cardTagPending;
     private TextView tvTagPending;
 
-    private final List<HoSoGianHang> tatCaHoSo = new ArrayList<>();
-    private final List<HoSoGianHang> danhSachHienThi = new ArrayList<>();
-    private HoSoAdapter adapter;
+    private final List<vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang> tatCaHoSo = new ArrayList<>();
+    private final List<vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang> danhSachHienThi = new ArrayList<>();
+    private vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter adapter;
 
-    private String trangThaiDangLoc = "all";
+    private String trangThaiDangLoc = "pending";
     private String tuKhoaTimKiem = "";
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuTheoCho(marketId);
+
+    public static vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment newInstance(String initialFilter) {
+        vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment fragment = new vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment();
+        Bundle args = new Bundle();
+        args.putString(ARG_INITIAL_FILTER, initialFilter != null ? initialFilter : "pending");
+        fragment.setArguments(args);
+        return fragment;
+    }
 
     public static class HoSoGianHang {
         public final String maDinhDanh;
@@ -100,6 +111,13 @@ public class DuyetGianHangFragment extends Fragment {
                              @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_duyet_gian_hang, container, false);
+
+        if (getArguments() != null) {
+            String filterArg = getArguments().getString(ARG_INITIAL_FILTER);
+            if (filterArg != null && !filterArg.trim().isEmpty()) {
+                trangThaiDangLoc = filterArg.trim().toLowerCase(Locale.ROOT);
+            }
+        }
 
         rvDuyetGianHang = view.findViewById(R.id.rvDuyetGianHang);
         tvThongKeHoSo = view.findViewById(R.id.tvThongKeHoSo);
@@ -225,7 +243,7 @@ public class DuyetGianHangFragment extends Fragment {
                                         : "Không có mô tả kinh doanh";
                                 String lyDo = st.rejectionReason != null ? st.rejectionReason.trim() : "";
 
-                                tatCaHoSo.add(new HoSoGianHang(
+                                tatCaHoSo.add(new vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang(
                                         id,
                                         maHoSo,
                                         maSap,
@@ -277,7 +295,7 @@ public class DuyetGianHangFragment extends Fragment {
         }
     }
 
-    private void capNhatTrangThaiQuaApi(HoSoGianHang hoSo, String trangThaiMoi, String lyDo) {
+    private void capNhatTrangThaiQuaApi(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo, String trangThaiMoi, String lyDo) {
         if (getContext() == null || TextUtils.isEmpty(hoSo.maDinhDanh)) {
             Toast.makeText(getContext(), "Thiếu mã định danh gian hàng", Toast.LENGTH_SHORT).show();
             return;
@@ -372,7 +390,7 @@ public class DuyetGianHangFragment extends Fragment {
         if (tvTagPending == null) return;
         tvTagPending.setText(String.valueOf(Math.max(soChoDuyet, 0)));
         boolean coViec = soChoDuyet > 0;
-        if (cardTagPending != null) {
+        if (cardTagPending != null && isAdded()) {
             cardTagPending.setCardBackgroundColor(Color.parseColor(coViec ? "#DC2626" : "#FFFFFF"));
             cardTagPending.setStrokeColor(Color.parseColor(coViec ? "#DC2626" : "#E2E8F0"));
             cardTagPending.setStrokeWidth((int) (1 * getResources().getDisplayMetrics().density));
@@ -381,21 +399,21 @@ public class DuyetGianHangFragment extends Fragment {
     }
 
     private void thietLapRecyclerView() {
-        adapter = new HoSoAdapter(danhSachHienThi, new HoSoAdapter.OnHoSoActionListener() {
+        adapter = new vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter(danhSachHienThi, new vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.OnHoSoActionListener() {
             @Override
-            public void onXemChiTiet(HoSoGianHang hoSo) {
+            public void onXemChiTiet(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo) {
                 hienDialogChiTiet(hoSo);
             }
 
             @Override
-            public void onDuyetHoSo(HoSoGianHang hoSo) {
+            public void onDuyetHoSo(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo) {
                 if ("pending".equals(hoSo.trangThai)) {
                     xacNhanDuyetHoSo(hoSo);
                 }
             }
 
             @Override
-            public void onTuChoiHoSo(HoSoGianHang hoSo) {
+            public void onTuChoiHoSo(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo) {
                 if ("pending".equals(hoSo.trangThai)) {
                     hienDialogNhapLyDoTuChoi(hoSo);
                 }
@@ -409,7 +427,7 @@ public class DuyetGianHangFragment extends Fragment {
     private void apDungBoLoc() {
         int soChoDuyet = 0;
         int soDaDuyet = 0;
-        for (HoSoGianHang hoSo : tatCaHoSo) {
+        for (vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo : tatCaHoSo) {
             if ("pending".equals(hoSo.trangThai)) soChoDuyet++;
             if ("approved".equals(hoSo.trangThai)) soDaDuyet++;
         }
@@ -419,7 +437,7 @@ public class DuyetGianHangFragment extends Fragment {
         capNhatTagChoDuyet(soChoDuyet);
 
         danhSachHienThi.clear();
-        for (HoSoGianHang hoSo : tatCaHoSo) {
+        for (vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo : tatCaHoSo) {
             boolean hopTrangThai = "all".equals(trangThaiDangLoc) || trangThaiDangLoc.equals(hoSo.trangThai);
             boolean hopTuKhoa = TextUtils.isEmpty(tuKhoaTimKiem)
                     || hoSo.maHoSo.toLowerCase(Locale.ROOT).contains(tuKhoaTimKiem)
@@ -439,7 +457,7 @@ public class DuyetGianHangFragment extends Fragment {
         rvDuyetGianHang.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private void hienDialogChiTiet(HoSoGianHang hoSo) {
+    private void hienDialogChiTiet(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo) {
         if (getContext() == null) return;
         String thongTinSdt = TextUtils.isEmpty(hoSo.soDienThoai) ? "" : " (" + hoSo.soDienThoai + ")";
         String chiTiet = "Mã hồ sơ: " + hoSo.maHoSo
@@ -458,7 +476,7 @@ public class DuyetGianHangFragment extends Fragment {
                 .show();
     }
 
-    private void xacNhanDuyetHoSo(HoSoGianHang hoSo) {
+    private void xacNhanDuyetHoSo(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo) {
         if (getContext() == null) return;
 
         new AlertDialog.Builder(getContext())
@@ -469,7 +487,7 @@ public class DuyetGianHangFragment extends Fragment {
                 .show();
     }
 
-    private void hienDialogNhapLyDoTuChoi(HoSoGianHang hoSo) {
+    private void hienDialogNhapLyDoTuChoi(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo) {
         if (getContext() == null) return;
         EditText edtLyDo = new EditText(getContext());
         edtLyDo.setHint("Nhập lý do từ chối hồ sơ (bắt buộc)");
@@ -492,33 +510,33 @@ public class DuyetGianHangFragment extends Fragment {
                 .show();
     }
 
-    private static class HoSoAdapter extends RecyclerView.Adapter<HoSoAdapter.HoSoViewHolder> {
+    private static class HoSoAdapter extends RecyclerView.Adapter<vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.HoSoViewHolder> {
 
         interface OnHoSoActionListener {
-            void onXemChiTiet(HoSoGianHang hoSo);
-            void onDuyetHoSo(HoSoGianHang hoSo);
-            void onTuChoiHoSo(HoSoGianHang hoSo);
+            void onXemChiTiet(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo);
+            void onDuyetHoSo(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo);
+            void onTuChoiHoSo(vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo);
         }
 
-        private final List<HoSoGianHang> danhSach;
-        private final OnHoSoActionListener listener;
+        private final List<vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang> danhSach;
+        private final vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.OnHoSoActionListener listener;
 
-        HoSoAdapter(List<HoSoGianHang> danhSach, OnHoSoActionListener listener) {
+        HoSoAdapter(List<vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang> danhSach, vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.OnHoSoActionListener listener) {
             this.danhSach = danhSach;
             this.listener = listener;
         }
 
         @NonNull
         @Override
-        public HoSoViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        public vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.HoSoViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             View v = LayoutInflater.from(parent.getContext())
                     .inflate(R.layout.item_duyet_gian_hang, parent, false);
-            return new HoSoViewHolder(v);
+            return new vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.HoSoViewHolder(v);
         }
 
         @Override
-        public void onBindViewHolder(@NonNull HoSoViewHolder holder, int position) {
-            HoSoGianHang hoSo = danhSach.get(position);
+        public void onBindViewHolder(@NonNull vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoAdapter.HoSoViewHolder holder, int position) {
+            vn.edu.vhu.ltdd.marketadmin.DuyetGianHangFragment.HoSoGianHang hoSo = danhSach.get(position);
             holder.tvTieuDeSap.setText(hoSo.maHoSo + " · " + hoSo.tenGianHang + " (" + hoSo.maSap + ")");
             holder.tvTieuThuongCho.setText("Chủ sạp: " + hoSo.tenTieuThuong + " · " + hoSo.tenCho + " (" + hoSo.tenKhuVuc + ")");
             holder.tvMoTaHoSo.setText(hoSo.moTaKinhDoanh);

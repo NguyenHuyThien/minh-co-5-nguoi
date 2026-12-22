@@ -21,6 +21,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
+import androidx.fragment.app.FragmentTransaction;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
@@ -42,6 +43,14 @@ public class MainActivity extends AppCompatActivity {
     private BottomNavigationView bottomNav;
     private boolean dangDongBoNav = false;
     private final List<ApiModels.Market> dsCho = new ArrayList<>();
+
+    private Fragment activeFragment;
+    private TrangChuFragment trangChuFragment;
+    private SoDoChoFragment soDoChoFragment;
+    private TieuThuongFragment tieuThuongFragment;
+    private DonDiChoFragment donDiChoFragment;
+    private BaoCaoFragment baoCaoFragment;
+    private HoSoFragment hoSoFragment;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,12 +75,43 @@ public class MainActivity extends AppCompatActivity {
 
         thietLapSpinnerCho();
 
-        if (savedInstanceState == null) {
-            getSupportFragmentManager().beginTransaction()
-                    .replace(R.id.fragment_container, new TrangChuFragment())
-                    .commit();
-        }
+        khoiPhucHoacKhoiTaoTabChinh(savedInstanceState);
         capNhatThanhTieuDeVaNav();
+    }
+
+    private void khoiPhucHoacKhoiTaoTabChinh(Bundle savedInstanceState) {
+        FragmentManager fm = getSupportFragmentManager();
+        if (savedInstanceState != null) {
+            trangChuFragment = (TrangChuFragment) fm.findFragmentByTag("TAB_TRANG_CHU");
+            soDoChoFragment = (SoDoChoFragment) fm.findFragmentByTag("TAB_CHO");
+            tieuThuongFragment = (TieuThuongFragment) fm.findFragmentByTag("TAB_TIEU_THUONG");
+            donDiChoFragment = (DonDiChoFragment) fm.findFragmentByTag("TAB_DON_HANG");
+            baoCaoFragment = (BaoCaoFragment) fm.findFragmentByTag("TAB_BAO_CAO");
+            hoSoFragment = (HoSoFragment) fm.findFragmentByTag("TAB_TOI");
+
+            if (trangChuFragment != null && !trangChuFragment.isHidden()) {
+                activeFragment = trangChuFragment;
+            } else if (soDoChoFragment != null && !soDoChoFragment.isHidden()) {
+                activeFragment = soDoChoFragment;
+            } else if (tieuThuongFragment != null && !tieuThuongFragment.isHidden()) {
+                activeFragment = tieuThuongFragment;
+            } else if (donDiChoFragment != null && !donDiChoFragment.isHidden()) {
+                activeFragment = donDiChoFragment;
+            } else if (baoCaoFragment != null && !baoCaoFragment.isHidden()) {
+                activeFragment = baoCaoFragment;
+            } else if (hoSoFragment != null && !hoSoFragment.isHidden()) {
+                activeFragment = hoSoFragment;
+            } else {
+                activeFragment = trangChuFragment;
+            }
+            return;
+        }
+
+        trangChuFragment = new TrangChuFragment();
+        activeFragment = trangChuFragment;
+        fm.beginTransaction()
+                .add(R.id.fragment_container, trangChuFragment, "TAB_TRANG_CHU")
+                .commit();
     }
 
     @Override
@@ -127,40 +167,63 @@ public class MainActivity extends AppCompatActivity {
 
         int id = item.getItemId();
         if (id == R.id.nav_trang_chu) {
-            veTrangChu();
+            if (trangChuFragment == null) trangChuFragment = new TrangChuFragment();
+            chuyenTabChinh(trangChuFragment, "TAB_TRANG_CHU", "Trang chủ quản lý chợ");
+            dongBoTabNav(R.id.nav_trang_chu);
             return true;
         }
         if (id == R.id.nav_cho) {
-            moFragmentCon(new SoDoChoFragment(), "Quản lý sơ đồ chợ");
+            if (soDoChoFragment == null) soDoChoFragment = new SoDoChoFragment();
+            chuyenTabChinh(soDoChoFragment, "TAB_CHO", "Quản lý sơ đồ chợ");
+            dongBoTabNav(R.id.nav_cho);
             return true;
         }
         if (id == R.id.nav_tieu_thuong) {
-            moFragmentCon(new TieuThuongFragment(), "Quản lý tiểu thương");
+            if (tieuThuongFragment == null) tieuThuongFragment = new TieuThuongFragment();
+            chuyenTabChinh(tieuThuongFragment, "TAB_TIEU_THUONG", "Quản lý tiểu thương");
+            dongBoTabNav(R.id.nav_tieu_thuong);
             return true;
         }
         if (id == R.id.nav_don_hang) {
-            moFragmentCon(new DonDiChoFragment(), "Theo dõi đơn đi chợ hộ");
+            if (donDiChoFragment == null) donDiChoFragment = new DonDiChoFragment();
+            chuyenTabChinh(donDiChoFragment, "TAB_DON_HANG", "Theo dõi đơn đi chợ hộ");
+            dongBoTabNav(R.id.nav_don_hang);
             return true;
         }
         if (id == R.id.nav_bao_cao) {
-            moFragmentCon(new BaoCaoFragment(), "Báo cáo thống kê");
+            if (baoCaoFragment == null) baoCaoFragment = new BaoCaoFragment();
+            chuyenTabChinh(baoCaoFragment, "TAB_BAO_CAO", "Báo cáo thống kê");
+            dongBoTabNav(R.id.nav_bao_cao);
             return true;
         }
         if (id == R.id.nav_toi) {
-            moFragmentCon(new HoSoFragment(), "Hồ sơ");
+            if (hoSoFragment == null) hoSoFragment = new HoSoFragment();
+            chuyenTabChinh(hoSoFragment, "TAB_TOI", "Hồ sơ");
+            dongBoTabNav(R.id.nav_toi);
             return true;
         }
         return false;
     }
 
-    private void veTrangChu() {
+    private void chuyenTabChinh(Fragment target, String tag, String title) {
         FragmentManager fm = getSupportFragmentManager();
-        fm.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
-        fm.beginTransaction()
-                .replace(R.id.fragment_container, new TrangChuFragment())
-                .commit();
-        capNhatTieuDeManHinh("Trang chủ quản lý chợ", false);
-        dongBoTabNav(R.id.nav_trang_chu);
+        if (fm.getBackStackEntryCount() > 0) {
+            fm.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+        }
+
+        FragmentTransaction tx = fm.beginTransaction();
+        if (activeFragment != null && activeFragment != target && activeFragment.isAdded()) {
+            tx.hide(activeFragment);
+        }
+        if (!target.isAdded()) {
+            tx.add(R.id.fragment_container, target, tag);
+        } else {
+            tx.show(target);
+        }
+        tx.commit();
+
+        activeFragment = target;
+        capNhatTieuDeManHinh(title, false);
     }
 
     private boolean laManHinhTabChinh(Fragment fragment) {
@@ -173,8 +236,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void moFragmentCon(Fragment fragment, String title) {
-        getSupportFragmentManager().beginTransaction()
-                .replace(R.id.fragment_container, fragment)
+        FragmentManager fm = getSupportFragmentManager();
+        FragmentTransaction tx = fm.beginTransaction();
+        if (activeFragment != null && activeFragment.isAdded()) {
+            tx.hide(activeFragment);
+        }
+        tx.replace(R.id.fragment_container, fragment)
                 .addToBackStack(title)
                 .commit();
         capNhatTieuDeManHinh(title, !laManHinhTabChinh(fragment));
@@ -246,17 +313,32 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void capNhatThanhTieuDeVaNav() {
-        int count = getSupportFragmentManager().getBackStackEntryCount();
+        FragmentManager fm = getSupportFragmentManager();
+        int count = fm.getBackStackEntryCount();
         boolean dangOManCon = count > 0;
-        Fragment current = getSupportFragmentManager().findFragmentById(R.id.fragment_container);
 
         if (!dangOManCon) {
-            capNhatTieuDeManHinh("Trang chủ quản lý chợ", false);
-            dongBoTabNav(R.id.nav_trang_chu);
+            FragmentTransaction tx = fm.beginTransaction();
+            Fragment currentContainerFrag = fm.findFragmentById(R.id.fragment_container);
+            if (currentContainerFrag != null && !laManHinhTabChinh(currentContainerFrag)) {
+                tx.remove(currentContainerFrag);
+            }
+            if (activeFragment != null && activeFragment.isAdded()) {
+                tx.show(activeFragment);
+            } else if (trangChuFragment != null && trangChuFragment.isAdded()) {
+                activeFragment = trangChuFragment;
+                tx.show(trangChuFragment);
+            }
+            tx.commit();
+
+            String title = layTieuDeMacDinh(activeFragment);
+            capNhatTieuDeManHinh(title, false);
+            dongBoTabNavTheoFragment(activeFragment);
         } else {
-            String title = getSupportFragmentManager().getBackStackEntryAt(count - 1).getName();
+            String title = fm.getBackStackEntryAt(count - 1).getName();
+            Fragment current = fm.findFragmentById(R.id.fragment_container);
             String resolvedTitle = title != null ? title : layTieuDeMacDinh(current);
-            boolean hienNutBack = !laManHinhTabChinh(current);
+            boolean hienNutBack = current != null && !laManHinhTabChinh(current);
             capNhatTieuDeManHinh(resolvedTitle, hienNutBack);
             dongBoTabNavTheoFragment(current);
         }
@@ -325,9 +407,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void thongBaoFragmentDangMoDoiCho() {
-        Fragment current = getSupportFragmentManager().findFragmentById(R.id.fragment_container);
-        if (current instanceof TrangChuFragment) {
-            ((TrangChuFragment) current).reloadTuServer();
+        if (trangChuFragment != null && trangChuFragment.isAdded()) {
+            trangChuFragment.reloadTuServer();
         }
     }
 }
