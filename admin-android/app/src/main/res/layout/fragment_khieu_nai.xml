@@ -9,6 +9,8 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:text="Xử lý khiếu nại"
         android:textColor="#15803D"
         android:textSize="20sp"
@@ -19,6 +21,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:text="Tổng: 0 khiếu nại • Chờ xử lý: 0 • Đã xử lý: 0"
         android:textColor="#64748B"
         android:textSize="13sp" />
@@ -26,12 +30,14 @@
     <EditText
         android:id="@+id/edtTimKiemKhieuNai"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
         android:background="@android:color/white"
         android:hint="Tìm mã khiếu nại, mã đơn, sạp, nội dung..."
         android:inputType="text"
+        android:minHeight="48dp"
         android:paddingHorizontal="12dp"
+        android:paddingVertical="10dp"
         android:textColor="#1E293B"
         android:textColorHint="#94A3B8"
         android:textSize="14sp" />
