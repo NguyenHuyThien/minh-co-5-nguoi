@@ -1,21 +1,22 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
-import android.app.AlertDialog;
-import android.content.Context;
-import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.Spinner;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.graphics.Insets;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
@@ -31,11 +32,11 @@ import retrofit2.Callback;
 import retrofit2.Response;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
-import vn.edu.vhu.ltdd.marketadmin.api.TokenStore;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class MainActivity extends AppCompatActivity {
 
+    private View appBarContainer;
     private Toolbar toolbar;
     private Spinner spMainChonCho;
     private BottomNavigationView bottomNav;
@@ -47,6 +48,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        appBarContainer = findViewById(R.id.appBarContainer);
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         if (toolbar != null) {
@@ -59,6 +61,7 @@ public class MainActivity extends AppCompatActivity {
         apDungInsetsChoToolbar();
 
         thietLapBottomNav();
+        apDungInsetsChoBottomNav();
         getSupportFragmentManager().addOnBackStackChangedListener(this::capNhatThanhTieuDeVaNav);
 
         thietLapSpinnerCho();
@@ -71,11 +74,44 @@ public class MainActivity extends AppCompatActivity {
         capNhatThanhTieuDeVaNav();
     }
 
+    @Override
+    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        if (item.getItemId() == android.R.id.home) {
+            getOnBackPressedDispatcher().onBackPressed();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
     private void apDungInsetsChoToolbar() {
-        if (toolbar == null) return;
-        ViewCompat.setOnApplyWindowInsetsListener(toolbar, (v, insets) -> {
+        View target = appBarContainer != null ? appBarContainer : toolbar;
+        if (target == null) return;
+
+        final int baseLeft = target.getPaddingLeft();
+        final int baseTop = target.getPaddingTop();
+        final int baseRight = target.getPaddingRight();
+        final int baseBottom = target.getPaddingBottom();
+
+        ViewCompat.setOnApplyWindowInsetsListener(target, (v, insets) -> {
             Insets statusBar = insets.getInsets(WindowInsetsCompat.Type.statusBars());
-            v.setPadding(v.getPaddingLeft(), statusBar.top, v.getPaddingRight(), v.getPaddingBottom());
+            v.setPadding(baseLeft, baseTop + statusBar.top, baseRight, baseBottom);
+            if (toolbar != null) {
+                toolbar.post(this::dongBoMauVaCanLeNavigationIcon);
+            }
+            return insets;
+        });
+    }
+
+    private void apDungInsetsChoBottomNav() {
+        if (bottomNav == null) return;
+        final int baseLeft = bottomNav.getPaddingLeft();
+        final int baseTop = bottomNav.getPaddingTop();
+        final int baseRight = bottomNav.getPaddingRight();
+        final int baseBottom = bottomNav.getPaddingBottom();
+
+        ViewCompat.setOnApplyWindowInsetsListener(bottomNav, (v, insets) -> {
+            Insets navBar = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            v.setPadding(baseLeft, baseTop, baseRight, baseBottom + navBar.bottom);
             return insets;
         });
     }
@@ -111,8 +147,8 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.nav_toi) {
-            xacNhanDangXuat();
-            return false;
+            moFragmentCon(new HoSoFragment(), "Hồ sơ");
+            return true;
         }
         return false;
     }
@@ -123,11 +159,17 @@ public class MainActivity extends AppCompatActivity {
         fm.beginTransaction()
                 .replace(R.id.fragment_container, new TrangChuFragment())
                 .commit();
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(false);
-            getSupportActionBar().setTitle("Trang chủ quản lý chợ");
-        }
+        capNhatTieuDeManHinh("Trang chủ quản lý chợ", false);
         dongBoTabNav(R.id.nav_trang_chu);
+    }
+
+    private boolean laManHinhTabChinh(Fragment fragment) {
+        return fragment instanceof TrangChuFragment
+                || fragment instanceof SoDoChoFragment
+                || fragment instanceof TieuThuongFragment
+                || fragment instanceof DonDiChoFragment
+                || fragment instanceof BaoCaoFragment
+                || fragment instanceof HoSoFragment;
     }
 
     public void moFragmentCon(Fragment fragment, String title) {
@@ -135,10 +177,47 @@ public class MainActivity extends AppCompatActivity {
                 .replace(R.id.fragment_container, fragment)
                 .addToBackStack(title)
                 .commit();
+        capNhatTieuDeManHinh(title, !laManHinhTabChinh(fragment));
+        dongBoTabNavTheoFragment(fragment);
+    }
+
+    private void capNhatTieuDeManHinh(String title, boolean hienNutBack) {
+        if (toolbar != null) {
+            toolbar.setTitle(title);
+            toolbar.setTitleTextColor(Color.WHITE);
+        }
         if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayHomeAsUpEnabled(hienNutBack);
             getSupportActionBar().setTitle(title);
         }
-        dongBoTabNavTheoFragment(fragment);
+        if (toolbar != null) {
+            if (hienNutBack) {
+                toolbar.post(this::dongBoMauVaCanLeNavigationIcon);
+            } else {
+                toolbar.setNavigationIcon(null);
+            }
+        }
+    }
+
+    private void dongBoMauVaCanLeNavigationIcon() {
+        if (toolbar == null) return;
+        Drawable navIcon = toolbar.getNavigationIcon();
+        if (navIcon != null) {
+            Drawable wrapped = DrawableCompat.wrap(navIcon.mutate());
+            DrawableCompat.setTintMode(wrapped, PorterDuff.Mode.SRC_IN);
+            DrawableCompat.setTint(wrapped, Color.WHITE);
+            toolbar.setNavigationIcon(wrapped);
+        }
+        for (int i = 0; i < toolbar.getChildCount(); i++) {
+            View child = toolbar.getChildAt(i);
+            if (child instanceof ImageButton) {
+                ImageButton navButton = (ImageButton) child;
+                navButton.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+                navButton.setMinimumHeight(0);
+                navButton.setPadding(0, 0, 0, 0);
+                navButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            }
+        }
     }
 
     private void dongBoTabNavTheoFragment(Fragment fragment) {
@@ -150,10 +229,11 @@ public class MainActivity extends AppCompatActivity {
             dongBoTabNav(R.id.nav_don_hang);
         } else if (fragment instanceof BaoCaoFragment) {
             dongBoTabNav(R.id.nav_bao_cao);
+        } else if (fragment instanceof HoSoFragment) {
+            dongBoTabNav(R.id.nav_toi);
         } else if (fragment instanceof TrangChuFragment) {
             dongBoTabNav(R.id.nav_trang_chu);
         } else if (fragment instanceof KiemDuyetFragment) {
-            // Có thể đồng bộ với tab_cho hoặc giữ nguyên
             dongBoTabNav(R.id.nav_cho);
         }
     }
@@ -168,54 +248,35 @@ public class MainActivity extends AppCompatActivity {
     private void capNhatThanhTieuDeVaNav() {
         int count = getSupportFragmentManager().getBackStackEntryCount();
         boolean dangOManCon = count > 0;
+        Fragment current = getSupportFragmentManager().findFragmentById(R.id.fragment_container);
 
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(dangOManCon);
-            if (!dangOManCon) {
-                getSupportActionBar().setTitle("Trang chủ quản lý chợ");
-                dongBoTabNav(R.id.nav_trang_chu);
-            } else {
-                String title = getSupportFragmentManager().getBackStackEntryAt(count - 1).getName();
-                if (title != null) {
-                    getSupportActionBar().setTitle(title);
-                }
-                Fragment current = getSupportFragmentManager().findFragmentById(R.id.fragment_container);
-                dongBoTabNavTheoFragment(current);
-            }
+        if (!dangOManCon) {
+            capNhatTieuDeManHinh("Trang chủ quản lý chợ", false);
+            dongBoTabNav(R.id.nav_trang_chu);
+        } else {
+            String title = getSupportFragmentManager().getBackStackEntryAt(count - 1).getName();
+            String resolvedTitle = title != null ? title : layTieuDeMacDinh(current);
+            boolean hienNutBack = !laManHinhTabChinh(current);
+            capNhatTieuDeManHinh(resolvedTitle, hienNutBack);
+            dongBoTabNavTheoFragment(current);
         }
     }
 
-    private void xacNhanDangXuat() {
-        new AlertDialog.Builder(this)
-                .setTitle("Đăng xuất")
-                .setMessage("Bạn có chắc muốn đăng xuất khỏi tài khoản quản lý?")
-                .setPositiveButton("Đăng xuất", (dialog, which) -> {
-                    TokenStore.xoaToken(this);
-                    getSharedPreferences("auth_prefs", Context.MODE_PRIVATE)
-                            .edit()
-                            .clear()
-                            .apply();
-
-                    MarketRepository.currentMarketId = null;
-                    MarketRepository.currentMarketName = null;
-
-                    Toast.makeText(this, "Đã đăng xuất", Toast.LENGTH_SHORT).show();
-
-                    Intent intent = new Intent(this, LoginActivity.class);
-                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                    startActivity(intent);
-                    finish();
-                })
-                .setNegativeButton("Hủy", null)
-                .show();
+    private String layTieuDeMacDinh(Fragment fragment) {
+        if (fragment instanceof SoDoChoFragment) return "Quản lý sơ đồ chợ";
+        if (fragment instanceof TieuThuongFragment) return "Quản lý tiểu thương";
+        if (fragment instanceof DonDiChoFragment) return "Theo dõi đơn đi chợ hộ";
+        if (fragment instanceof BaoCaoFragment) return "Báo cáo thống kê";
+        if (fragment instanceof HoSoFragment) return "Hồ sơ";
+        if (fragment instanceof KiemDuyetFragment) return "Kiểm duyệt";
+        return "Trang chủ quản lý chợ";
     }
 
     private void thietLapSpinnerCho() {
         spMainChonCho = findViewById(R.id.spMainChonCho);
         if (spMainChonCho == null) return;
 
-        ApiClient.get(this).getMarkets().enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
+        ApiClient.get(this).getMarkets().enqueue(new Callback<>() {
             @Override
             public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
                                    @NonNull Response<ApiModels.ListResponse<ApiModels.Market>> response) {
