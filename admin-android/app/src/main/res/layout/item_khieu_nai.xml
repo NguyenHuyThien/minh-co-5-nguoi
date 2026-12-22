@@ -3,9 +3,9 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
-    app:cardBackgroundColor="@android:color/white"
-    app:cardCornerRadius="12dp"
+    android:layout_marginBottom="12dp"
+    app:cardBackgroundColor="#FFFFFF"
+    app:cardCornerRadius="16dp"
     app:cardElevation="2dp">
 
     <LinearLayout
@@ -21,111 +21,186 @@
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/tvMaKhieuNai"
+                android:id="@+id/tvTieuDeKhieuNai"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:textColor="#1E293B"
-                android:textSize="16sp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="KN-AB2600 - Đơn #AB260005"
+                android:textColor="#0F172A"
+                android:textSize="15.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvBadgeTrangThaiKn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="#FEF3C7"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="3dp"
-                android:text="Chờ xử lý"
-                android:textColor="#B45309"
+                android:background="@drawable/bg_pill_shape"
+                android:backgroundTint="#FEE2E2"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="4dp"
+                android:text="Từ chối"
+                android:textColor="#B91C1C"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvPhanLoaiKhieuNai"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="#F1F5F9"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="2dp"
-            android:textColor="#334155"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvThongTinLienQuanKn"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="#475569"
-            android:textSize="13sp" />
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tvNoiDungKhieuNai"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="#1E293B"
-            android:textSize="13sp" />
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="Khách hàng"
+                android:src="@android:drawable/ic_menu_myplaces"
+                app:tint="#15803D" />
 
-        <TextView
-            android:id="@+id/tvHuongXuLyKn"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="#15803D"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            <TextView
+                android:id="@+id/tvKhachHangKn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Khách hàng: Nguyễn Thị Mai"
+                android:textColor="#1E293B"
+                android:textSize="13sp" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnChiTietKn"
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="Thời gian"
+                android:src="@android:drawable/ic_menu_my_calendar"
+                app:tint="#15803D" />
+
+            <TextView
+                android:id="@+id/tvThoiGianKn"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Ngày tạo: 15/08/2025 14:30  |  Ngày xử lý: 16/08/2025 09:20"
+                android:textColor="#334155"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="top"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginTop="2dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="Nội dung"
+                android:src="@android:drawable/ic_menu_sort_by_size"
+                app:tint="#15803D" />
+
+            <TextView
+                android:id="@+id/tvNoiDungKn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="Nội dung: Hàng giao bị thiếu so với đơn đặt."
+                android:textColor="#334155"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/layoutKetQuaKn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="top"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginTop="2dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="Kết quả"
+                android:src="@android:drawable/checkbox_on_background"
+                app:tint="#15803D" />
+
+            <TextView
+                android:id="@+id/tvKetQuaKn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Kết quả: Đã hoàn tiền theo chính sách."
+                android:textColor="#1E293B"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnChiTietKn"
+                style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:backgroundTint="#E8F5E9"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Chi tiết"
                 android:textAllCaps="false"
-                android:textColor="#1B5E20"
-                android:textSize="12sp" />
+                android:textColor="#15803D"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="#E6F4EA"
+                app:cornerRadius="22dp"
+                app:icon="@android:drawable/ic_menu_view"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="18dp"
+                app:iconTint="#15803D" />
 
-            <Button
-                android:id="@+id/btnPhanLoaiKn"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnXuLyKn"
+                style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:backgroundTint="#0F766E"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
-                android:text="Phân loại"
+                android:text="Cập nhật xử lý"
                 android:textAllCaps="false"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnXuLyDongKn"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1.2"
-                android:backgroundTint="#15803D"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Xử lý &amp; đóng"
-                android:textAllCaps="false"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
+                android:textColor="#FFFFFF"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="#15803D"
+                app:cornerRadius="22dp"
+                app:icon="@android:drawable/ic_menu_send"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="18dp"
+                app:iconTint="#FFFFFF" />
         </LinearLayout>
     </LinearLayout>
 </androidx.cardview.widget.CardView>

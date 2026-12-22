@@ -23,7 +23,10 @@
                 android:id="@+id/tvTieuDeSap"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
                 android:textColor="#212121"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -33,6 +36,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="#FFF3E0"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="3dp"
                 android:textColor="#EF6C00"
@@ -45,6 +50,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:textColor="#555555"
             android:textSize="13sp" />
 
@@ -53,6 +60,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="3"
             android:textColor="#333333"
             android:textSize="13sp" />
 
@@ -61,6 +70,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:maxLines="2"
             android:textColor="#C62828"
             android:textSize="12sp"
             android:textStyle="italic"
@@ -79,8 +90,11 @@
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="#E8F5E9"
+                android:ellipsize="end"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
                 android:text="Chi tiết"
                 android:textAllCaps="false"
                 android:textColor="#1B5E20"
@@ -93,8 +107,11 @@
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="#2E7D32"
+                android:ellipsize="end"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
                 android:text="Duyệt"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
@@ -106,13 +123,15 @@
                 android:layout_height="40dp"
                 android:layout_weight="1"
                 android:backgroundTint="#C62828"
+                android:ellipsize="end"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
                 android:text="Từ chối"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp" />
         </LinearLayout>
-
     </LinearLayout>
 </androidx.cardview.widget.CardView>
