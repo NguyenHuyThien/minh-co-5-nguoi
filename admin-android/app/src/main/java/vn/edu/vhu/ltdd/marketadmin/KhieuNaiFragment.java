@@ -2,10 +2,12 @@ package vn.edu.vhu.ltdd.marketadmin;
 
 import android.app.AlertDialog;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -13,8 +15,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -25,11 +25,14 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.text.Normalizer;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.regex.Pattern;
 
 import retrofit2.Call;
@@ -48,13 +51,11 @@ public class KhieuNaiFragment extends Fragment {
     private Button btnLocKnAll, btnLocKnPending, btnLocKnResolved;
 
     public static final List<KhieuNai> tatCaKhieuNai = new ArrayList<>();
-    /** Cache liên kết orderId -> marketId để DonDiChoFragment cập nhật sau khi nối đơn. */
     public static final Map<String, String> orderMarketMap = new HashMap<>();
 
     private final List<KhieuNai> danhSachHienThi = new ArrayList<>();
     private KhieuNaiAdapter adapter;
 
-    // "all" | "open" (pending + processing) | "closed" (resolved + rejected)
     private String trangThaiLoc = "all";
     private String tuKhoa = "";
 
@@ -104,6 +105,39 @@ public class KhieuNaiFragment extends Fragment {
         }
     }
 
+    private static String dinhDangThoiGian(String raw) {
+        if (TextUtils.isEmpty(raw)) return "Chưa rõ";
+        String s = raw.trim();
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        };
+        for (String p : patterns) {
+            try {
+                SimpleDateFormat in = new SimpleDateFormat(p, Locale.US);
+                in.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date date = in.parse(s);
+                if (date != null) {
+                    SimpleDateFormat out = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault());
+                    out.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+                    return out.format(date);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return s;
+    }
+
+    private static String rutGonKhachHang(String raw) {
+        if (TextUtils.isEmpty(raw)) return "Khách hàng";
+        String s = raw.trim();
+        if (s.length() >= 24 && s.contains("-")) {
+            return "KH-" + s.substring(0, 4).toUpperCase(Locale.ROOT)
+                    + "…" + s.substring(s.length() - 4).toUpperCase(Locale.ROOT);
+        }
+        return s;
+    }
+
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater,
@@ -147,7 +181,7 @@ public class KhieuNaiFragment extends Fragment {
         if (getContext() == null) return;
 
         ApiClient.get(getContext()).getComplaints(null, null, null)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Complaint>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Complaint>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Complaint>> response) {
@@ -184,6 +218,9 @@ public class KhieuNaiFragment extends Fragment {
                                             : ((!TextUtils.isEmpty(orderId) && orderId.length() > 8)
                                                ? "#" + orderId.substring(0, 8).toUpperCase(Locale.ROOT)
                                                : orderId);
+                                    String tenKhach = (donKhop != null && !TextUtils.isEmpty(donKhop.tenKhachHang))
+                                            ? donKhop.tenKhachHang
+                                            : (!TextUtils.isEmpty(c.customerId) ? c.customerId : "Khách hàng");
                                     String noiDung = !TextUtils.isEmpty(c.content)
                                             ? c.content : (c.title != null ? c.title : "");
                                     String anhUrl = (c.images != null && !c.images.isEmpty()
@@ -198,7 +235,7 @@ public class KhieuNaiFragment extends Fragment {
                                             marketIdItem,
                                             tenChoItem,
                                             "",
-                                            !TextUtils.isEmpty(c.customerId) ? c.customerId : "Khách hàng",
+                                            tenKhach,
                                             "",
                                             c.title != null ? c.title : "",
                                             noiDung,
@@ -242,13 +279,13 @@ public class KhieuNaiFragment extends Fragment {
         return null;
     }
 
-    private void capNhatKhiieuNaiQuaApi(KhieuNai kn, String trangThaiMoi, String adminResponse) {
+    private void capNhatKhieuNaiQuaApi(KhieuNai kn, String trangThaiMoi, String adminResponse) {
         if (getContext() == null || TextUtils.isEmpty(kn.id)) return;
 
         ApiClient.get(getContext())
                 .updateComplaintStatus(kn.id,
                         new ApiModels.UpdateComplaintStatusRequest(trangThaiMoi, adminResponse))
-                .enqueue(new Callback<ApiModels.ComplaintActionResponse>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ComplaintActionResponse> call,
                                            @NonNull Response<ApiModels.ComplaintActionResponse> response) {
@@ -327,13 +364,12 @@ public class KhieuNaiFragment extends Fragment {
             }
 
             @Override
-            public void onXacMinhTrangThai(KhieuNai kn) {
-                hienDialogChonTrangThai(kn);
-            }
-
-            @Override
-            public void onKetLuanXuLy(KhieuNai kn) {
-                hienDialogKetLuanXuLy(kn);
+            public void onXuLyHoacXemKetQua(KhieuNai kn) {
+                if ("resolved".equals(kn.trangThai)) {
+                    hienDialogChiTiet(kn);
+                } else {
+                    hienDialogCapNhatXuLy(kn);
+                }
             }
         });
         rvKhieuNai.setLayoutManager(new LinearLayoutManager(getContext()));
@@ -388,10 +424,10 @@ public class KhieuNaiFragment extends Fragment {
         String chiTiet = "Mã khiếu nại: " + kn.maKhieuNai
                 + "\nĐơn hàng: " + (TextUtils.isEmpty(kn.maDon) ? kn.donId : kn.maDon)
                 + "\nChợ: " + kn.tenCho
-                + (TextUtils.isEmpty(kn.tenSap) ? "" : "\nGian hàng liên quan: " + kn.tenSap)
-                + "\nKhách hàng: " + kn.tenKhachHang
+                + (TextUtils.isEmpty(kn.tenSap) ? "" : "\nSạp hàng liên quan: " + kn.tenSap)
+                + "\nKhách hàng: " + rutGonKhachHang(kn.tenKhachHang)
                 + (TextUtils.isEmpty(kn.sdtKhachHang) ? "" : " (" + kn.sdtKhachHang + ")")
-                + (TextUtils.isEmpty(kn.thoiGianGui) ? "" : "\nThời gian gửi: " + kn.thoiGianGui)
+                + (TextUtils.isEmpty(kn.thoiGianGui) ? "" : "\nNgày tạo: " + dinhDangThoiGian(kn.thoiGianGui))
                 + "\nTiêu đề: " + (TextUtils.isEmpty(kn.phanLoai) ? "Chưa có tiêu đề" : kn.phanLoai)
                 + "\nNội dung khiếu nại:\n" + kn.noiDung
                 + (TextUtils.isEmpty(kn.anhUrl) ? "" : "\nẢnh minh chứng: " + kn.anhUrl)
@@ -417,7 +453,7 @@ public class KhieuNaiFragment extends Fragment {
         if (don != null) {
             msg = "Mã đơn: " + don.maDon
                     + "\nChợ: " + don.tenCho
-                    + "\nKhách hàng: " + don.tenKhachHang
+                    + "\nKhách hàng: " + rutGonKhachHang(don.tenKhachHang)
                     + "\nĐịa chỉ giao: " + don.diaChiGiao
                     + "\nMặt hàng: " + don.tomTatMon
                     + "\nTổng tiền: " + don.tongTien + " đ"
@@ -440,213 +476,209 @@ public class KhieuNaiFragment extends Fragment {
     }
 
     private static String layNhanTrangThaiKn(String status) {
-        if ("resolved".equals(status)) return "Đã giải quyết";
+        if ("resolved".equals(status)) return "Đã xử lý";
         if ("rejected".equals(status)) return "Từ chối";
         if ("processing".equals(status)) return "Đang xác minh";
         return "Chờ xử lý";
     }
 
-    private void hienDialogChonTrangThai(KhieuNai kn) {
+    private void hienDialogCapNhatXuLy(KhieuNai kn) {
         if (getContext() == null) return;
 
-        float density = getResources().getDisplayMetrics().density;
-        int padH = Math.round(22 * density);
-        int padTop = Math.round(8 * density);
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * d);
+        int gap = Math.round(8 * d);
 
-        LinearLayout container = new LinearLayout(getContext());
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(padH, padTop, padH, 0);
+        LinearLayout root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(18 * d), pad, Math.round(16 * d));
 
-        TextView tvMoTa = new TextView(getContext());
-        tvMoTa.setText("Chờ xử lý: chưa đối chiếu • Đang xác minh: đang làm việc với sạp/người đi chợ.");
-        tvMoTa.setTextSize(12.5f);
-        tvMoTa.setTextColor(Color.parseColor("#64748B"));
-        tvMoTa.setPadding(0, 0, 0, Math.round(10 * density));
-        container.addView(tvMoTa);
+        GradientDrawable bgRoot = new GradientDrawable();
+        bgRoot.setColor(Color.WHITE);
+        bgRoot.setCornerRadius(20f * d);
+        root.setBackground(bgRoot);
 
-        RadioGroup radioGroup = new RadioGroup(getContext());
-        radioGroup.setOrientation(RadioGroup.VERTICAL);
+        TextView tvTitle = new TextView(getContext());
+        tvTitle.setText("Cập nhật xử lý • " + kn.maKhieuNai);
+        tvTitle.setTextSize(17f);
+        tvTitle.setTextColor(Color.parseColor("#0F172A"));
+        tvTitle.getPaint().setFakeBoldText(true);
+        root.addView(tvTitle);
 
-        RadioButton rbPending = new RadioButton(getContext());
-        rbPending.setText("Chờ xử lý");
-        rbPending.setTextSize(15f);
-        rbPending.setPadding(Math.round(6 * density), Math.round(8 * density), 0, Math.round(8 * density));
+        TextView tvSub = new TextView(getContext());
+        tvSub.setText("Chọn hướng xử lý và nhập phản hồi gửi cho khách hàng");
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(Color.parseColor("#64748B"));
+        tvSub.setPadding(0, Math.round(4 * d), 0, Math.round(14 * d));
+        root.addView(tvSub);
 
-        RadioButton rbProcessing = new RadioButton(getContext());
-        rbProcessing.setText("Đang xác minh");
-        rbProcessing.setTextSize(15f);
-        rbProcessing.setPadding(Math.round(6 * density), Math.round(8 * density), 0, Math.round(8 * density));
+        LinearLayout tabRow = new LinearLayout(getContext());
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        tabRowLp.bottomMargin = Math.round(14 * d);
+        tabRow.setLayoutParams(tabRowLp);
 
-        radioGroup.addView(rbPending);
-        radioGroup.addView(rbProcessing);
-        container.addView(radioGroup);
-
-        boolean dangXacMinh = "processing".equals(kn.trangThai);
-        if (dangXacMinh) {
-            rbProcessing.setChecked(true);
-        } else {
-            rbPending.setChecked(true);
-        }
-
-        final String[] trangThaiChon = {dangXacMinh ? "processing" : "pending"};
-
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle("Xác minh • " + kn.maKhieuNai)
-                .setView(container)
-                .setPositiveButton("Lưu", (d, which) ->
-                        capNhatKhiieuNaiQuaApi(kn, trangThaiChon[0], kn.huongXuLy))
-                .setNegativeButton("Hủy", null)
-                .create();
-
-        dialog.setOnShowListener(d -> {
-            Button btnSave = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (btnSave != null) {
-                btnSave.setEnabled(false);
-            }
-            radioGroup.setOnCheckedChangeListener((group, checkedId) -> {
-                String moi = (checkedId == rbProcessing.getId()) ? "processing" : "pending";
-                trangThaiChon[0] = moi;
-                if (btnSave != null) {
-                    btnSave.setEnabled(!moi.equals(kn.trangThai));
-                }
-            });
-        });
-
-        dialog.show();
-    }
-
-    private void hienDialogKetLuanXuLy(KhieuNai kn) {
-        if (getContext() == null) return;
-
-        float density = getResources().getDisplayMetrics().density;
-        int padH = Math.round(20 * density);
-        int padV = Math.round(12 * density);
-        int gap = Math.round(8 * density);
-
-        LinearLayout layout = new LinearLayout(getContext());
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(padH, padV, padH, Math.round(4 * density));
-
-        String[] goiYResolved = {
-                "Hoàn tiền 100%",
-                "Giao bù / Đổi món",
-                "Nhắc nhở sạp",
-                "Nhắc người đi chợ"
-        };
-        String[] goiYRejected = {
-                "Không đủ minh chứng",
-                "Đơn đã giao đúng hẹn",
-                "Khiếu nại trùng / sai đơn"
-        };
-
-        TextView tvChonHuong = new TextView(getContext());
-        tvChonHuong.setText("Chọn hướng kết luận");
-        tvChonHuong.setTextSize(12.5f);
-        tvChonHuong.setTextColor(Color.parseColor("#64748B"));
-        layout.addView(tvChonHuong);
-
-        LinearLayout modeRow = new LinearLayout(getContext());
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setPadding(0, Math.round(6 * density), 0, Math.round(12 * density));
-
-        Button btnModeResolved = new Button(getContext());
-        btnModeResolved.setText("Giải quyết");
-        btnModeResolved.setAllCaps(false);
-        btnModeResolved.setTextSize(13f);
-
-        Button btnModeRejected = new Button(getContext());
-        btnModeRejected.setText("Từ chối");
-        btnModeRejected.setAllCaps(false);
-        btnModeRejected.setTextSize(13f);
-
-        LinearLayout.LayoutParams modeLpLeft = new LinearLayout.LayoutParams(
+        TextView btnTabXuLy = new TextView(getContext());
+        btnTabXuLy.setText("Đã xử lý");
+        btnTabXuLy.setTextSize(13.5f);
+        btnTabXuLy.getPaint().setFakeBoldText(true);
+        btnTabXuLy.setGravity(Gravity.CENTER);
+        btnTabXuLy.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        LinearLayout.LayoutParams lpLeft = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        modeLpLeft.setMarginEnd(gap);
-        btnModeResolved.setLayoutParams(modeLpLeft);
+        lpLeft.setMarginEnd(gap);
+        btnTabXuLy.setLayoutParams(lpLeft);
 
-        LinearLayout.LayoutParams modeLpRight = new LinearLayout.LayoutParams(
+        TextView btnTabTuChoi = new TextView(getContext());
+        btnTabTuChoi.setText("Từ chối");
+        btnTabTuChoi.setTextSize(13.5f);
+        btnTabTuChoi.getPaint().setFakeBoldText(true);
+        btnTabTuChoi.setGravity(Gravity.CENTER);
+        btnTabTuChoi.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        LinearLayout.LayoutParams lpRight = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        btnModeRejected.setLayoutParams(modeLpRight);
+        btnTabTuChoi.setLayoutParams(lpRight);
 
-        modeRow.addView(btnModeResolved);
-        modeRow.addView(btnModeRejected);
-        layout.addView(modeRow);
-
-        LinearLayout panelChiTiet = new LinearLayout(getContext());
-        panelChiTiet.setOrientation(LinearLayout.VERTICAL);
-        panelChiTiet.setVisibility(View.GONE);
+        tabRow.addView(btnTabXuLy);
+        tabRow.addView(btnTabTuChoi);
+        root.addView(tabRow);
 
         TextView tvLabelGoiY = new TextView(getContext());
         tvLabelGoiY.setTextSize(12.5f);
-        panelChiTiet.addView(tvLabelGoiY);
+        tvLabelGoiY.getPaint().setFakeBoldText(true);
+        root.addView(tvLabelGoiY);
 
-        HorizontalScrollView hsvResolved = taoHangGoiY(goiYResolved, density, gap, "#DCFCE7", "#15803D");
-        HorizontalScrollView hsvRejected = taoHangGoiY(goiYRejected, density, gap, "#FEE2E2", "#B91C1C");
-        panelChiTiet.addView(hsvResolved);
-        panelChiTiet.addView(hsvRejected);
-
-        EditText edtNoiDung = new EditText(getContext());
-        edtNoiDung.setMinLines(2);
-        edtNoiDung.setMaxLines(4);
-        edtNoiDung.setTextSize(14f);
-        panelChiTiet.addView(edtNoiDung);
-
-        layout.addView(panelChiTiet);
-
-        final String[] draftResolved = {"resolved".equals(kn.trangThai) ? kn.huongXuLy : ""};
-        final String[] draftRejected = {"rejected".equals(kn.trangThai) ? kn.huongXuLy : ""};
-        final String[] selectedMode = {
-                "rejected".equals(kn.trangThai) ? "rejected"
-                        : ("resolved".equals(kn.trangThai) ? "resolved" : "")
+        String[] goiYXuLy = {
+                "Hoàn tiền 100%",
+                "Giao bù / Đổi món",
+                "Nhắc nhở sạp hàng",
+                "Nhắc người đi chợ"
+        };
+        String[] goiYTuChoi = {
+                "Không đủ minh chứng",
+                "Đơn giao đúng hẹn",
+                "Khiếu nại trùng / sai đơn"
         };
 
-        ganClickChip(hsvResolved, edtNoiDung, draftResolved);
-        ganClickChip(hsvRejected, edtNoiDung, draftRejected);
+        HorizontalScrollView hsvXuLy = taoHangGoiYBoGoc(goiYXuLy, d, gap, "#DCFCE7", "#15803D", "#86EFAC");
+        HorizontalScrollView hsvTuChoi = taoHangGoiYBoGoc(goiYTuChoi, d, gap, "#FEE2E2", "#B91C1C", "#FCA5A5");
+        root.addView(hsvXuLy);
+        root.addView(hsvTuChoi);
 
-        AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle("Kết luận • " + kn.maKhieuNai)
-                .setView(layout)
-                .setPositiveButton("Xác nhận", null)
-                .setNegativeButton("Hủy", null)
-                .create();
+        TextView tvLabelInput = new TextView(getContext());
+        tvLabelInput.setTextSize(12.5f);
+        tvLabelInput.setTextColor(Color.parseColor("#334155"));
+        tvLabelInput.getPaint().setFakeBoldText(true);
+        tvLabelInput.setPadding(0, Math.round(8 * d), 0, Math.round(6 * d));
+        root.addView(tvLabelInput);
 
-        Runnable capNhatGiaoDienCheo = () -> {
-            boolean isResolved = "resolved".equals(selectedMode[0]);
-            boolean isRejected = "rejected".equals(selectedMode[0]);
-            boolean daChon = isResolved || isRejected;
+        EditText edtNoiDung = new EditText(getContext());
+        edtNoiDung.setMinLines(3);
+        edtNoiDung.setMaxLines(5);
+        edtNoiDung.setGravity(Gravity.TOP | Gravity.START);
+        edtNoiDung.setTextSize(13.5f);
+        edtNoiDung.setTextColor(Color.parseColor("#0F172A"));
+        edtNoiDung.setHintTextColor(Color.parseColor("#94A3B8"));
+        edtNoiDung.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        GradientDrawable bgEdt = new GradientDrawable();
+        bgEdt.setColor(Color.parseColor("#F8FAFC"));
+        bgEdt.setCornerRadius(12f * d);
+        bgEdt.setStroke(Math.round(d), Color.parseColor("#CBD5E1"));
+        edtNoiDung.setBackground(bgEdt);
+        root.addView(edtNoiDung);
 
-            btnModeResolved.setBackgroundColor(Color.parseColor(isResolved ? "#15803D" : "#E2E8F0"));
-            btnModeResolved.setTextColor(Color.parseColor(isResolved ? "#FFFFFF" : "#1E293B"));
+        LinearLayout actionRow = new LinearLayout(getContext());
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        actionLp.topMargin = Math.round(16 * d);
+        actionRow.setLayoutParams(actionLp);
 
-            btnModeRejected.setBackgroundColor(Color.parseColor(isRejected ? "#B91C1C" : "#E2E8F0"));
-            btnModeRejected.setTextColor(Color.parseColor(isRejected ? "#FFFFFF" : "#1E293B"));
+        TextView btnHuy = new TextView(getContext());
+        btnHuy.setText("Hủy");
+        btnHuy.setTextSize(13.5f);
+        btnHuy.setTextColor(Color.parseColor("#475569"));
+        btnHuy.getPaint().setFakeBoldText(true);
+        btnHuy.setGravity(Gravity.CENTER);
+        btnHuy.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        GradientDrawable bgHuy = new GradientDrawable();
+        bgHuy.setColor(Color.parseColor("#F1F5F9"));
+        bgHuy.setCornerRadius(999f * d);
+        btnHuy.setBackground(bgHuy);
+        LinearLayout.LayoutParams huyLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        huyLp.setMarginEnd(gap);
+        btnHuy.setLayoutParams(huyLp);
 
-            panelChiTiet.setVisibility(daChon ? View.VISIBLE : View.GONE);
-            if (!daChon) return;
+        TextView btnXacNhan = new TextView(getContext());
+        btnXacNhan.setTextSize(13.5f);
+        btnXacNhan.setTextColor(Color.WHITE);
+        btnXacNhan.getPaint().setFakeBoldText(true);
+        btnXacNhan.setGravity(Gravity.CENTER);
+        btnXacNhan.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f);
+        btnXacNhan.setLayoutParams(okLp);
 
-            hsvResolved.setVisibility(isResolved ? View.VISIBLE : View.GONE);
-            hsvRejected.setVisibility(isRejected ? View.VISIBLE : View.GONE);
+        actionRow.addView(btnHuy);
+        actionRow.addView(btnXacNhan);
+        root.addView(actionRow);
 
-            if (isResolved) {
-                tvLabelGoiY.setText("Hướng giải quyết");
-                tvLabelGoiY.setTextColor(Color.parseColor("#15803D"));
-                edtNoiDung.setHint("VD: Hoàn tiền 100%, giao bù...");
-                edtNoiDung.setText(draftResolved[0]);
+        final String[] mode = {"rejected".equals(kn.trangThai) ? "rejected" : "resolved"};
+        final String[] draftXuLy = {"resolved".equals(kn.trangThai) ? kn.huongXuLy : ""};
+        final String[] draftTuChoi = {"rejected".equals(kn.trangThai) ? kn.huongXuLy : ""};
+
+        Runnable capNhatUI = () -> {
+            boolean isXuLy = "resolved".equals(mode[0]);
+
+            GradientDrawable bgTabXuLy = new GradientDrawable();
+            bgTabXuLy.setCornerRadius(999f * d);
+            if (isXuLy) {
+                bgTabXuLy.setColor(Color.parseColor("#15803D"));
+                btnTabXuLy.setTextColor(Color.WHITE);
             } else {
-                tvLabelGoiY.setText("Lý do từ chối");
-                tvLabelGoiY.setTextColor(Color.parseColor("#B91C1C"));
-                edtNoiDung.setHint("VD: Không đủ minh chứng, sai đơn...");
-                edtNoiDung.setText(draftRejected[0]);
+                bgTabXuLy.setColor(Color.parseColor("#F1F5F9"));
+                bgTabXuLy.setStroke(Math.round(d), Color.parseColor("#E2E8F0"));
+                btnTabXuLy.setTextColor(Color.parseColor("#475569"));
             }
+            btnTabXuLy.setBackground(bgTabXuLy);
+
+            GradientDrawable bgTabTuChoi = new GradientDrawable();
+            bgTabTuChoi.setCornerRadius(999f * d);
+            if (!isXuLy) {
+                bgTabTuChoi.setColor(Color.parseColor("#B91C1C"));
+                btnTabTuChoi.setTextColor(Color.WHITE);
+            } else {
+                bgTabTuChoi.setColor(Color.parseColor("#F1F5F9"));
+                bgTabTuChoi.setStroke(Math.round(d), Color.parseColor("#E2E8F0"));
+                btnTabTuChoi.setTextColor(Color.parseColor("#475569"));
+            }
+            btnTabTuChoi.setBackground(bgTabTuChoi);
+
+            hsvXuLy.setVisibility(isXuLy ? View.VISIBLE : View.GONE);
+            hsvTuChoi.setVisibility(isXuLy ? View.GONE : View.VISIBLE);
+
+            tvLabelGoiY.setText(isXuLy ? "Gợi ý cách xử lý" : "Gợi ý lý do từ chối");
+            tvLabelGoiY.setTextColor(Color.parseColor(isXuLy ? "#15803D" : "#B91C1C"));
+            tvLabelInput.setText(isXuLy ? "Cách xử lý *" : "Lý do từ chối *");
+
+            edtNoiDung.setHint(isXuLy
+                    ? "Nhập hướng giải quyết (VD: Hoàn tiền 100% qua ví...)"
+                    : "Nhập lý do từ chối (VD: Không đủ minh chứng...)");
+            edtNoiDung.setText(isXuLy ? draftXuLy[0] : draftTuChoi[0]);
             edtNoiDung.setSelection(edtNoiDung.getText().length());
             edtNoiDung.setError(null);
 
-            Button btnOk = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (btnOk != null) {
-                btnOk.setEnabled(true);
-                btnOk.setText(isResolved ? "Giải quyết" : "Từ chối");
-                btnOk.setTextColor(Color.parseColor(isResolved ? "#15803D" : "#B91C1C"));
-            }
+            GradientDrawable bgOk = new GradientDrawable();
+            bgOk.setColor(Color.parseColor(isXuLy ? "#15803D" : "#B91C1C"));
+            bgOk.setCornerRadius(999f * d);
+            btnXacNhan.setBackground(bgOk);
+            btnXacNhan.setText(isXuLy ? "Xác nhận xử lý" : "Xác nhận từ chối");
         };
 
         edtNoiDung.addTextChangedListener(new TextWatcher() {
@@ -656,49 +688,48 @@ public class KhieuNaiFragment extends Fragment {
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 String val = s == null ? "" : s.toString();
-                if ("resolved".equals(selectedMode[0])) draftResolved[0] = val;
-                else if ("rejected".equals(selectedMode[0])) draftRejected[0] = val;
+                if ("resolved".equals(mode[0])) draftXuLy[0] = val;
+                else draftTuChoi[0] = val;
             }
 
             @Override
             public void afterTextChanged(Editable s) {}
         });
 
-        btnModeResolved.setOnClickListener(v -> {
-            selectedMode[0] = "resolved";
-            capNhatGiaoDienCheo.run();
+        ganClickChip(hsvXuLy, edtNoiDung, draftXuLy);
+        ganClickChip(hsvTuChoi, edtNoiDung, draftTuChoi);
+
+        btnTabXuLy.setOnClickListener(v -> {
+            mode[0] = "resolved";
+            capNhatUI.run();
+        });
+        btnTabTuChoi.setOnClickListener(v -> {
+            mode[0] = "rejected";
+            capNhatUI.run();
         });
 
-        btnModeRejected.setOnClickListener(v -> {
-            selectedMode[0] = "rejected";
-            capNhatGiaoDienCheo.run();
-        });
+        AlertDialog dialog = new AlertDialog.Builder(getContext())
+                .setView(root)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
 
-        dialog.setOnShowListener(d -> {
-            Button btnOk = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (TextUtils.isEmpty(selectedMode[0])) {
-                btnOk.setEnabled(false);
+        btnHuy.setOnClickListener(v -> dialog.dismiss());
+        btnXacNhan.setOnClickListener(v -> {
+            String noiDung = edtNoiDung.getText().toString().trim();
+            if (TextUtils.isEmpty(noiDung)) {
+                edtNoiDung.setError("resolved".equals(mode[0])
+                        ? "Vui lòng nhập cách xử lý"
+                        : "Vui lòng nhập lý do từ chối");
+                edtNoiDung.requestFocus();
+                return;
             }
-            capNhatGiaoDienCheo.run();
-
-            btnOk.setOnClickListener(v -> {
-                if (TextUtils.isEmpty(selectedMode[0])) {
-                    Toast.makeText(getContext(), "Vui lòng chọn Giải quyết hoặc Từ chối", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                String noiDung = edtNoiDung.getText().toString().trim();
-                if (TextUtils.isEmpty(noiDung)) {
-                    edtNoiDung.setError("resolved".equals(selectedMode[0])
-                            ? "Vui lòng nhập hướng giải quyết"
-                            : "Vui lòng nhập lý do từ chối");
-                    edtNoiDung.requestFocus();
-                    return;
-                }
-                capNhatKhiieuNaiQuaApi(kn, selectedMode[0], noiDung);
-                dialog.dismiss();
-            });
+            capNhatKhieuNaiQuaApi(kn, mode[0], noiDung);
+            dialog.dismiss();
         });
 
+        capNhatUI.run();
         dialog.show();
     }
 
@@ -719,40 +750,37 @@ public class KhieuNaiFragment extends Fragment {
         }
     }
 
-    private HorizontalScrollView taoHangGoiY(String[] items,
-                                             float density,
-                                             int gap,
-                                             String bgHex,
-                                             String textHex) {
+    private HorizontalScrollView taoHangGoiYBoGoc(String[] items,
+                                                  float d,
+                                                  int gap,
+                                                  String bgHex,
+                                                  String textHex,
+                                                  String strokeHex) {
         HorizontalScrollView hsv = new HorizontalScrollView(getContext());
         hsv.setHorizontalScrollBarEnabled(false);
-        hsv.setPadding(0, Math.round(6 * density), 0, Math.round(8 * density));
+        hsv.setPadding(0, Math.round(6 * d), 0, Math.round(6 * d));
 
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
 
         for (int i = 0; i < items.length; i++) {
-            String label = items[i];
             TextView chip = new TextView(getContext());
-            chip.setText(label);
-            chip.setTextSize(12.5f);
-            chip.setAllCaps(false);
-            chip.setBackgroundColor(Color.parseColor(bgHex));
+            chip.setText(items[i]);
+            chip.setTextSize(12f);
             chip.setTextColor(Color.parseColor(textHex));
-            chip.setPadding(
-                    Math.round(12 * density),
-                    Math.round(6 * density),
-                    Math.round(12 * density),
-                    Math.round(6 * density)
-            );
+            chip.setPadding(Math.round(12 * d), Math.round(6 * d), Math.round(12 * d), Math.round(6 * d));
+
+            GradientDrawable bgChip = new GradientDrawable();
+            bgChip.setColor(Color.parseColor(bgHex));
+            bgChip.setCornerRadius(999f * d);
+            bgChip.setStroke(Math.round(d), Color.parseColor(strokeHex));
+            chip.setBackground(bgChip);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
             );
-            if (i < items.length - 1) {
-                lp.setMarginEnd(gap);
-            }
+            if (i < items.length - 1) lp.setMarginEnd(gap);
             chip.setLayoutParams(lp);
             row.addView(chip);
         }
@@ -775,8 +803,7 @@ public class KhieuNaiFragment extends Fragment {
 
         interface OnKhieuNaiActionListener {
             void onXemChiTiet(KhieuNai kn);
-            void onXacMinhTrangThai(KhieuNai kn);
-            void onKetLuanXuLy(KhieuNai kn);
+            void onXuLyHoacXemKetQua(KhieuNai kn);
         }
 
         private final List<KhieuNai> danhSach;
@@ -801,49 +828,55 @@ public class KhieuNaiFragment extends Fragment {
             boolean isResolved = "resolved".equals(kn.trangThai);
             boolean isRejected = "rejected".equals(kn.trangThai);
             boolean isProcessing = "processing".equals(kn.trangThai);
-            boolean daDong = isResolved || isRejected;
 
-            holder.tvMaKhieuNai.setText(kn.maKhieuNai
-                    + (TextUtils.isEmpty(kn.maDon) ? "" : " · Đơn " + kn.maDon));
+            holder.tvTieuDeKhieuNai.setText(kn.maKhieuNai
+                    + (TextUtils.isEmpty(kn.maDon) ? "" : " - Đơn " + kn.maDon));
 
             holder.tvBadgeTrangThaiKn.setText(layNhanTrangThaiKn(kn.trangThai));
+            String bgHex;
+            String textHex;
             if (isResolved) {
-                holder.tvBadgeTrangThaiKn.setBackgroundColor(Color.parseColor("#DCFCE7"));
-                holder.tvBadgeTrangThaiKn.setTextColor(Color.parseColor("#15803D"));
+                bgHex = "#DCFCE7";
+                textHex = "#15803D";
             } else if (isRejected) {
-                holder.tvBadgeTrangThaiKn.setBackgroundColor(Color.parseColor("#FEE2E2"));
-                holder.tvBadgeTrangThaiKn.setTextColor(Color.parseColor("#B91C1C"));
+                bgHex = "#FEE2E2";
+                textHex = "#B91C1C";
             } else if (isProcessing) {
-                holder.tvBadgeTrangThaiKn.setBackgroundColor(Color.parseColor("#E0F2FE"));
-                holder.tvBadgeTrangThaiKn.setTextColor(Color.parseColor("#0369A1"));
+                bgHex = "#E0F2FE";
+                textHex = "#0369A1";
             } else {
-                holder.tvBadgeTrangThaiKn.setBackgroundColor(Color.parseColor("#FEF3C7"));
-                holder.tvBadgeTrangThaiKn.setTextColor(Color.parseColor("#B45309"));
+                bgHex = "#FEF3C7";
+                textHex = "#B45309";
             }
+            apDungNenBadge(holder.tvBadgeTrangThaiKn, bgHex);
+            holder.tvBadgeTrangThaiKn.setTextColor(Color.parseColor(textHex));
 
-            holder.tvPhanLoaiKhieuNai.setText("Tiêu đề: "
-                    + (TextUtils.isEmpty(kn.phanLoai) ? "Chưa có tiêu đề" : kn.phanLoai));
-
-            String lienQuan = "Khách: " + kn.tenKhachHang
-                    + (TextUtils.isEmpty(kn.tenSap) ? "" : " • Sạp: " + kn.tenSap);
-            holder.tvThongTinLienQuanKn.setText(lienQuan);
-            holder.tvNoiDungKhieuNai.setText("Nội dung: " + kn.noiDung);
+            holder.tvKhachHangKn.setText("Khách hàng: " + rutGonKhachHang(kn.tenKhachHang));
+            holder.tvThoiGianKn.setText("Ngày tạo: " + dinhDangThoiGian(kn.thoiGianGui));
+            holder.tvNoiDungKn.setText("Nội dung: " + kn.noiDung);
 
             if (!TextUtils.isEmpty(kn.huongXuLy)) {
-                holder.tvHuongXuLyKn.setVisibility(View.VISIBLE);
-                String prefix = isRejected ? "Lý do từ chối: " : "Kết luận: ";
-                holder.tvHuongXuLyKn.setText(prefix + kn.huongXuLy);
+                holder.layoutKetQuaKn.setVisibility(View.VISIBLE);
+                String prefix = isRejected ? "Lý do từ chối: " : "Kết quả: ";
+                holder.tvKetQuaKn.setText(prefix + kn.huongXuLy);
             } else {
-                holder.tvHuongXuLyKn.setVisibility(View.GONE);
+                holder.layoutKetQuaKn.setVisibility(View.GONE);
             }
 
-            holder.btnPhanLoaiKn.setText("Xác minh");
-            holder.btnPhanLoaiKn.setVisibility(daDong ? View.GONE : View.VISIBLE);
-            holder.btnXuLyDongKn.setText(daDong ? "Sửa kết luận" : "Kết luận");
+            holder.btnXuLyKn.setText(isResolved ? "Xem kết quả" : "Cập nhật xử lý");
 
             holder.btnChiTietKn.setOnClickListener(v -> listener.onXemChiTiet(kn));
-            holder.btnPhanLoaiKn.setOnClickListener(v -> listener.onXacMinhTrangThai(kn));
-            holder.btnXuLyDongKn.setOnClickListener(v -> listener.onKetLuanXuLy(kn));
+            holder.btnXuLyKn.setOnClickListener(v -> listener.onXuLyHoacXemKetQua(kn));
+        }
+
+        private static void apDungNenBadge(TextView tv, String bgHex) {
+            float d = tv.getResources().getDisplayMetrics().density;
+            tv.setBackgroundResource(R.drawable.bg_pill_shape);
+            if (tv.getBackground() instanceof GradientDrawable) {
+                GradientDrawable gd = (GradientDrawable) tv.getBackground().mutate();
+                gd.setCornerRadius(999f * d);
+                gd.setColor(Color.parseColor(bgHex));
+            }
         }
 
         @Override
@@ -852,21 +885,22 @@ public class KhieuNaiFragment extends Fragment {
         }
 
         static class KnViewHolder extends RecyclerView.ViewHolder {
-            TextView tvMaKhieuNai, tvBadgeTrangThaiKn, tvPhanLoaiKhieuNai,
-                    tvThongTinLienQuanKn, tvNoiDungKhieuNai, tvHuongXuLyKn;
-            Button btnChiTietKn, btnPhanLoaiKn, btnXuLyDongKn;
+            TextView tvTieuDeKhieuNai, tvBadgeTrangThaiKn, tvKhachHangKn,
+                    tvThoiGianKn, tvNoiDungKn, tvKetQuaKn;
+            View layoutKetQuaKn;
+            Button btnChiTietKn, btnXuLyKn;
 
             KnViewHolder(@NonNull View itemView) {
                 super(itemView);
-                tvMaKhieuNai = itemView.findViewById(R.id.tvMaKhieuNai);
+                tvTieuDeKhieuNai = itemView.findViewById(R.id.tvTieuDeKhieuNai);
                 tvBadgeTrangThaiKn = itemView.findViewById(R.id.tvBadgeTrangThaiKn);
-                tvPhanLoaiKhieuNai = itemView.findViewById(R.id.tvPhanLoaiKhieuNai);
-                tvThongTinLienQuanKn = itemView.findViewById(R.id.tvThongTinLienQuanKn);
-                tvNoiDungKhieuNai = itemView.findViewById(R.id.tvNoiDungKhieuNai);
-                tvHuongXuLyKn = itemView.findViewById(R.id.tvHuongXuLyKn);
+                tvKhachHangKn = itemView.findViewById(R.id.tvKhachHangKn);
+                tvThoiGianKn = itemView.findViewById(R.id.tvThoiGianKn);
+                tvNoiDungKn = itemView.findViewById(R.id.tvNoiDungKn);
+                layoutKetQuaKn = itemView.findViewById(R.id.layoutKetQuaKn);
+                tvKetQuaKn = itemView.findViewById(R.id.tvKetQuaKn);
                 btnChiTietKn = itemView.findViewById(R.id.btnChiTietKn);
-                btnPhanLoaiKn = itemView.findViewById(R.id.btnPhanLoaiKn);
-                btnXuLyDongKn = itemView.findViewById(R.id.btnXuLyDongKn);
+                btnXuLyKn = itemView.findViewById(R.id.btnXuLyKn);
             }
         }
     }

@@ -1,6 +1,7 @@
 package vn.edu.vhu.ltdd.marketadmin.adapter;
 
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -76,24 +77,46 @@ public class SapHangAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         String code = !TextUtils.isEmpty(s.maSap) ? s.maSap : ("Sạp #" + s.stallId);
         h.tvMaSap.setText(code);
 
-        if (s.trangThai == 1) {
+        float d = h.itemView.getResources().getDisplayMetrics().density;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(10f * d);
+        bg.setStroke(Math.max(1, Math.round(d)), Color.parseColor("#86EFAC"));
+
+        if (s.trangThai == -2) {
+            bg.setColor(Color.parseColor("#FEF2F2"));
+            bg.setStroke(Math.max(1, Math.round(d)), Color.parseColor("#FCA5A5"));
+            h.layout.setBackground(bg);
+            h.tvDot.setText("●");
+            h.tvDot.setTextColor(Color.parseColor("#DC2626"));
+            h.tvTenChuSap.setText("Đang khóa");
+            h.tvTenChuSap.setTextColor(Color.parseColor("#991B1B"));
+            h.tvTagKhoa.setVisibility(View.VISIBLE);
+            GradientDrawable tagBg = new GradientDrawable();
+            tagBg.setShape(GradientDrawable.OVAL);
+            tagBg.setColor(Color.parseColor("#DC2626"));
+            h.tvTagKhoa.setBackground(tagBg);
+        } else if (s.trangThai == 1) {
             h.layout.setBackgroundResource(R.drawable.bg_stall_pending);
             h.tvDot.setText("●");
             h.tvDot.setTextColor(Color.parseColor("#D97706"));
             h.tvTenChuSap.setText("Chờ duyệt");
             h.tvTenChuSap.setTextColor(Color.parseColor("#B45309"));
+            h.tvTagKhoa.setVisibility(View.GONE);
         } else if (s.trangThai == 0 || s.trangThai == -1) {
             h.layout.setBackgroundResource(R.drawable.bg_stall_empty);
             h.tvDot.setText("○");
             h.tvDot.setTextColor(Color.parseColor("#2563EB"));
             h.tvTenChuSap.setText("Trống");
             h.tvTenChuSap.setTextColor(Color.parseColor("#334155"));
+            h.tvTagKhoa.setVisibility(View.GONE);
         } else {
-            h.layout.setBackgroundResource(R.drawable.bg_stall_active);
+            bg.setColor(Color.parseColor("#F0FDF4"));
+            h.layout.setBackground(bg);
             h.tvDot.setText("●");
             h.tvDot.setTextColor(Color.parseColor("#16A34A"));
             h.tvTenChuSap.setText(!TextUtils.isEmpty(s.tenTieuThuong) ? s.tenTieuThuong : "Hoạt động");
-            h.tvTenChuSap.setTextColor(Color.parseColor("#475569"));
+            h.tvTenChuSap.setTextColor(Color.parseColor("#14532D"));
+            h.tvTagKhoa.setVisibility(View.GONE);
         }
     }
 
@@ -112,7 +135,7 @@ public class SapHangAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
     static class GridVH extends RecyclerView.ViewHolder {
         LinearLayout layout;
-        TextView tvMaSap, tvDot, tvTenChuSap;
+        TextView tvMaSap, tvDot, tvTenChuSap, tvTagKhoa;
 
         GridVH(@NonNull View itemView) {
             super(itemView);
@@ -120,6 +143,7 @@ public class SapHangAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             tvMaSap = itemView.findViewById(R.id.tvMaSap);
             tvDot = itemView.findViewById(R.id.tvDotTrangThai);
             tvTenChuSap = itemView.findViewById(R.id.tvTenChuSap);
+            tvTagKhoa = itemView.findViewById(R.id.tvTagKhoaSap);
         }
     }
 

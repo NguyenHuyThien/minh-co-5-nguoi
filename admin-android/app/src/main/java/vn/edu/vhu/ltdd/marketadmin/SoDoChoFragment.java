@@ -1,8 +1,11 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
 import android.app.AlertDialog;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,12 +26,15 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.io.IOException;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import okhttp3.ResponseBody;
@@ -42,6 +48,8 @@ import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
 
 public class SoDoChoFragment extends Fragment {
+
+    private static final Pattern MA_SAP_PATTERN = Pattern.compile("^([A-Za-z]+)[-\\s]*(\\d+)");
 
     private RecyclerView rvSoDoSap;
     private SapHangAdapter adapter;
@@ -170,61 +178,278 @@ public class SoDoChoFragment extends Fragment {
             tvBadgeKiemDuyetCho.setText(demChoDuyet + " chờ duyệt");
         }
 
-        adapter.setData(ketQua);
+        adapter.setData(sapXepLuoiCotCoDinh(ketQua));
+    }
+
+    private List<SapHang> sapXepLuoiCotCoDinh(List<SapHang> source) {
+        List<String> thuTuCot = new ArrayList<>();
+        thuTuCot.add("A");
+        thuTuCot.add("B");
+        thuTuCot.add("C");
+        thuTuCot.add("D");
+
+        Map<String, List<SapHang>> theoCot = new LinkedHashMap<>();
+        for (String col : thuTuCot) {
+            theoCot.put(col, new ArrayList<>());
+        }
+
+        for (SapHang s : source) {
+            if (s == null) continue;
+            String col = layTienToDay(s);
+            if (TextUtils.isEmpty(col)) col = "D";
+            List<SapHang> ds = theoCot.get(col);
+            if (ds == null) {
+                ds = new ArrayList<>();
+                theoCot.put(col, ds);
+            }
+            ds.add(s);
+        }
+
+        int soHang = 5;
+        for (Map.Entry<String, List<SapHang>> entry : theoCot.entrySet()) {
+            List<SapHang> ds = entry.getValue();
+            Collections.sort(ds, (a, b) -> {
+                int cmpNum = Integer.compare(laySoThuTu(a), laySoThuTu(b));
+                if (cmpNum != 0) return cmpNum;
+                String mA = a != null && a.maSap != null ? a.maSap : "";
+                String mB = b != null && b.maSap != null ? b.maSap : "";
+                return mA.compareToIgnoreCase(mB);
+            });
+            if (ds.size() > soHang) {
+                soHang = ds.size();
+            }
+        }
+
+        List<String> danhSachCot = new ArrayList<>(theoCot.keySet());
+        int soCot = Math.max(4, danhSachCot.size());
+
+        if (rvSoDoSap != null && rvSoDoSap.getLayoutManager() instanceof GridLayoutManager) {
+            GridLayoutManager glm = (GridLayoutManager) rvSoDoSap.getLayoutManager();
+            if (glm.getOrientation() != RecyclerView.VERTICAL || glm.getSpanCount() != soCot) {
+                rvSoDoSap.setLayoutManager(new GridLayoutManager(getContext(), soCot));
+            }
+        }
+
+        List<SapHang> ketQua = new ArrayList<>(soHang * soCot);
+        for (int r = 0; r < soHang; r++) {
+            for (int c = 0; c < soCot; c++) {
+                String colKey = c < danhSachCot.size() ? danhSachCot.get(c) : "";
+                List<SapHang> ds = theoCot.get(colKey);
+                if (ds != null && r < ds.size()) {
+                    ketQua.add(ds.get(r));
+                } else {
+                    ketQua.add(new SapHang("", "", "", "", "", "", "", "", "", "", -999, ""));
+                }
+            }
+        }
+        return ketQua;
+    }
+
+    private String layTienToDay(SapHang s) {
+        if (s == null || TextUtils.isEmpty(s.maSap)) return "";
+        Matcher m = MA_SAP_PATTERN.matcher(s.maSap.trim());
+        if (m.find()) {
+            return m.group(1).toUpperCase(Locale.ROOT);
+        }
+        return "";
+    }
+
+    private int laySoThuTu(SapHang s) {
+        if (s == null || TextUtils.isEmpty(s.maSap)) return Integer.MAX_VALUE;
+        Matcher m = MA_SAP_PATTERN.matcher(s.maSap.trim());
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(2));
+            } catch (NumberFormatException ignored) {
+                return Integer.MAX_VALUE;
+            }
+        }
+        return Integer.MAX_VALUE;
     }
 
     private void hienDialogChiTietSap(SapHang sap) {
         if (getContext() == null) return;
 
-        String tenTrangThai;
-        if (sap.trangThai == 2) tenTrangThai = "Đã duyệt / Đang hoạt động";
-        else if (sap.trangThai == 1) tenTrangThai = "Đang có hồ sơ chờ duyệt";
-        else if (sap.trangThai == -1) tenTrangThai = "Hồ sơ bị từ chối";
-        else if (sap.trangThai == -2) tenTrangThai = "Đang tạm khóa";
-        else tenTrangThai = "Sạp trống";
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * d);
+        int gap = Math.round(8 * d);
 
-        StringBuilder thongTin = new StringBuilder();
-        thongTin.append("Khu vực: ").append(sap.khuVuc).append("\n");
-        if (!TextUtils.isEmpty(sap.toaDoX) || !TextUtils.isEmpty(sap.toaDoY)) {
-            thongTin.append("Vị trí sơ đồ (X, Y): ")
-                    .append(!TextUtils.isEmpty(sap.toaDoX) ? sap.toaDoX : "-")
-                    .append(", ")
-                    .append(!TextUtils.isEmpty(sap.toaDoY) ? sap.toaDoY : "-")
-                    .append("\n");
-        }
-        thongTin.append("Trạng thái: ").append(tenTrangThai).append("\n");
+        LinearLayout root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(18 * d), pad, Math.round(16 * d));
 
-        if (sap.trangThai == 2 || sap.trangThai == 1 || sap.trangThai == -1
-                || (sap.trangThai == -2 && !TextUtils.isEmpty(sap.tenTieuThuong))) {
-            thongTin.append("Tên gian hàng: ").append(sap.tenGianHang).append("\n");
-            thongTin.append("Chủ sạp: ").append(sap.tenTieuThuong).append(" (").append(sap.maTT).append(")\n");
-            thongTin.append("SĐT liên hệ: ").append(sap.soDienThoai);
+        GradientDrawable bgRoot = new GradientDrawable();
+        bgRoot.setColor(Color.WHITE);
+        bgRoot.setCornerRadius(20f * d);
+        root.setBackground(bgRoot);
+
+        LinearLayout header = new LinearLayout(getContext());
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvTitle = new TextView(getContext());
+        tvTitle.setText("Sạp " + sap.maSap);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTextColor(Color.parseColor("#0F172A"));
+        tvTitle.getPaint().setFakeBoldText(true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        titleLp.setMarginEnd(gap);
+        tvTitle.setLayoutParams(titleLp);
+        header.addView(tvTitle);
+
+        TextView tvBadge = new TextView(getContext());
+        tvBadge.setTextSize(11.5f);
+        tvBadge.getPaint().setFakeBoldText(true);
+        tvBadge.setPadding(Math.round(10 * d), Math.round(4 * d), Math.round(10 * d), Math.round(4 * d));
+        GradientDrawable bgBadge = new GradientDrawable();
+        bgBadge.setCornerRadius(999f * d);
+        if (sap.trangThai == 2) {
+            tvBadge.setText("Đang hoạt động");
+            bgBadge.setColor(Color.parseColor("#DCFCE7"));
+            tvBadge.setTextColor(Color.parseColor("#15803D"));
+        } else if (sap.trangThai == 1) {
+            tvBadge.setText("Chờ duyệt");
+            bgBadge.setColor(Color.parseColor("#FEF3C7"));
+            tvBadge.setTextColor(Color.parseColor("#B45309"));
+        } else if (sap.trangThai == -1) {
+            tvBadge.setText("Bị từ chối");
+            bgBadge.setColor(Color.parseColor("#FEE2E2"));
+            tvBadge.setTextColor(Color.parseColor("#B91C1C"));
+        } else if (sap.trangThai == -2) {
+            tvBadge.setText("Đang tạm khóa");
+            bgBadge.setColor(Color.parseColor("#FEE2E2"));
+            tvBadge.setTextColor(Color.parseColor("#B91C1C"));
         } else {
-            thongTin.append("Chủ sạp: Chưa có tiểu thương đăng ký");
+            tvBadge.setText("Sạp trống");
+            bgBadge.setColor(Color.parseColor("#F1F5F9"));
+            tvBadge.setTextColor(Color.parseColor("#475569"));
+        }
+        tvBadge.setBackground(bgBadge);
+        header.addView(tvBadge);
+        root.addView(header);
+
+        TextView tvSub = new TextView(getContext());
+        tvSub.setText(TextUtils.isEmpty(sap.khuVuc) ? "Khu vực chung" : "Khu vực: " + sap.khuVuc);
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(Color.parseColor("#64748B"));
+        tvSub.setPadding(0, Math.round(2 * d), 0, Math.round(12 * d));
+        root.addView(tvSub);
+
+        LinearLayout infoBox = new LinearLayout(getContext());
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setPadding(Math.round(14 * d), Math.round(8 * d), Math.round(14 * d), Math.round(8 * d));
+        GradientDrawable bgBox = new GradientDrawable();
+        bgBox.setColor(Color.parseColor("#F8FAFC"));
+        bgBox.setCornerRadius(14f * d);
+        bgBox.setStroke(Math.round(d), Color.parseColor("#E2E8F0"));
+        infoBox.setBackground(bgBox);
+
+        boolean coChuSap = sap.trangThai == 2 || sap.trangThai == 1 || sap.trangThai == -1
+                || (sap.trangThai == -2 && !TextUtils.isEmpty(sap.tenTieuThuong));
+        boolean coToaDo = !TextUtils.isEmpty(sap.toaDoX) || !TextUtils.isEmpty(sap.toaDoY);
+        boolean coLyDo = !TextUtils.isEmpty(sap.lyDo);
+
+        if (coToaDo) {
+            String viTri = "X: " + (!TextUtils.isEmpty(sap.toaDoX) ? sap.toaDoX : "-")
+                    + "  •  Y: " + (!TextUtils.isEmpty(sap.toaDoY) ? sap.toaDoY : "-");
+            themDongThongTin(infoBox, "Vị trí sơ đồ", viTri, d, true);
         }
 
-        if (!TextUtils.isEmpty(sap.lyDo)) {
-            thongTin.append("\nLý do: ").append(sap.lyDo);
+        if (coChuSap) {
+            themDongThongTin(infoBox, "Tên sạp hàng",
+                    TextUtils.isEmpty(sap.tenGianHang) ? "Chưa đặt tên" : sap.tenGianHang, d, true);
+            themDongThongTin(infoBox, "Chủ sạp",
+                    TextUtils.isEmpty(sap.tenTieuThuong) ? "Chưa có" : sap.tenTieuThuong, d, true);
+            themDongThongTin(infoBox, "SĐT liên hệ",
+                    TextUtils.isEmpty(sap.soDienThoai) ? "Chưa cập nhật" : sap.soDienThoai, d, coLyDo);
+        } else {
+            themDongThongTin(infoBox, "Chủ sạp", "Chưa có tiểu thương đăng ký", d, coLyDo);
         }
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(getContext())
-                .setTitle("Chi tiết Sạp " + sap.maSap)
-                .setMessage(thongTin.toString())
-                .setNegativeButton("Đóng", null);
+        if (coLyDo) {
+            themDongThongTin(infoBox, "Lý do", sap.lyDo, d, false);
+        }
 
-        if (sap.trangThai == 1) {
-            builder.setPositiveButton("Mở kiểm duyệt", (dialog, which) -> {
-                if (getActivity() instanceof MainActivity) {
-                    ((MainActivity) getActivity()).moFragmentCon(
-                            KiemDuyetFragment.newInstance(0),
-                            "Kiểm duyệt"
-                    );
-                }
-            });
-        } else if (sap.trangThai == 2 || sap.trangThai == -2) {
-            String nutKhoa = (sap.trangThai == -2) ? "Mở khóa sạp" : "Khóa sạp";
-            builder.setPositiveButton(nutKhoa, (dialog, which) -> {
-                if (sap.trangThai == -2) {
+        root.addView(infoBox);
+
+        LinearLayout actionRow = new LinearLayout(getContext());
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        actionLp.topMargin = Math.round(16 * d);
+        actionRow.setLayoutParams(actionLp);
+
+        TextView btnDong = new TextView(getContext());
+        btnDong.setText("Đóng");
+        btnDong.setTextSize(13.5f);
+        btnDong.setTextColor(Color.parseColor("#475569"));
+        btnDong.getPaint().setFakeBoldText(true);
+        btnDong.setGravity(Gravity.CENTER);
+        btnDong.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        GradientDrawable bgDong = new GradientDrawable();
+        bgDong.setColor(Color.parseColor("#F1F5F9"));
+        bgDong.setCornerRadius(999f * d);
+        btnDong.setBackground(bgDong);
+
+        boolean coNutPhai = (sap.trangThai == 1 || sap.trangThai == 2 || sap.trangThai == -2);
+        LinearLayout.LayoutParams dongLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (coNutPhai) dongLp.setMarginEnd(gap);
+        btnDong.setLayoutParams(dongLp);
+        actionRow.addView(btnDong);
+
+        TextView btnPhai = null;
+        if (coNutPhai) {
+            btnPhai = new TextView(getContext());
+            btnPhai.setTextSize(13.5f);
+            btnPhai.setTextColor(Color.WHITE);
+            btnPhai.getPaint().setFakeBoldText(true);
+            btnPhai.setGravity(Gravity.CENTER);
+            btnPhai.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+            GradientDrawable bgPhai = new GradientDrawable();
+            bgPhai.setCornerRadius(999f * d);
+
+            if (sap.trangThai == 1) {
+                btnPhai.setText("Mở kiểm duyệt");
+                bgPhai.setColor(Color.parseColor("#15803D"));
+            } else if (sap.trangThai == -2) {
+                btnPhai.setText("Mở khóa sạp");
+                bgPhai.setColor(Color.parseColor("#15803D"));
+            } else {
+                btnPhai.setText("Ngừng hoạt động");
+                bgPhai.setColor(Color.parseColor("#B91C1C"));
+            }
+            btnPhai.setBackground(bgPhai);
+            LinearLayout.LayoutParams phaiLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f);
+            btnPhai.setLayoutParams(phaiLp);
+            actionRow.addView(btnPhai);
+        }
+
+        root.addView(actionRow);
+
+        AlertDialog dialog = new AlertDialog.Builder(getContext())
+                .setView(root)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+
+        btnDong.setOnClickListener(v -> dialog.dismiss());
+        if (btnPhai != null) {
+            btnPhai.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (sap.trangThai == 1) {
+                    if (getActivity() instanceof MainActivity) {
+                        ((MainActivity) getActivity()).moFragmentCon(
+                                KiemDuyetFragment.newInstance(0),
+                                "Kiểm duyệt"
+                        );
+                    }
+                } else if (sap.trangThai == -2) {
                     capNhatTrangThaiSapQuaApi(sap, "approved", "");
                 } else {
                     hienDialogNhapLyDoKhoaSap(sap);
@@ -232,38 +457,155 @@ public class SoDoChoFragment extends Fragment {
             });
         }
 
-        builder.show();
+        dialog.show();
+    }
+
+    private void themDongThongTin(LinearLayout parent, String label, String value, float d, boolean coDuongKe) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Math.round(7 * d), 0, Math.round(7 * d));
+
+        TextView tvLabel = new TextView(getContext());
+        tvLabel.setText(label);
+        tvLabel.setTextSize(12.5f);
+        tvLabel.setTextColor(Color.parseColor("#64748B"));
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f);
+        tvLabel.setLayoutParams(labelLp);
+
+        TextView tvValue = new TextView(getContext());
+        tvValue.setText(value);
+        tvValue.setTextSize(13f);
+        tvValue.setTextColor(Color.parseColor("#0F172A"));
+        tvValue.getPaint().setFakeBoldText(true);
+        tvValue.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valueLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f);
+        tvValue.setLayoutParams(valueLp);
+
+        row.addView(tvLabel);
+        row.addView(tvValue);
+        parent.addView(row);
+
+        if (coDuongKe) {
+            View divider = new View(getContext());
+            divider.setBackgroundColor(Color.parseColor("#E2E8F0"));
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Math.round(d));
+            divider.setLayoutParams(divLp);
+            parent.addView(divider);
+        }
     }
 
     private void hienDialogNhapLyDoKhoaSap(SapHang sap) {
         if (getContext() == null) return;
 
-        LinearLayout layout = new LinearLayout(getContext());
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad / 2, pad, 0);
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * d);
+        int gap = Math.round(8 * d);
+
+        LinearLayout root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(18 * d), pad, Math.round(16 * d));
+
+        GradientDrawable bgRoot = new GradientDrawable();
+        bgRoot.setColor(Color.WHITE);
+        bgRoot.setCornerRadius(20f * d);
+        root.setBackground(bgRoot);
+
+        TextView tvTitle = new TextView(getContext());
+        tvTitle.setText("Khóa Sạp " + sap.maSap);
+        tvTitle.setTextSize(17f);
+        tvTitle.setTextColor(Color.parseColor("#0F172A"));
+        tvTitle.getPaint().setFakeBoldText(true);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(getContext());
+        tvSub.setText("Vui lòng nhập lý do khóa sạp hàng này");
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(Color.parseColor("#64748B"));
+        tvSub.setPadding(0, Math.round(4 * d), 0, Math.round(12 * d));
+        root.addView(tvSub);
 
         EditText etLyDoKhoa = new EditText(getContext());
-        etLyDoKhoa.setHint("Nhập lý do khóa sạp / gian hàng...");
-        etLyDoKhoa.setSingleLine(true);
-        layout.addView(etLyDoKhoa);
+        etLyDoKhoa.setHint("Nhập lý do khóa sạp hàng...");
+        etLyDoKhoa.setMinLines(2);
+        etLyDoKhoa.setMaxLines(4);
+        etLyDoKhoa.setGravity(Gravity.TOP | Gravity.START);
+        etLyDoKhoa.setTextSize(13.5f);
+        etLyDoKhoa.setTextColor(Color.parseColor("#0F172A"));
+        etLyDoKhoa.setHintTextColor(Color.parseColor("#94A3B8"));
+        etLyDoKhoa.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        GradientDrawable bgEdt = new GradientDrawable();
+        bgEdt.setColor(Color.parseColor("#F8FAFC"));
+        bgEdt.setCornerRadius(12f * d);
+        bgEdt.setStroke(Math.round(d), Color.parseColor("#CBD5E1"));
+        etLyDoKhoa.setBackground(bgEdt);
+        root.addView(etLyDoKhoa);
+
+        LinearLayout actionRow = new LinearLayout(getContext());
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        actionLp.topMargin = Math.round(16 * d);
+        actionRow.setLayoutParams(actionLp);
+
+        TextView btnHuy = new TextView(getContext());
+        btnHuy.setText("Hủy");
+        btnHuy.setTextSize(13.5f);
+        btnHuy.setTextColor(Color.parseColor("#475569"));
+        btnHuy.getPaint().setFakeBoldText(true);
+        btnHuy.setGravity(Gravity.CENTER);
+        btnHuy.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        GradientDrawable bgHuy = new GradientDrawable();
+        bgHuy.setColor(Color.parseColor("#F1F5F9"));
+        bgHuy.setCornerRadius(999f * d);
+        btnHuy.setBackground(bgHuy);
+        LinearLayout.LayoutParams huyLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        huyLp.setMarginEnd(gap);
+        btnHuy.setLayoutParams(huyLp);
+
+        TextView btnXacNhan = new TextView(getContext());
+        btnXacNhan.setText("Xác nhận khóa");
+        btnXacNhan.setTextSize(13.5f);
+        btnXacNhan.setTextColor(Color.WHITE);
+        btnXacNhan.getPaint().setFakeBoldText(true);
+        btnXacNhan.setGravity(Gravity.CENTER);
+        btnXacNhan.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        GradientDrawable bgOk = new GradientDrawable();
+        bgOk.setColor(Color.parseColor("#B91C1C"));
+        bgOk.setCornerRadius(999f * d);
+        btnXacNhan.setBackground(bgOk);
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f);
+        btnXacNhan.setLayoutParams(okLp);
+
+        actionRow.addView(btnHuy);
+        actionRow.addView(btnXacNhan);
+        root.addView(actionRow);
 
         AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle("Khóa Sạp " + sap.maSap)
-                .setView(layout)
-                .setPositiveButton("Xác nhận khóa", null)
-                .setNegativeButton("Hủy", null)
+                .setView(root)
                 .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
 
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        btnHuy.setOnClickListener(v -> dialog.dismiss());
+        btnXacNhan.setOnClickListener(v -> {
             String lyDo = etLyDoKhoa.getText().toString().trim();
             if (lyDo.isEmpty()) {
                 etLyDoKhoa.setError("Vui lòng nhập lý do khóa");
+                etLyDoKhoa.requestFocus();
                 return;
             }
             dialog.dismiss();
             capNhatTrangThaiSapQuaApi(sap, "locked", lyDo);
-        }));
+        });
 
         dialog.show();
     }
@@ -294,7 +636,7 @@ public class SoDoChoFragment extends Fragment {
         }
 
         ApiClient.get(getContext()).updateStallStatus(stallId, body)
-                .enqueue(new Callback<ApiModels.ItemResponse<ApiModels.Stall>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ItemResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ItemResponse<ApiModels.Stall>> response) {
@@ -345,7 +687,7 @@ public class SoDoChoFragment extends Fragment {
         String targetMarketId = marketId.trim();
 
         ApiClient.get(getContext()).getAreasByMarket(targetMarketId)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Area>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Area>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Area>> response) {
@@ -369,7 +711,7 @@ public class SoDoChoFragment extends Fragment {
         if (getContext() == null) return;
 
         ApiClient.get(getContext()).getStalls(targetMarketId, null, null)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {

@@ -19,7 +19,9 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import java.text.NumberFormat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,11 +38,19 @@ public class BaoCaoFragment extends Fragment {
 
     private TextView tvTieuDeBaoCao;
     private TextView tvTongQuanBaoCao;
+    private TextView btnLamMoiBaoCao;
     private TextView tvBcGianHangHoatDong;
+    private TextView tvBcGianHangNgung;
+    private TextView tvBcTongDonHang;
     private TextView tvBcTyLeDonHuy;
     private TextView tvTieuDeBieuDoTron;
+    private TextView tvDonHoanTat;
+    private TextView tvDonDangXuLy;
+    private TextView tvDonDaHuy;
     private TextView tvChiTietTrangThaiDon;
     private TextView tvChiTietDoanhSoKhuVuc;
+    private TextView tvHoatDongSoLuong;
+    private TextView tvTamNgungSoLuong;
     private FrameLayout containerBieuDoTron;
     private FrameLayout containerBieuDoKhuVuc;
 
@@ -51,6 +61,7 @@ public class BaoCaoFragment extends Fragment {
     public static final List<DoanhSoKhuVuc> danhSachDoanhSoKhuVuc = new ArrayList<>();
 
     private int soGianHangHoatDongApi = 0;
+    private int soGianHangNgungApi = 0;
     private long tongDonApi = 0L;
     private long soDonHoanTatApi = 0L;
     private long soDonDangXuLyApi = 0L;
@@ -102,13 +113,25 @@ public class BaoCaoFragment extends Fragment {
 
         tvTieuDeBaoCao = view.findViewById(R.id.tvTieuDeBaoCao);
         tvTongQuanBaoCao = view.findViewById(R.id.tvTongQuanBaoCao);
+        btnLamMoiBaoCao = view.findViewById(R.id.btnLamMoiBaoCao);
         tvBcGianHangHoatDong = view.findViewById(R.id.tvBcGianHangHoatDong);
+        tvBcGianHangNgung = view.findViewById(R.id.tvBcGianHangNgung);
+        tvBcTongDonHang = view.findViewById(R.id.tvBcTongDonHang);
         tvBcTyLeDonHuy = view.findViewById(R.id.tvBcTyLeDonHuy);
         tvTieuDeBieuDoTron = view.findViewById(R.id.tvTieuDeBieuDoTron);
+        tvDonHoanTat = view.findViewById(R.id.tvDonHoanTat);
+        tvDonDangXuLy = view.findViewById(R.id.tvDonDangXuLy);
+        tvDonDaHuy = view.findViewById(R.id.tvDonDaHuy);
         tvChiTietTrangThaiDon = view.findViewById(R.id.tvChiTietTrangThaiDon);
         tvChiTietDoanhSoKhuVuc = view.findViewById(R.id.tvChiTietDoanhSoKhuVuc);
+        tvHoatDongSoLuong = view.findViewById(R.id.tvHoatDongSoLuong);
+        tvTamNgungSoLuong = view.findViewById(R.id.tvTamNgungSoLuong);
         containerBieuDoTron = view.findViewById(R.id.containerBieuDoTron);
         containerBieuDoKhuVuc = view.findViewById(R.id.containerBieuDoKhuVuc);
+
+        if (btnLamMoiBaoCao != null) {
+            btnLamMoiBaoCao.setOnClickListener(v -> taiDuLieuBaoCao());
+        }
 
         if (getContext() != null) {
             if (containerBieuDoTron != null) {
@@ -148,6 +171,7 @@ public class BaoCaoFragment extends Fragment {
     private void taiDuLieuBaoCao() {
         final int currentVersion = ++requestVersion;
         soGianHangHoatDongApi = 0;
+        soGianHangNgungApi = 0;
         tongDonApi = 0L;
         soDonHoanTatApi = 0L;
         soDonDangXuLyApi = 0L;
@@ -165,23 +189,25 @@ public class BaoCaoFragment extends Fragment {
                 ? MarketRepository.currentMarketName.trim()
                 : "Tất cả chợ";
 
-        // 1. Đếm gian hàng hoạt động của chợ đang chọn
         ApiClient.get(getContext()).getStalls(currentMarketId, null, null)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {
                         if (!isAdded() || currentVersion != requestVersion) return;
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
                             int demApproved = 0;
+                            int demNgung = 0;
                             List<GianHangThongKe> listTam = new ArrayList<>();
                             for (ApiModels.Stall s : response.body().data) {
                                 String status = s.status != null ? s.status.trim().toLowerCase(Locale.ROOT) : "";
                                 String trangThaiDuyet = "approved".equals(status)
                                         ? "DA_DUYET"
                                         : status.toUpperCase(Locale.ROOT);
-                                if ("approved".equals(status)) {
+                                if ("approved".equals(status) || "active".equals(status)) {
                                     demApproved++;
+                                } else if ("locked".equals(status) || "suspended".equals(status) || "inactive".equals(status)) {
+                                    demNgung++;
                                 }
                                 listTam.add(new GianHangThongKe(
                                         s.marketId != null ? s.marketId : "",
@@ -190,6 +216,7 @@ public class BaoCaoFragment extends Fragment {
                                 ));
                             }
                             soGianHangHoatDongApi = demApproved;
+                            soGianHangNgungApi = demNgung;
                             capNhatDanhSachGianHang(listTam);
                             capNhatBaoCao();
                         }
@@ -200,14 +227,13 @@ public class BaoCaoFragment extends Fragment {
                                           @NonNull Throwable t) {
                         if (!isAdded() || currentVersion != requestVersion) return;
                         Toast.makeText(getContext(),
-                                "Không tải được danh sách gian hàng",
+                                "Không tải được danh sách sạp hàng",
                                 Toast.LENGTH_SHORT).show();
                     }
                 });
 
-        // 2. Lấy đơn hàng của chợ đang chọn để tính biểu đồ tròn + tỷ lệ hủy
         ApiClient.get(getContext()).getOrders(null, null, null, currentMarketId)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Order>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Order>> response) {
@@ -252,9 +278,8 @@ public class BaoCaoFragment extends Fragment {
                     }
                 });
 
-        // 3. Tải tất cả chợ để so sánh doanh số từng chợ trên biểu đồ cột
         ApiClient.get(getContext()).getMarkets()
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Market>> response) {
@@ -282,7 +307,7 @@ public class BaoCaoFragment extends Fragment {
                             if (TextUtils.isEmpty(marketId)) continue;
 
                             ApiClient.get(getContext()).getOrders(null, null, null, marketId)
-                                    .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Order>>() {
+                                    .enqueue(new Callback<>() {
                                         @Override
                                         public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                                                @NonNull Response<ApiModels.ListResponse<ApiModels.Order>> res) {
@@ -310,7 +335,6 @@ public class BaoCaoFragment extends Fragment {
                                         @Override
                                         public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                                               @NonNull Throwable t) {
-                                            // Giữ giá trị hiện có của chợ này nếu lỗi mạng
                                         }
                                     });
                         }
@@ -345,20 +369,38 @@ public class BaoCaoFragment extends Fragment {
         String tenCho = TextUtils.isEmpty(MarketRepository.currentMarketName)
                 ? "Tất cả chợ" : MarketRepository.currentMarketName.trim();
 
-        tvTieuDeBaoCao.setText("Báo cáo • " + tenCho);
+        tvTieuDeBaoCao.setText("Báo cáo - " + tenCho);
         if (tvTieuDeBieuDoTron != null) {
-            tvTieuDeBieuDoTron.setText("Trạng thái đơn hàng • " + tenCho);
+            tvTieuDeBieuDoTron.setText("Trạng thái đơn hàng");
         }
 
+        SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault());
+        tvTongQuanBaoCao.setText("Cập nhật lúc: " + sdf.format(new Date()));
+
         int soGianHangHoatDong = soGianHangHoatDongApi;
-        if (soGianHangHoatDong == 0 && !danhSachGianHang.isEmpty()) {
+        int soGianHangNgung = soGianHangNgungApi;
+        if (soGianHangHoatDong == 0 && soGianHangNgung == 0 && !danhSachGianHang.isEmpty()) {
             for (GianHangThongKe gh : danhSachGianHang) {
-                if (thuocChoHienTai(gh.marketId, currentMarketId) && "DA_DUYET".equals(gh.trangThaiDuyet)) {
-                    soGianHangHoatDong++;
+                if (thuocChoHienTai(gh.marketId, currentMarketId)) {
+                    if ("DA_DUYET".equals(gh.trangThaiDuyet)) {
+                        soGianHangHoatDong++;
+                    } else if ("LOCKED".equals(gh.trangThaiDuyet) || "SUSPENDED".equals(gh.trangThaiDuyet)) {
+                        soGianHangNgung++;
+                    }
                 }
             }
         }
-        tvBcGianHangHoatDong.setText(soGianHangHoatDong + " gian");
+
+        tvBcGianHangHoatDong.setText(String.valueOf(soGianHangHoatDong));
+        if (tvBcGianHangNgung != null) {
+            tvBcGianHangNgung.setText(String.valueOf(soGianHangNgung));
+        }
+        if (tvHoatDongSoLuong != null) {
+            tvHoatDongSoLuong.setText(soGianHangHoatDong + " sạp hàng");
+        }
+        if (tvTamNgungSoLuong != null) {
+            tvTamNgungSoLuong.setText(soGianHangNgung + " sạp hàng");
+        }
 
         long tongDon = tongDonApi;
         long hoanTat = soDonHoanTatApi;
@@ -387,36 +429,30 @@ public class BaoCaoFragment extends Fragment {
             }
         }
 
-        double tyLeHuy = tongDon == 0 ? 0.0 : (soDonHuy * 100.0) / tongDon;
-        String tyLeText = String.format(Locale.US, "%.1f%%", tyLeHuy);
-        tvBcTyLeDonHuy.setText(tyLeText);
-        tvTongQuanBaoCao.setText("Tỷ lệ đơn bị hủy: " + tyLeText
-                + " (" + soDonHuy + "/" + tongDon + " đơn)");
+        if (tvBcTongDonHang != null) {
+            tvBcTongDonHang.setText(String.valueOf(tongDon));
+        }
 
-        // Cập nhật biểu đồ tròn (theo chợ đang chọn)
+        double tyLeHuy = tongDon == 0 ? 0.0 : (soDonHuy * 100.0) / tongDon;
+        double ptHoanTat = tongDon == 0 ? 0.0 : (hoanTat * 100.0) / tongDon;
+        double ptDangXuLy = tongDon == 0 ? 0.0 : (dangXuLy * 100.0) / tongDon;
+
+        tvBcTyLeDonHuy.setText(String.format(Locale.US, "%.1f%%", tyLeHuy));
+
+        if (tvDonHoanTat != null) {
+            tvDonHoanTat.setText(String.format(Locale.US, "%d đơn (%.1f%%)", hoanTat, ptHoanTat));
+        }
+        if (tvDonDangXuLy != null) {
+            tvDonDangXuLy.setText(String.format(Locale.US, "%d đơn (%.1f%%)", dangXuLy, ptDangXuLy));
+        }
+        if (tvDonDaHuy != null) {
+            tvDonDaHuy.setText(String.format(Locale.US, "%d đơn (%.1f%%)", soDonHuy, tyLeHuy));
+        }
+
         if (bieuDoTronView != null) {
             bieuDoTronView.setData(hoanTat, dangXuLy, soDonHuy);
         }
-        if (tvChiTietTrangThaiDon != null) {
-            if (tongDon == 0) {
-                tvChiTietTrangThaiDon.setText("Chưa có dữ liệu đơn hàng");
-            } else {
-                double ptHoanTat = (hoanTat * 100.0) / tongDon;
-                double ptDangXuLy = (dangXuLy * 100.0) / tongDon;
-                String legend = String.format(
-                        Locale.US,
-                        "🟢 Hoàn tất: %d đơn (%.1f%%)\n"
-                                + "🔵 Đang xử lý: %d đơn (%.1f%%)\n"
-                                + "🔴 Đã hủy: %d đơn (%.1f%%)",
-                        hoanTat, ptHoanTat,
-                        dangXuLy, ptDangXuLy,
-                        soDonHuy, tyLeHuy
-                );
-                tvChiTietTrangThaiDon.setText(legend);
-            }
-        }
 
-        // Cập nhật biểu đồ cột (so sánh doanh số theo chợ)
         Map<String, BarItem> mapBars = new LinkedHashMap<>();
         for (DoanhSoKhuVuc item : danhSachDoanhSoKhuVuc) {
             String kv = TextUtils.isEmpty(item.tenKhuVuc) ? "Chợ" : item.tenKhuVuc;
@@ -488,12 +524,12 @@ public class BaoCaoFragment extends Fragment {
             holePaint.setColor(Color.WHITE);
 
             centerNumberPaint.setColor(Color.parseColor("#0F172A"));
-            centerNumberPaint.setTextSize(34f);
+            centerNumberPaint.setTextSize(36f);
             centerNumberPaint.setFakeBoldText(true);
             centerNumberPaint.setTextAlign(Paint.Align.CENTER);
 
             centerSubPaint.setColor(Color.parseColor("#64748B"));
-            centerSubPaint.setTextSize(22f);
+            centerSubPaint.setTextSize(20f);
             centerSubPaint.setTextAlign(Paint.Align.CENTER);
         }
 
@@ -511,7 +547,7 @@ public class BaoCaoFragment extends Fragment {
             int height = getHeight();
             if (width <= 0 || height <= 0) return;
 
-            float size = Math.min(width, height) - 24f;
+            float size = Math.min(width, height) - 16f;
             float cx = width / 2f;
             float cy = height / 2f;
             float radius = size / 2f;
@@ -521,9 +557,9 @@ public class BaoCaoFragment extends Fragment {
             if (tong <= 0) {
                 arcPaint.setColor(Color.parseColor("#E2E8F0"));
                 canvas.drawArc(oval, 0f, 360f, true, arcPaint);
-                canvas.drawCircle(cx, cy, radius * 0.58f, holePaint);
+                canvas.drawCircle(cx, cy, radius * 0.60f, holePaint);
                 canvas.drawText("0", cx, cy + 4f, centerNumberPaint);
-                canvas.drawText("đơn hàng", cx, cy + 30f, centerSubPaint);
+                canvas.drawText("Đơn hàng", cx, cy + 28f, centerSubPaint);
                 return;
             }
 
@@ -547,10 +583,9 @@ public class BaoCaoFragment extends Fragment {
                 canvas.drawArc(oval, startAngle, sweep, true, arcPaint);
             }
 
-            // Khoét lỗ giữa tạo Donut chart
-            canvas.drawCircle(cx, cy, radius * 0.58f, holePaint);
+            canvas.drawCircle(cx, cy, radius * 0.60f, holePaint);
             canvas.drawText(String.valueOf(tong), cx, cy + 4f, centerNumberPaint);
-            canvas.drawText("đơn hàng", cx, cy + 30f, centerSubPaint);
+            canvas.drawText("Đơn hàng", cx, cy + 28f, centerSubPaint);
         }
     }
 
@@ -565,7 +600,7 @@ public class BaoCaoFragment extends Fragment {
 
         BieuDoDoanhSoView(Context context) {
             super(context);
-            activeBarPaint.setColor(Color.parseColor("#15803D"));
+            activeBarPaint.setColor(Color.parseColor("#16A34A"));
             normalBarPaint.setColor(Color.parseColor("#86EFAC"));
 
             axisPaint.setColor(Color.parseColor("#CBD5E1"));
@@ -575,11 +610,11 @@ public class BaoCaoFragment extends Fragment {
             gridPaint.setStrokeWidth(1.5f);
 
             textPaint.setColor(Color.parseColor("#475569"));
-            textPaint.setTextSize(25f);
+            textPaint.setTextSize(24f);
             textPaint.setTextAlign(Paint.Align.CENTER);
 
             boldTextPaint.setColor(Color.parseColor("#0F172A"));
-            boldTextPaint.setTextSize(25f);
+            boldTextPaint.setTextSize(24f);
             boldTextPaint.setFakeBoldText(true);
             boldTextPaint.setTextAlign(Paint.Align.CENTER);
         }
@@ -601,8 +636,8 @@ public class BaoCaoFragment extends Fragment {
 
             float leftPad = 24f;
             float rightPad = 24f;
-            float bottomAxisY = height - 50f;
-            float topAreaY = 44f;
+            float bottomAxisY = height - 48f;
+            float topAreaY = 42f;
             float usableHeight = bottomAxisY - topAreaY;
 
             canvas.drawLine(leftPad, topAreaY, width - rightPad, topAreaY, gridPaint);

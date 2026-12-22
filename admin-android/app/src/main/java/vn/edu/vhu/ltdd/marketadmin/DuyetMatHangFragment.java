@@ -666,8 +666,10 @@ public class DuyetMatHangFragment extends Fragment {
             hienThiAnhSanPham(holder.imgAnhMatHang, mh);
             holder.tvTieuDeMatHang.setText(mh.tenMatHang);
             holder.tvGiaVaTonKho.setText(dinhDangTien(mh.giaBan) + " / " + mh.donViTinh);
-            holder.tvGianHangChuSap.setText("Gian hàng: " + mh.tenGianHang + " (" + mh.tenCho + ")");
-            holder.tvMoTaMatHang.setText(mh.moTaSanPham);
+            holder.tvGianHangChuSap.setText("Gian hàng: " + mh.tenGianHang);
+            if (holder.tvMoTaMatHang != null) {
+                holder.tvMoTaMatHang.setVisibility(View.GONE);
+            }
 
             holder.tvBadgeTrangThaiMH.setText(layNhanTrangThaiTiengViet(mh.trangThai));
             if ("approved".equals(mh.trangThai)) {

@@ -1,5 +1,5 @@
 package vn.edu.vhu.ltdd.marketadmin;
-
+import android.view.Gravity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Color;
@@ -61,8 +61,8 @@ public class TieuThuongFragment extends Fragment {
     private RecyclerView rvTieuThuong;
     private TieuThuongAdapter adapter;
 
-    private CardView cardStatTatCa, cardStatHoatDong, cardStatTamNgung, cardStatDaKhoa;
-    private TextView tvStatTatCa, tvStatHoatDong, tvStatTamNgung, tvStatDaKhoa, tvKhongCoKetQuaTT;
+    private CardView cardStatTatCa, cardStatHoatDong, cardStatDaKhoa;
+    private TextView tvStatTatCa, tvStatHoatDong, tvStatDaKhoa, tvKhongCoKetQuaTT;
 
     private Integer trangThaiLoc = null;
     private String tuKhoaHienTai = "";
@@ -93,12 +93,10 @@ public class TieuThuongFragment extends Fragment {
 
         cardStatTatCa = view.findViewById(R.id.cardStatTatCa);
         cardStatHoatDong = view.findViewById(R.id.cardStatHoatDong);
-        cardStatTamNgung = view.findViewById(R.id.cardStatTamNgung);
         cardStatDaKhoa = view.findViewById(R.id.cardStatDaKhoa);
 
         tvStatTatCa = view.findViewById(R.id.tvStatTatCa);
         tvStatHoatDong = view.findViewById(R.id.tvStatHoatDong);
-        tvStatTamNgung = view.findViewById(R.id.tvStatTamNgung);
         tvStatDaKhoa = view.findViewById(R.id.tvStatDaKhoa);
         tvKhongCoKetQuaTT = view.findViewById(R.id.tvKhongCoKetQuaTT);
 
@@ -108,7 +106,6 @@ public class TieuThuongFragment extends Fragment {
 
         cardStatTatCa.setOnClickListener(v -> chonBoLocTrangThai(null));
         cardStatHoatDong.setOnClickListener(v -> chonBoLocTrangThai(1));
-        cardStatTamNgung.setOnClickListener(v -> chonBoLocTrangThai(0));
         cardStatDaKhoa.setOnClickListener(v -> chonBoLocTrangThai(-1));
 
         etTimKiem.addTextChangedListener(new TextWatcher() {
@@ -164,7 +161,6 @@ public class TieuThuongFragment extends Fragment {
         if (getContext() == null) return;
         String targetMarketId = !TextUtils.isEmpty(marketId) ? marketId.trim() : null;
 
-        // Tạm thời tổng hợp từ GET /api/stalls; khi BE có /api/merchants thì đổi sang gọi danh sách merchants
         ApiClient.get(getContext()).getStalls(targetMarketId, null, null)
                 .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
                     @Override
@@ -393,37 +389,141 @@ public class TieuThuongFragment extends Fragment {
         if (getContext() == null || dangCapNhatTrangThai) return;
         boolean biKhoa = sap.trangThai == -2;
 
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * d);
+        int gap = Math.round(8 * d);
+
+        LinearLayout root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(18 * d), pad, Math.round(16 * d));
+
+        GradientDrawable bgRoot = new GradientDrawable();
+        bgRoot.setColor(Color.WHITE);
+        bgRoot.setCornerRadius(20f * d);
+        root.setBackground(bgRoot);
+
+        TextView tvTitle = new TextView(getContext());
+        tvTitle.setTextSize(17f);
+        tvTitle.setTextColor(Color.parseColor("#0F172A"));
+        tvTitle.getPaint().setFakeBoldText(true);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(getContext());
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(Color.parseColor("#64748B"));
+        tvSub.setPadding(0, Math.round(4 * d), 0, Math.round(12 * d));
+        root.addView(tvSub);
+
+        LinearLayout actionRow = new LinearLayout(getContext());
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        actionLp.topMargin = Math.round(16 * d);
+        actionRow.setLayoutParams(actionLp);
+
+        TextView btnHuy = new TextView(getContext());
+        btnHuy.setText("Hủy");
+        btnHuy.setTextSize(13.5f);
+        btnHuy.setTextColor(Color.parseColor("#475569"));
+        btnHuy.getPaint().setFakeBoldText(true);
+        btnHuy.setGravity(Gravity.CENTER);
+        btnHuy.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        GradientDrawable bgHuy = new GradientDrawable();
+        bgHuy.setColor(Color.parseColor("#F1F5F9"));
+        bgHuy.setCornerRadius(999f * d);
+        btnHuy.setBackground(bgHuy);
+        LinearLayout.LayoutParams huyLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        huyLp.setMarginEnd(gap);
+        btnHuy.setLayoutParams(huyLp);
+
+        TextView btnXacNhan = new TextView(getContext());
+        btnXacNhan.setTextSize(13.5f);
+        btnXacNhan.setTextColor(Color.WHITE);
+        btnXacNhan.getPaint().setFakeBoldText(true);
+        btnXacNhan.setGravity(Gravity.CENTER);
+        btnXacNhan.setPadding(0, Math.round(11 * d), 0, Math.round(11 * d));
+        GradientDrawable bgOk = new GradientDrawable();
+        bgOk.setCornerRadius(999f * d);
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f);
+        btnXacNhan.setLayoutParams(okLp);
+
         if (biKhoa) {
-            new AlertDialog.Builder(getContext())
-                    .setTitle("Mở khóa gian hàng " + sap.maSap)
-                    .setMessage("Xác nhận mở khóa hoạt động lại cho \"" + sap.tenGianHang + "\"?")
-                    .setPositiveButton("Mở khóa", (d, which) -> capNhatTrangThaiSapApi(sap.stallId, "approved", null))
-                    .setNegativeButton("Hủy", null)
-                    .show();
+            tvTitle.setText("Mở khóa sạp hàng " + sap.maSap);
+            tvSub.setText("Xác nhận mở khóa hoạt động lại cho \"" + sap.tenGianHang + "\"?");
+            btnXacNhan.setText("Mở khóa");
+            bgOk.setColor(Color.parseColor("#15803D"));
+            btnXacNhan.setBackground(bgOk);
+
+            actionRow.addView(btnHuy);
+            actionRow.addView(btnXacNhan);
+            root.addView(actionRow);
+
+            AlertDialog dialog = new AlertDialog.Builder(getContext())
+                    .setView(root)
+                    .create();
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            }
+
+            btnHuy.setOnClickListener(v -> dialog.dismiss());
+            btnXacNhan.setOnClickListener(v -> {
+                dialog.dismiss();
+                capNhatTrangThaiSapApi(sap.stallId, "approved", null);
+            });
+            dialog.show();
             return;
         }
 
+        tvTitle.setText("Khóa sạp hàng " + sap.maSap);
+        tvSub.setText("Vui lòng nhập lý do khóa sạp hàng này");
+
         EditText etLyDo = new EditText(getContext());
-        etLyDo.setHint("Nhập lý do khóa gian hàng");
-        etLyDo.setSingleLine(true);
+        etLyDo.setHint("Nhập lý do khóa sạp hàng...");
+        etLyDo.setMinLines(2);
+        etLyDo.setMaxLines(4);
+        etLyDo.setGravity(Gravity.TOP | Gravity.START);
+        etLyDo.setTextSize(13.5f);
+        etLyDo.setTextColor(Color.parseColor("#0F172A"));
+        etLyDo.setHintTextColor(Color.parseColor("#94A3B8"));
+        etLyDo.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        GradientDrawable bgEdt = new GradientDrawable();
+        bgEdt.setColor(Color.parseColor("#F8FAFC"));
+        bgEdt.setCornerRadius(12f * d);
+        bgEdt.setStroke(Math.round(d), Color.parseColor("#CBD5E1"));
+        etLyDo.setBackground(bgEdt);
+        root.addView(etLyDo);
+
+        btnXacNhan.setText("Xác nhận khóa");
+        bgOk.setColor(Color.parseColor("#B91C1C"));
+        btnXacNhan.setBackground(bgOk);
+
+        actionRow.addView(btnHuy);
+        actionRow.addView(btnXacNhan);
+        root.addView(actionRow);
 
         AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle("Khóa gian hàng " + sap.maSap)
-                .setView(etLyDo)
-                .setPositiveButton("Khóa", null)
-                .setNegativeButton("Hủy", null)
+                .setView(root)
                 .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
 
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        btnHuy.setOnClickListener(v -> dialog.dismiss());
+        btnXacNhan.setOnClickListener(v -> {
             String lyDo = etLyDo.getText().toString().trim();
             if (TextUtils.isEmpty(lyDo)) {
                 etLyDo.setError("Vui lòng nhập lý do");
+                etLyDo.requestFocus();
                 return;
             }
             ghiViPhamNeuChuaCo(tt.maTT, sap.maSap + ": " + lyDo);
             capNhatTrangThaiSapApi(sap.stallId, "rejected", lyDo);
             dialog.dismiss();
-        }));
+        });
         dialog.show();
     }
 
@@ -515,13 +615,12 @@ public class TieuThuongFragment extends Fragment {
     private void capNhatAlphaBoLoc() {
         cardStatTatCa.setAlpha(trangThaiLoc == null ? 1.0f : 0.45f);
         cardStatHoatDong.setAlpha(trangThaiLoc == null || trangThaiLoc == 1 ? 1.0f : 0.45f);
-        cardStatTamNgung.setAlpha(trangThaiLoc == null || trangThaiLoc == 0 ? 1.0f : 0.45f);
         cardStatDaKhoa.setAlpha(trangThaiLoc == null || trangThaiLoc == -1 ? 1.0f : 0.45f);
     }
 
     private void locDanhSach() {
         List<TieuThuong> ketQua = new ArrayList<>();
-        int demHoatDong = 0, demChuaDuyet = 0, demBiKhoa = 0;
+        int demHoatDong = 0, demBiKhoa = 0;
 
         for (TieuThuong tt : danhSachTieuThuongApi) {
             List<SapHang> dsSap = sapTheoTieuThuong.get(tt.maTT);
@@ -541,9 +640,8 @@ public class TieuThuongFragment extends Fragment {
 
             if (!khopTuKhoa) continue;
 
-            int nhom = soKhoa > 0 ? -1 : (dsSap.isEmpty() ? 0 : 1);
+            int nhom = soKhoa > 0 ? -1 : 1;
             if (nhom == 1) demHoatDong++;
-            else if (nhom == 0) demChuaDuyet++;
             else demBiKhoa++;
 
             if (trangThaiLoc == null || nhom == trangThaiLoc) {
@@ -551,10 +649,9 @@ public class TieuThuongFragment extends Fragment {
             }
         }
 
-        int tongHopLe = demHoatDong + demChuaDuyet + demBiKhoa;
+        int tongHopLe = demHoatDong + demBiKhoa;
         tvStatTatCa.setText(tongHopLe + " người");
         tvStatHoatDong.setText(demHoatDong + " người");
-        tvStatTamNgung.setText(demChuaDuyet + " người");
         tvStatDaKhoa.setText(demBiKhoa + " người");
 
         tvKhongCoKetQuaTT.setVisibility(ketQua.isEmpty() ? View.VISIBLE : View.GONE);

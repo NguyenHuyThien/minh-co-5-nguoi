@@ -1,11 +1,11 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -13,7 +13,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -23,13 +22,18 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import java.lang.reflect.Field;
 import java.text.Normalizer;
 import java.text.NumberFormat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.regex.Pattern;
 
 import retrofit2.Call;
@@ -41,9 +45,13 @@ import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class DonDiChoFragment extends Fragment {
 
+    private View cardMoKhieuNai;
+    private View flIconKhieuNai;
+    private TextView tvBadgeSoKhieuNai;
     private RecyclerView rvDonDiCho;
     private TextView tvThongKeDonDiCho;
     private TextView tvTrongDonDiCho;
+    private TextView tvNgayDonHang;
     private EditText edtTimKiemDon;
     private Button btnLocDonAll, btnLocDonChoNhan, btnLocDonDangGiao, btnLocDonHoanTat, btnLocDonHuy;
 
@@ -52,13 +60,23 @@ public class DonDiChoFragment extends Fragment {
 
     private final List<DonDiCho> danhSachHienThi = new ArrayList<>();
     private final Map<String, List<KhieuNaiFragment.KhieuNai>> khieuNaiTheoDon = new HashMap<>();
+    private final Map<String, String> tenKhachHangTheoId = new HashMap<>();
+    private final Map<String, String> tenShopperTheoId = new HashMap<>();
+    private final Calendar ngayDangChon = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
     private DonDiChoAdapter adapter;
 
     private String trangThaiDangLoc = "all";
     private String tuKhoaTimKiem = "";
+    private String thongBaoLoiShopper = "";
 
     private final MarketRepository.OnMarketChangeListener marketListener =
-            (marketId, marketName) -> taiDonTheoCho(marketId, marketName);
+            (marketId, marketName) -> {
+                danhSachNguoiDiCho.clear();
+                tenShopperTheoId.clear();
+                taiDanhSachNguoiDiCho(marketId);
+                taiDanhSachKhachHang();
+                taiDonTheoCho(marketId, marketName);
+            };
 
     public static class NguoiDiChoTaiKhoan {
         public final String id;
@@ -77,10 +95,12 @@ public class DonDiChoFragment extends Fragment {
         public final String maDon;
         public final String marketId;
         public final String tenCho;
-        public final String tenKhachHang;
+        public final String customerId;
+        public String tenKhachHang;
         public final String sdtKhachHang;
         public final String diaChiGiao;
         public final String khungGio;
+        public final String ngayDatKey;
         public final String tomTatMon;
         public final long phiDichVu;
         public final long tongTien;
@@ -91,18 +111,21 @@ public class DonDiChoFragment extends Fragment {
         public String lyDoHuy;
 
         public DonDiCho(String id, String maDon, String marketId, String tenCho,
-                        String tenKhachHang, String sdtKhachHang, String diaChiGiao,
-                        String khungGio, String tomTatMon, long phiDichVu, long tongTien,
-                        String nguoiDiChoId, String tenNguoiDiCho, String sdtNguoiDiCho,
+                        String customerId, String tenKhachHang, String sdtKhachHang,
+                        String diaChiGiao, String khungGio, String ngayDatKey, String tomTatMon,
+                        long phiDichVu, long tongTien, String nguoiDiChoId,
+                        String tenNguoiDiCho, String sdtNguoiDiCho,
                         String trangThai, String lyDoHuy) {
             this.id = id;
             this.maDon = maDon;
             this.marketId = marketId;
             this.tenCho = tenCho;
+            this.customerId = customerId;
             this.tenKhachHang = tenKhachHang;
             this.sdtKhachHang = sdtKhachHang;
             this.diaChiGiao = diaChiGiao;
             this.khungGio = khungGio;
+            this.ngayDatKey = ngayDatKey;
             this.tomTatMon = tomTatMon;
             this.phiDichVu = phiDichVu;
             this.tongTien = tongTien;
@@ -135,8 +158,75 @@ public class DonDiChoFragment extends Fragment {
     }
 
     private static String dinhDangTien(long soTien) {
-        NumberFormat nf = NumberFormat.getInstance(new Locale("vi", "VN"));
+        NumberFormat nf = NumberFormat.getInstance(Locale.forLanguageTag("vi-VN"));
         return nf.format(soTien) + " đ";
+    }
+
+    private static Date parseIsoDate(String raw) {
+        if (TextUtils.isEmpty(raw)) return null;
+        String s = raw.trim();
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd HH:mm:ss",
+                "yyyy-MM-dd"
+        };
+        for (String p : patterns) {
+            try {
+                SimpleDateFormat in = new SimpleDateFormat(p, Locale.US);
+                if (p.endsWith("'Z'")) {
+                    in.setTimeZone(TimeZone.getTimeZone("UTC"));
+                }
+                Date d = in.parse(s);
+                if (d != null) return d;
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static String dinhDangThoiGian(String raw) {
+        if (TextUtils.isEmpty(raw)) return "";
+        Date date = parseIsoDate(raw);
+        if (date != null) {
+            SimpleDateFormat out = new SimpleDateFormat("dd/MM/yyyy • HH:mm", Locale.getDefault());
+            out.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+            return out.format(date);
+        }
+        return raw.trim();
+    }
+
+    private static String layKhoaNgayLocal(long millis) {
+        SimpleDateFormat out = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        out.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        return out.format(new Date(millis));
+    }
+
+    private static String layKhoaNgayTuChuoi(String raw) {
+        if (TextUtils.isEmpty(raw)) return "";
+        Date date = parseIsoDate(raw);
+        if (date != null) {
+            return layKhoaNgayLocal(date.getTime());
+        }
+        String s = raw.trim();
+        return s.length() >= 10 ? s.substring(0, 10) : "";
+    }
+
+    private static String layTruongNgayDat(ApiModels.Order o) {
+        if (o == null) return "";
+        String[] candidates = {"createdAt", "created_at", "orderDate", "order_date", "deliverySlot"};
+        for (String name : candidates) {
+            try {
+                Field f = o.getClass().getField(name);
+                Object v = f.get(o);
+                if (v != null && !TextUtils.isEmpty(String.valueOf(v).trim())) {
+                    return String.valueOf(v).trim();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return o.deliverySlot != null ? o.deliverySlot.trim() : "";
     }
 
     private static String rutGonKhachHang(String raw) {
@@ -162,9 +252,14 @@ public class DonDiChoFragment extends Fragment {
                              @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_don_di_cho, container, false);
 
+        cardMoKhieuNai = view.findViewById(R.id.cardMoKhieuNai);
+        flIconKhieuNai = view.findViewById(R.id.flIconKhieuNai);
+        tvBadgeSoKhieuNai = view.findViewById(R.id.tvBadgeSoKhieuNai);
+
         rvDonDiCho = view.findViewById(R.id.rvDonDiCho);
         tvThongKeDonDiCho = view.findViewById(R.id.tvThongKeDonDiCho);
         tvTrongDonDiCho = view.findViewById(R.id.tvTrongDonDiCho);
+        tvNgayDonHang = view.findViewById(R.id.tvNgayDonHang);
         edtTimKiemDon = view.findViewById(R.id.edtTimKiemDon);
 
         btnLocDonAll = view.findViewById(R.id.btnLocDonAll);
@@ -177,6 +272,8 @@ public class DonDiChoFragment extends Fragment {
             btnLocDonHoanTat.setText("Đã giao");
         }
 
+        thietLapTheKhieuNai();
+        thietLapBoLocNgay();
         thietLapBoLocVaTimKiem();
         thietLapRecyclerView();
         apDungBoLoc();
@@ -184,10 +281,124 @@ public class DonDiChoFragment extends Fragment {
         return view;
     }
 
+    private void thietLapBoLocNgay() {
+        View btnNgayTruoc = getView() != null ? getView().findViewById(R.id.btnNgayTruoc) : null;
+        View btnNgaySau = getView() != null ? getView().findViewById(R.id.btnNgaySau) : null;
+        if (btnNgayTruoc != null) {
+            btnNgayTruoc.setOnClickListener(v -> {
+                ngayDangChon.add(Calendar.DAY_OF_YEAR, -1);
+                capNhatNhanNgayDon();
+                apDungBoLoc();
+            });
+        }
+        if (btnNgaySau != null) {
+            btnNgaySau.setOnClickListener(v -> {
+                ngayDangChon.add(Calendar.DAY_OF_YEAR, 1);
+                capNhatNhanNgayDon();
+                apDungBoLoc();
+            });
+        }
+        if (tvNgayDonHang != null) {
+            tvNgayDonHang.setOnClickListener(v -> {
+                if (getContext() == null) return;
+                new DatePickerDialog(
+                        getContext(),
+                        (picker, year, month, dayOfMonth) -> {
+                            ngayDangChon.set(Calendar.YEAR, year);
+                            ngayDangChon.set(Calendar.MONTH, month);
+                            ngayDangChon.set(Calendar.DAY_OF_MONTH, dayOfMonth);
+                            capNhatNhanNgayDon();
+                            apDungBoLoc();
+                        },
+                        ngayDangChon.get(Calendar.YEAR),
+                        ngayDangChon.get(Calendar.MONTH),
+                        ngayDangChon.get(Calendar.DAY_OF_MONTH)
+                ).show();
+            });
+        }
+        capNhatNhanNgayDon();
+    }
+
+    private void capNhatNhanNgayDon() {
+        if (tvNgayDonHang == null) return;
+        SimpleDateFormat out = new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault());
+        out.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        String keyChon = layKhoaNgayLocal(ngayDangChon.getTimeInMillis());
+        String keyHomNay = layKhoaNgayLocal(System.currentTimeMillis());
+        String prefix = keyChon.equals(keyHomNay) ? "Hôm nay • " : "";
+        tvNgayDonHang.setText(prefix + out.format(ngayDangChon.getTime()));
+    }
+
+    private void thietLapTheKhieuNai() {
+        float d = getResources().getDisplayMetrics().density;
+
+        if (cardMoKhieuNai != null) {
+            GradientDrawable bgCard = new GradientDrawable();
+            bgCard.setColor(Color.parseColor("#ECFDF5"));
+            bgCard.setCornerRadius(16f * d);
+            bgCard.setStroke(Math.round(d), Color.parseColor("#A7F3D0"));
+            cardMoKhieuNai.setBackground(bgCard);
+
+            cardMoKhieuNai.setOnClickListener(v -> {
+                if (getActivity() instanceof MainActivity) {
+                    ((MainActivity) getActivity()).moFragmentCon(new KhieuNaiFragment(), "Xử lý khiếu nại");
+                } else {
+                    requireActivity().getSupportFragmentManager()
+                            .beginTransaction()
+                            .replace(R.id.fragment_container, new KhieuNaiFragment())
+                            .addToBackStack("Xử lý khiếu nại")
+                            .commit();
+                }
+            });
+        }
+
+        if (flIconKhieuNai != null) {
+            GradientDrawable bgIcon = new GradientDrawable();
+            bgIcon.setColor(Color.parseColor("#166534"));
+            bgIcon.setCornerRadius(12f * d);
+            flIconKhieuNai.setBackground(bgIcon);
+        }
+
+        if (tvBadgeSoKhieuNai != null) {
+            GradientDrawable bgPill = new GradientDrawable();
+            bgPill.setColor(Color.parseColor("#FFF7ED"));
+            bgPill.setCornerRadius(999f * d);
+            bgPill.setStroke(Math.round(d), Color.parseColor("#FDBA74"));
+            tvBadgeSoKhieuNai.setBackground(bgPill);
+        }
+    }
+
+    private void capNhatBadgeKhieuNai() {
+        if (tvBadgeSoKhieuNai == null) return;
+        int choXuLy = 0;
+        String currentMarketId = MarketRepository.currentMarketId;
+
+        for (KhieuNaiFragment.KhieuNai kn : KhieuNaiFragment.tatCaKhieuNai) {
+            if (kn == null) continue;
+            String mId = KhieuNaiFragment.orderMarketMap.get(kn.donId);
+            boolean hopCho = TextUtils.isEmpty(currentMarketId)
+                    || TextUtils.isEmpty(mId)
+                    || currentMarketId.equals(mId);
+            if (!hopCho) continue;
+
+            String st = kn.trangThai != null ? kn.trangThai.trim().toLowerCase(Locale.ROOT) : "";
+            if ("pending".equals(st) || "chờ xử lý".equals(st) || "open".equals(st)) {
+                choXuLy++;
+            }
+        }
+
+        tvBadgeSoKhieuNai.setText(choXuLy + " chờ xử lý");
+        tvBadgeSoKhieuNai.setVisibility(View.VISIBLE);
+    }
+
     @Override
     public void onStart() {
         super.onStart();
         MarketRepository.addMarketChangeListener(marketListener);
+        danhSachNguoiDiCho.clear();
+        tenShopperTheoId.clear();
+        taiDanhSachNguoiDiCho(MarketRepository.currentMarketId);
+        taiDanhSachKhachHang();
         taiDonTheoCho(MarketRepository.currentMarketId, MarketRepository.currentMarketName);
     }
 
@@ -195,6 +406,99 @@ public class DonDiChoFragment extends Fragment {
     public void onStop() {
         super.onStop();
         MarketRepository.removeMarketChangeListener(marketListener);
+    }
+
+    private void taiDanhSachKhachHang() {
+        if (getContext() == null) return;
+
+        ApiClient.get(getContext()).getUsersByRole("customer", null)
+                .enqueue(new Callback<>() {
+                    @Override
+                    public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.User>> call,
+                                           @NonNull Response<ApiModels.ListResponse<ApiModels.User>> response) {
+                        if (!isAdded()) return;
+                        if (response.isSuccessful() && response.body() != null
+                                && response.body().data != null && !response.body().data.isEmpty()) {
+                            for (ApiModels.User u : response.body().data) {
+                                if (u == null || TextUtils.isEmpty(u.id)) continue;
+                                String ten = !TextUtils.isEmpty(u.fullName) ? u.fullName.trim() : u.email;
+                                if (!TextUtils.isEmpty(ten)) {
+                                    tenKhachHangTheoId.put(u.id.trim(), ten);
+                                }
+                            }
+                            dongBoTenNguoiDung();
+                            apDungBoLoc();
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.User>> call,
+                                          @NonNull Throwable t) {
+                    }
+                });
+    }
+
+    private void taiDanhSachNguoiDiCho(String marketId) {
+        if (getContext() == null) return;
+
+        thongBaoLoiShopper = "";
+        String targetMarketId = !TextUtils.isEmpty(marketId) ? marketId.trim() : null;
+        ApiClient.get(getContext()).getUsersByRole("shopper", targetMarketId)
+                .enqueue(new Callback<>() {
+                    @Override
+                    public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.User>> call,
+                                           @NonNull Response<ApiModels.ListResponse<ApiModels.User>> response) {
+                        if (!isAdded()) return;
+                        danhSachNguoiDiCho.clear();
+                        tenShopperTheoId.clear();
+
+                        if (response.isSuccessful() && response.body() != null
+                                && response.body().data != null && !response.body().data.isEmpty()) {
+                            for (ApiModels.User u : response.body().data) {
+                                if (u == null || TextUtils.isEmpty(u.id)) continue;
+                                if (!TextUtils.isEmpty(targetMarketId)
+                                        && !TextUtils.isEmpty(u.marketId)
+                                        && !targetMarketId.equals(u.marketId.trim())) {
+                                    continue;
+                                }
+                                String ten = !TextUtils.isEmpty(u.fullName) ? u.fullName.trim() : u.email;
+                                String sdt = u.phone != null ? u.phone.trim() : "";
+                                String id = u.id.trim();
+                                danhSachNguoiDiCho.add(new NguoiDiChoTaiKhoan(id, ten, sdt));
+                                if (!TextUtils.isEmpty(ten)) {
+                                    tenShopperTheoId.put(id, ten);
+                                }
+                            }
+                            if (danhSachNguoiDiCho.isEmpty()) {
+                                thongBaoLoiShopper = "Chưa có người đi chợ hộ nào cho chợ này trên Render.";
+                            }
+                            dongBoTenNguoiDung();
+                            apDungBoLoc();
+                        } else {
+                            thongBaoLoiShopper = "Chưa có dữ liệu người đi chợ hộ trên Render.";
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.User>> call,
+                                          @NonNull Throwable t) {
+                        if (!isAdded()) return;
+                        danhSachNguoiDiCho.clear();
+                        tenShopperTheoId.clear();
+                        thongBaoLoiShopper = "Không kết nối được API người đi chợ hộ trên Render: " + t.getMessage();
+                    }
+                });
+    }
+
+    private void dongBoTenNguoiDung() {
+        for (DonDiCho don : tatCaDonDiCho) {
+            if (!TextUtils.isEmpty(don.customerId) && tenKhachHangTheoId.containsKey(don.customerId)) {
+                don.tenKhachHang = tenKhachHangTheoId.get(don.customerId);
+            }
+            if (!TextUtils.isEmpty(don.nguoiDiChoId) && tenShopperTheoId.containsKey(don.nguoiDiChoId)) {
+                don.tenNguoiDiCho = tenShopperTheoId.get(don.nguoiDiChoId);
+            }
+        }
     }
 
     private void dongBoKhieuNai(List<ApiModels.Order> orders) {
@@ -238,7 +542,7 @@ public class DonDiChoFragment extends Fragment {
                    : "Chợ");
 
         ApiClient.get(getContext()).getOrders(null, null, null, targetMarketId)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Order>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Order>> response) {
@@ -254,25 +558,42 @@ public class DonDiChoFragment extends Fragment {
                                     String maDonHienThi = (orderId.length() > 8)
                                             ? "#" + orderId.substring(0, 8).toUpperCase(Locale.ROOT)
                                             : (!TextUtils.isEmpty(orderId) ? orderId : "#DH");
-                                    String khachHang = !TextUtils.isEmpty(o.customerName)
-                                            ? o.customerName.trim()
-                                            : (!TextUtils.isEmpty(o.customerId) ? o.customerId.trim() : "Khách hàng");
+
+                                    String customerId = o.customerId != null ? o.customerId.trim() : "";
+                                    String khachHang;
+                                    if (!TextUtils.isEmpty(o.customerName)) {
+                                        khachHang = o.customerName.trim();
+                                    } else if (!TextUtils.isEmpty(customerId) && tenKhachHangTheoId.containsKey(customerId)) {
+                                        khachHang = tenKhachHangTheoId.get(customerId);
+                                    } else if (!TextUtils.isEmpty(customerId)) {
+                                        khachHang = customerId;
+                                    } else {
+                                        khachHang = "Khách hàng";
+                                    }
+
                                     String tomTat = !TextUtils.isEmpty(o.deliveryNote)
                                             ? o.deliveryNote.trim()
                                             : "Xem chi tiết mặt hàng trong đơn";
 
                                     String shopperId = o.shopperId != null ? o.shopperId.trim() : "";
-                                    String tenShopperHienThi = rutGonMaNguoiDiCho(shopperId);
+                                    String tenShopperHienThi = (!TextUtils.isEmpty(shopperId) && tenShopperTheoId.containsKey(shopperId))
+                                            ? tenShopperTheoId.get(shopperId)
+                                            : rutGonMaNguoiDiCho(shopperId);
+
+                                    String ngayDatRaw = layTruongNgayDat(o);
+                                    String ngayDatKey = layKhoaNgayTuChuoi(ngayDatRaw);
 
                                     tatCaDonDiCho.add(new DonDiCho(
                                             orderId,
                                             maDonHienThi,
                                             o.marketId != null ? o.marketId.trim() : (targetMarketId != null ? targetMarketId : ""),
                                             tenCho,
+                                            customerId,
                                             khachHang,
                                             "",
                                             o.deliveryAddress != null ? o.deliveryAddress : "",
-                                            o.deliverySlot != null ? o.deliverySlot : "",
+                                            dinhDangThoiGian(ngayDatRaw),
+                                            ngayDatKey,
                                             tomTat,
                                             Math.round(o.deliveryFee),
                                             Math.round(o.totalAmount),
@@ -284,11 +605,7 @@ public class DonDiChoFragment extends Fragment {
                                     ));
                                 }
                             }
-                        } else if (response.isSuccessful()) {
-                            Toast.makeText(getContext(),
-                                    "Dữ liệu đơn hàng rỗng hoặc lệch cấu trúc JSON",
-                                    Toast.LENGTH_SHORT).show();
-                        } else {
+                        } else if (!response.isSuccessful()) {
                             Toast.makeText(getContext(),
                                     "Không tải được danh sách đơn (" + response.code() + ")",
                                     Toast.LENGTH_SHORT).show();
@@ -311,12 +628,12 @@ public class DonDiChoFragment extends Fragment {
                 });
     }
 
-    private void ganNguoiDiChoQuaApi(DonDiCho don, String shopperId, String tenHienThi, String sdt) {
+    private void ganNguoiDiChoQuaApi(DonDiCho don, String shopperId, String tenHienThi) {
         if (getContext() == null || TextUtils.isEmpty(don.id)) return;
 
         ApiClient.get(getContext())
                 .assignOrderShopper(don.id, new ApiModels.AssignShopperRequest(shopperId))
-                .enqueue(new Callback<ApiModels.OrderActionResponse>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.OrderActionResponse> call,
                                            @NonNull Response<ApiModels.OrderActionResponse> response) {
@@ -405,7 +722,8 @@ public class DonDiChoFragment extends Fragment {
 
     private void apDungBoLoc() {
         String currentMarketId = MarketRepository.currentMarketId;
-        int tongTheoCho = 0;
+        String ngayChonKey = layKhoaNgayLocal(ngayDangChon.getTimeInMillis());
+        int tongTheoNgay = 0;
         int soDangXuLy = 0;
         int soDaGiao = 0;
 
@@ -416,7 +734,11 @@ public class DonDiChoFragment extends Fragment {
                     || currentMarketId.equals(don.marketId);
             if (!hopCho) continue;
 
-            tongTheoCho++;
+            if (TextUtils.isEmpty(don.ngayDatKey) || !ngayChonKey.equals(don.ngayDatKey)) {
+                continue;
+            }
+
+            tongTheoNgay++;
             if ("confirmed".equals(don.trangThai)
                     || "preparing".equals(don.trangThai)
                     || "ready".equals(don.trangThai)
@@ -455,11 +777,15 @@ public class DonDiChoFragment extends Fragment {
             }
         }
 
-        tvThongKeDonDiCho.setText("Tổng: " + tongTheoCho
+        tvThongKeDonDiCho.setText("Tổng: " + tongTheoNgay
                 + " đơn • Đang xử lý: " + soDangXuLy
                 + " • Đã giao: " + soDaGiao);
 
+        capNhatBadgeKhieuNai();
         adapter.notifyDataSetChanged();
+        tvTrongDonDiCho.setText(tongTheoNgay == 0
+                ? "Không có đơn nào đặt trong ngày đã chọn"
+                : "Không có đơn phù hợp bộ lọc");
         tvTrongDonDiCho.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
         rvDonDiCho.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -483,7 +809,7 @@ public class DonDiChoFragment extends Fragment {
                 + "\nKhách hàng: " + rutGonKhachHang(don.tenKhachHang)
                 + (TextUtils.isEmpty(don.sdtKhachHang) ? "" : " (" + don.sdtKhachHang + ")")
                 + "\nĐịa chỉ giao: " + don.diaChiGiao
-                + "\nKhung giờ nhận: " + (TextUtils.isEmpty(don.khungGio) ? "Trong ngày" : don.khungGio)
+                + "\nThời gian đặt: " + (TextUtils.isEmpty(don.khungGio) ? "Trong ngày" : don.khungGio)
                 + "\nMặt hàng: " + don.tomTatMon
                 + "\nPhí đi chợ hộ: " + dinhDangTien(don.phiDichVu)
                 + "\nTổng tiền: " + dinhDangTien(don.tongTien)
@@ -499,12 +825,12 @@ public class DonDiChoFragment extends Fragment {
 
         if (soKn > 0) {
             builder.setNeutralButton("Xem khiếu nại (" + soKn + ")",
-                    (dialog, which) -> hienDialogKhiieuNaiCuaDon(don, dsKn));
+                    (dialog, which) -> hienDialogKhieuNaiCuaDon(don, dsKn));
         }
         builder.show();
     }
 
-    private void hienDialogKhiieuNaiCuaDon(DonDiCho don, List<KhieuNaiFragment.KhieuNai> dsKn) {
+    private void hienDialogKhieuNaiCuaDon(DonDiCho don, List<KhieuNaiFragment.KhieuNai> dsKn) {
         if (getContext() == null || dsKn == null || dsKn.isEmpty()) return;
         StringBuilder sb = new StringBuilder();
         for (KhieuNaiFragment.KhieuNai kn : dsKn) {
@@ -523,79 +849,40 @@ public class DonDiChoFragment extends Fragment {
     private void moDialogGanNguoi(DonDiCho don, boolean choPhepGiuDangTim) {
         if (getContext() == null) return;
 
-        if (!danhSachNguoiDiCho.isEmpty()) {
-            String[] luaChon = new String[danhSachNguoiDiCho.size()];
-            int viTriChon = 0;
-            for (int i = 0; i < danhSachNguoiDiCho.size(); i++) {
-                NguoiDiChoTaiKhoan ndc = danhSachNguoiDiCho.get(i);
-                luaChon[i] = ndc.hoTen + (TextUtils.isEmpty(ndc.sdt) ? "" : " • " + ndc.sdt);
-                if (!TextUtils.isEmpty(don.nguoiDiChoId) && don.nguoiDiChoId.equals(ndc.id)) {
-                    viTriChon = i;
-                }
+        if (danhSachNguoiDiCho.isEmpty()) {
+            String thongBao = !TextUtils.isEmpty(thongBaoLoiShopper)
+                    ? thongBaoLoiShopper
+                    : "Chưa tải được danh sách người đi chợ hộ từ Render.";
+            new AlertDialog.Builder(getContext())
+                    .setTitle("Không có người đi chợ hộ")
+                    .setMessage(thongBao)
+                    .setPositiveButton("Thử lại", (dialog, which) ->
+                            taiDanhSachNguoiDiCho(MarketRepository.currentMarketId))
+                    .setNegativeButton("Đóng", null)
+                    .show();
+            return;
+        }
+
+        String[] luaChon = new String[danhSachNguoiDiCho.size()];
+        int viTriChon = 0;
+        for (int i = 0; i < danhSachNguoiDiCho.size(); i++) {
+            NguoiDiChoTaiKhoan ndc = danhSachNguoiDiCho.get(i);
+            luaChon[i] = ndc.hoTen + (TextUtils.isEmpty(ndc.sdt) ? "" : " • " + ndc.sdt);
+            if (!TextUtils.isEmpty(don.nguoiDiChoId) && don.nguoiDiChoId.equals(ndc.id)) {
+                viTriChon = i;
             }
-            final int[] chon = {viTriChon};
-
-            AlertDialog.Builder builder = new AlertDialog.Builder(getContext())
-                    .setTitle(choPhepGiuDangTim
-                            ? "Xác nhận & gán • " + don.maDon
-                            : "Đổi người đi chợ • " + don.maDon)
-                    .setSingleChoiceItems(luaChon, viTriChon, (dialog, which) -> chon[0] = which)
-                    .setPositiveButton(choPhepGiuDangTim ? "Xác nhận & gán" : "Lưu", (dialog, which) -> {
-                        NguoiDiChoTaiKhoan duocChon = danhSachNguoiDiCho.get(chon[0]);
-                        ganNguoiDiChoQuaApi(don, duocChon.id, duocChon.hoTen, duocChon.sdt);
-                    })
-                    .setNegativeButton("Hủy", null);
-
-            if (choPhepGiuDangTim) {
-                builder.setNeutralButton("Giữ trạng thái", (dialog, which) ->
-                        Toast.makeText(getContext(),
-                                don.maDon + " vẫn giữ trạng thái trên hệ thống",
-                                Toast.LENGTH_SHORT).show());
-            }
-            builder.show();
-        } else {
-            hienDialogNhapNguoiDiChoTam(don, choPhepGiuDangTim);
         }
-    }
-
-    private void hienDialogNhapNguoiDiChoTam(DonDiCho don, boolean choPhepGiuDangTim) {
-        if (getContext() == null) return;
-        LinearLayout layout = new LinearLayout(getContext());
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad / 2, pad, 0);
-
-        EditText edtShopperId = new EditText(getContext());
-        edtShopperId.setHint("UUID người đi chợ hộ (tài khoản thật)");
-        edtShopperId.setSingleLine(true);
-        if (!TextUtils.isEmpty(don.nguoiDiChoId)) {
-            edtShopperId.setText(don.nguoiDiChoId);
-        }
-        layout.addView(edtShopperId);
-
-        EditText edtTen = new EditText(getContext());
-        edtTen.setHint("Họ tên hiển thị (tùy chọn)");
-        edtTen.setSingleLine(true);
-        if (!TextUtils.isEmpty(don.tenNguoiDiCho)) {
-            edtTen.setText(don.tenNguoiDiCho);
-        }
-        layout.addView(edtTen);
-
-        EditText edtSdt = new EditText(getContext());
-        edtSdt.setHint("Số điện thoại (tùy chọn)");
-        edtSdt.setInputType(InputType.TYPE_CLASS_PHONE);
-        edtSdt.setSingleLine(true);
-        if (!TextUtils.isEmpty(don.sdtNguoiDiCho)) {
-            edtSdt.setText(don.sdtNguoiDiCho);
-        }
-        layout.addView(edtSdt);
+        final int[] chon = {viTriChon};
 
         AlertDialog.Builder builder = new AlertDialog.Builder(getContext())
                 .setTitle(choPhepGiuDangTim
                         ? "Xác nhận & gán • " + don.maDon
                         : "Đổi người đi chợ • " + don.maDon)
-                .setView(layout)
-                .setPositiveButton(choPhepGiuDangTim ? "Xác nhận & gán" : "Lưu", null)
+                .setSingleChoiceItems(luaChon, viTriChon, (dialog, which) -> chon[0] = which)
+                .setPositiveButton(choPhepGiuDangTim ? "Xác nhận & gán" : "Lưu", (dialog, which) -> {
+                    NguoiDiChoTaiKhoan duocChon = danhSachNguoiDiCho.get(chon[0]);
+                    ganNguoiDiChoQuaApi(don, duocChon.id, duocChon.hoTen);
+                })
                 .setNegativeButton("Hủy", null);
 
         if (choPhepGiuDangTim) {
@@ -604,21 +891,7 @@ public class DonDiChoFragment extends Fragment {
                             don.maDon + " vẫn giữ trạng thái trên hệ thống",
                             Toast.LENGTH_SHORT).show());
         }
-
-        AlertDialog dialog = builder.create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String shopperId = edtShopperId.getText().toString().trim();
-            String ten = edtTen.getText().toString().trim();
-            String sdt = edtSdt.getText().toString().trim();
-            if (TextUtils.isEmpty(shopperId)) {
-                edtShopperId.setError("Vui lòng nhập UUID người đi chợ");
-                return;
-            }
-            String tenHienThi = TextUtils.isEmpty(ten) ? rutGonMaNguoiDiCho(shopperId) : ten;
-            ganNguoiDiChoQuaApi(don, shopperId, tenHienThi, sdt);
-            dialog.dismiss();
-        }));
-        dialog.show();
+        builder.show();
     }
 
     private String boDauTiengViet(String text) {
@@ -665,39 +938,39 @@ public class DonDiChoFragment extends Fragment {
             int soKn = dsKn != null ? dsKn.size() : 0;
 
             holder.tvMaDonHang.setText(don.maDon
-                    + (TextUtils.isEmpty(don.tenCho) ? "" : " · " + don.tenCho)
                     + (soKn > 0 ? " · Có " + soKn + " khiếu nại" : ""));
-            holder.tvKhachHangDon.setText("Khách: " + rutGonKhachHang(don.tenKhachHang)
-                    + (TextUtils.isEmpty(don.sdtKhachHang) ? "" : " (" + don.sdtKhachHang + ")")
-                    + (TextUtils.isEmpty(don.khungGio) ? "" : " • " + don.khungGio));
-            holder.tvDanhSachMonTomTat.setText("Mặt hàng: " + don.tomTatMon);
+            holder.tvKhachHangDon.setText("Khách hàng: " + rutGonKhachHang(don.tenKhachHang)
+                    + (TextUtils.isEmpty(don.khungGio) ? "" : "\n" + don.khungGio));
+            holder.tvDanhSachMonTomTat.setText("Địa chỉ: " + don.diaChiGiao);
             holder.tvTongTienDon.setText("Tổng tiền: " + dinhDangTien(don.tongTien));
 
             boolean chuaCoNguoi = TextUtils.isEmpty(don.tenNguoiDiCho) && TextUtils.isEmpty(don.nguoiDiChoId);
             if (chuaCoNguoi) {
                 if ("pending".equals(don.trangThai)) {
-                    holder.tvNguoiDiChoDon.setText("Người đi chợ hộ: Đang tìm người đi chợ");
+                    holder.tvNguoiDiChoDon.setText("Người đi chợ hộ:\nĐang tìm người đi chợ");
                     holder.tvNguoiDiChoDon.setTextColor(Color.parseColor("#B45309"));
                 } else if (laTrangThaiKetThuc(don.trangThai)) {
-                    holder.tvNguoiDiChoDon.setText("Người đi chợ hộ: Không ghi nhận");
+                    holder.tvNguoiDiChoDon.setText("Người đi chợ hộ:\nKhông ghi nhận");
                     holder.tvNguoiDiChoDon.setTextColor(Color.parseColor("#64748B"));
                 } else {
-                    holder.tvNguoiDiChoDon.setText("Người đi chợ hộ: Chưa cập nhật");
+                    holder.tvNguoiDiChoDon.setText("Người đi chợ hộ:\nChưa cập nhật");
                     holder.tvNguoiDiChoDon.setTextColor(Color.parseColor("#475569"));
                 }
             } else {
                 String ten = !TextUtils.isEmpty(don.tenNguoiDiCho) ? don.tenNguoiDiCho : don.nguoiDiChoId;
                 String sdt = TextUtils.isEmpty(don.sdtNguoiDiCho) ? "" : " (" + don.sdtNguoiDiCho + ")";
-                holder.tvNguoiDiChoDon.setText("Người đi chợ hộ: " + ten + sdt);
-                holder.tvNguoiDiChoDon.setTextColor(Color.parseColor("#0F766E"));
+                holder.tvNguoiDiChoDon.setText("Người đi chợ hộ:\n" + ten + sdt);
+                holder.tvNguoiDiChoDon.setTextColor(Color.parseColor("#065F46"));
             }
 
             holder.tvBadgeTrangThaiDon.setText(layNhanTrangThai(don.trangThai, chuaCoNguoi));
             String badgeBg;
             String badgeText;
+            String stripeColor;
             if ("delivered".equals(don.trangThai) || "completed".equals(don.trangThai)) {
                 badgeBg = "#DCFCE7";
                 badgeText = "#15803D";
+                stripeColor = "#22C55E";
             } else if ("confirmed".equals(don.trangThai)
                     || "preparing".equals(don.trangThai)
                     || "ready".equals(don.trangThai)
@@ -705,15 +978,21 @@ public class DonDiChoFragment extends Fragment {
                     || "delivering".equals(don.trangThai)) {
                 badgeBg = "#E0F2FE";
                 badgeText = "#0369A1";
+                stripeColor = "#0EA5E9";
             } else if ("cancelled".equals(don.trangThai)) {
                 badgeBg = "#FEE2E2";
                 badgeText = "#B91C1C";
+                stripeColor = "#EF4444";
             } else {
                 badgeBg = "#FEF3C7";
                 badgeText = "#B45309";
+                stripeColor = "#F59E0B";
             }
             apDungNenBadge(holder.tvBadgeTrangThaiDon, badgeBg);
             holder.tvBadgeTrangThaiDon.setTextColor(Color.parseColor(badgeText));
+            if (holder.viewTrangThaiStripe != null) {
+                holder.viewTrangThaiStripe.setBackgroundColor(Color.parseColor(stripeColor));
+            }
 
             if (!TextUtils.isEmpty(don.lyDoHuy)) {
                 holder.tvGhiChuHuyDon.setVisibility(View.VISIBLE);
@@ -725,13 +1004,14 @@ public class DonDiChoFragment extends Fragment {
             boolean daKetThuc = laTrangThaiKetThuc(don.trangThai);
             holder.btnGanNguoiDiCho.setVisibility(daKetThuc ? View.GONE : View.VISIBLE);
             if ("pending".equals(don.trangThai) && chuaCoNguoi) {
-                holder.btnGanNguoiDiCho.setText("Xác nhận & gán");
+                holder.btnGanNguoiDiCho.setText("Gán người ›");
             } else {
-                holder.btnGanNguoiDiCho.setText(chuaCoNguoi ? "Gán người đi chợ" : "Đổi người đi chợ");
+                holder.btnGanNguoiDiCho.setText(chuaCoNguoi ? "Gán người ›" : "Đổi người ›");
             }
             holder.btnGanNguoiDiCho.setMaxLines(1);
             holder.btnGanNguoiDiCho.setEllipsize(TextUtils.TruncateAt.END);
 
+            holder.itemView.setOnClickListener(v -> listener.onXemChiTiet(don));
             holder.btnChiTietDon.setOnClickListener(v -> listener.onXemChiTiet(don));
             holder.btnGanNguoiDiCho.setOnClickListener(v -> listener.onGanNguoiDiCho(don));
         }
@@ -752,12 +1032,14 @@ public class DonDiChoFragment extends Fragment {
         }
 
         static class DonViewHolder extends RecyclerView.ViewHolder {
+            View viewTrangThaiStripe;
             TextView tvMaDonHang, tvBadgeTrangThaiDon, tvKhachHangDon, tvDanhSachMonTomTat,
                     tvTongTienDon, tvNguoiDiChoDon, tvGhiChuHuyDon;
             Button btnChiTietDon, btnGanNguoiDiCho;
 
             DonViewHolder(@NonNull View itemView) {
                 super(itemView);
+                viewTrangThaiStripe = itemView.findViewById(R.id.viewTrangThaiStripe);
                 tvMaDonHang = itemView.findViewById(R.id.tvMaDonHang);
                 tvBadgeTrangThaiDon = itemView.findViewById(R.id.tvBadgeTrangThaiDon);
                 tvKhachHangDon = itemView.findViewById(R.id.tvKhachHangDon);
