@@ -5,7 +5,8 @@ const { pool } = require('../config/database');
 // Truy vấn danh sách bản ghi theo bộ lọc
 async function findAll({ marketId, areaId, status } = {}) {
   let query = `
-    SELECT s.*, u.full_name AS owner_name
+    SELECT s.*, u.full_name AS owner_name,
+      CASE WHEN s.status='locked' THEN 'locked' WHEN s.owner_id IS NULL THEN 'vacant' ELSE 'rented' END AS occupancy_status
     FROM stalls s
     LEFT JOIN users u ON u.id = s.owner_id
   `;
@@ -31,7 +32,7 @@ async function findAll({ marketId, areaId, status } = {}) {
     query += ' WHERE ' + conditions.join(' AND ');
   }
 
-  query += ' ORDER BY s.created_at DESC';
+  query += ' ORDER BY s.market_id, s.stall_code';
 
   const { rows } = await pool.query(query, params);
   return rows;
@@ -39,7 +40,8 @@ async function findAll({ marketId, areaId, status } = {}) {
 // Tìm bản ghi theo ID
 async function findById(id) {
   const query = `
-    SELECT s.*, u.full_name AS owner_name
+    SELECT s.*, u.full_name AS owner_name,
+      CASE WHEN s.status='locked' THEN 'locked' WHEN s.owner_id IS NULL THEN 'vacant' ELSE 'rented' END AS occupancy_status
     FROM stalls s
     LEFT JOIN users u ON u.id = s.owner_id
     WHERE s.id = $1

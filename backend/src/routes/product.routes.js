@@ -39,7 +39,7 @@ const router = express.Router();
 router.get(
   '/',
   (req, res, next) => (req.headers.authorization ? authMiddleware(req, res, next) : next()),
-  validateUuidQueryParams(['stallId', 'marketId', 'areaId']),
+  validateUuidQueryParams(['stallId', 'marketId', 'market_id', 'areaId']),
   validatePagination,
   getProducts
 );
@@ -84,8 +84,13 @@ router.get(
   getAdminProductById
 );
 
-// GET /api/products/:id - Lấy chi tiết sản phẩm công khai theo ID
-router.get('/:id', validateIdParam, getProductById);
+// GET /api/products/:id - Lấy chi tiết sản phẩm (khách: chỉ sản phẩm công khai; Admin có token: mọi trạng thái)
+router.get(
+  '/:id',
+  (req, res, next) => (req.headers.authorization ? authMiddleware(req, res, next) : next()),
+  validateIdParam,
+  getProductById
+);
 
 // POST /api/products - Tiểu thương thêm sản phẩm mới vào sạp đã được duyệt
 router.post(

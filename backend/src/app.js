@@ -42,7 +42,9 @@ app.use('/api/products', productImageRoutes);
 app.use('/api/stall-applications', stallApplicationRoutes);
 app.use('/api/orders', adminList('orders', [['marketId', 'market_id'], ['customerId', 'customer_id']]));
 app.use('/api/orders', orderRoutes);
-app.use('/api/complaints', adminList('complaints', [['orderId', 'order_id'], ['customerId', 'customer_id']]));
+app.use('/api/merchants', adminList('merchantList', [['marketId', 'market_id']]));
+app.use('/api/shoppers', adminList('shopperList', [['marketId', 'market_id']]));
+app.use('/api/complaints', adminList('complaints', [['marketId', 'market_id'], ['orderId', 'order_id'], ['customerId', 'customer_id']]));
 
 // Endpoint gốc - thông tin API
 app.get('/', (req, res) => {

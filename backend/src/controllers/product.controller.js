@@ -7,7 +7,7 @@ const { USER_ROLES } = require('../constants/roles');
 // Xử lý request lấy danh sách sản phẩm công khai (Admin có token được lọc mọi trạng thái)
 async function getProducts(req, res, next) {
   try {
-    const { stallId, marketId, areaId, search, status, page, limit } = req.query;
+    const { stallId, marketId = req.query.market_id, areaId, search, status, page, limit } = req.query;
     const result = await productService.getAllProducts({
       stallId,
       marketId,
@@ -27,7 +27,7 @@ async function getProducts(req, res, next) {
 // Xử lý request lấy chi tiết sản phẩm công khai theo ID
 async function getProductById(req, res, next) {
   try {
-    const product = await productService.getProductById(req.params.id);
+    const product = await productService.getProductById(req.params.id, req.user?.role === 'admin');
     res.json({ data: product });
   } catch (err) {
     next(err);

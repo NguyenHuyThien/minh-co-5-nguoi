@@ -65,9 +65,9 @@ async function getAllProducts({ stallId, marketId, areaId, search, status, isAdm
   };
 }
 
-// Lấy chi tiết sản phẩm công khai theo ID
-async function getProductById(id) {
-  const product = await productRepository.findById(id);
+// Lấy chi tiết sản phẩm theo ID (Admin được xem mọi trạng thái)
+async function getProductById(id, isAdmin = false) {
+  const product = await productRepository.findById(id, isAdmin);
   if (!product) {
     throw createError('Product not found', 404, 'PRODUCT_NOT_FOUND');
   }
@@ -286,6 +286,10 @@ async function updateProductStatusByAdmin(actor, productId, body = {}) {
   if (reason !== null && typeof reason !== 'string') {
     throw createError('Invalid reason', 400, 'VALIDATION_ERROR');
   }
+  if (status === 'rejected' && !reason?.trim()) {
+    throw createError('Reason is required', 400, 'VALIDATION_ERROR');
+  }
+  const rejectionReason = ['rejected', 'hidden'].includes(status) ? reason : null;
 
   const updatedId = await productRepository.withTransaction(async (client) => {
     let product;
@@ -315,7 +319,7 @@ async function updateProductStatusByAdmin(actor, productId, body = {}) {
       }
     }
 
-    await productRepository.updateProductStatus(productId, status, client);
+    await productRepository.updateProductStatus(productId, status, client, rejectionReason);
     return product.id;
   });
 

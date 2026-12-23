@@ -105,12 +105,14 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin = fa
   const offsetPlaceholder = `$${params.length}`;
 
   const dataQuery = `
-    SELECT p.*, s.name AS stall_name, s.market_id, s.area_id
+    SELECT p.*, s.name AS stall_name, s.stall_code, s.market_id, s.area_id,
+           s.owner_id, u.full_name AS owner_name
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
     JOIN markets m ON m.id = s.market_id
+    LEFT JOIN users u ON u.id = s.owner_id
     ${whereClause}
-    ORDER BY p.created_at DESC
+    ORDER BY p.created_at DESC, p.id
     LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}
   `;
 
@@ -122,14 +124,16 @@ async function findAll({ stallId, marketId, areaId, search, status, isAdmin = fa
   };
 }
 
-// Tìm sản phẩm công khai theo ID (chỉ khi đủ điều kiện hiển thị công khai)
-async function findById(id) {
+// Tìm sản phẩm theo ID; khách chỉ thấy sản phẩm đủ điều kiện công khai, Admin thấy mọi trạng thái
+async function findById(id, isAdmin = false) {
   const query = `
-    SELECT p.*, s.name AS stall_name, s.market_id, s.area_id
+    SELECT p.*, s.name AS stall_name, s.stall_code, s.market_id, s.area_id,
+           s.owner_id, u.full_name AS owner_name
     FROM products p
     JOIN stalls s ON s.id = p.stall_id
     JOIN markets m ON m.id = s.market_id
-    WHERE p.id = $1 AND ${PUBLIC_VISIBILITY_CONDITIONS.join(' AND ')}
+    LEFT JOIN users u ON u.id = s.owner_id
+    WHERE p.id = $1${isAdmin ? '' : ` AND ${PUBLIC_VISIBILITY_CONDITIONS.join(' AND ')}`}
   `;
   const { rows } = await pool.query(query, [id]);
   return rows[0] || null;
@@ -375,15 +379,24 @@ async function updateProductPrice(id, price, db = pool) {
 }
 
 // Cập nhật trạng thái sản phẩm theo quy tắc nghiệp vụ cho phép
-async function updateProductStatus(id, status, db = pool) {
+// rejectionReason: undefined = giữ nguyên cột rejection_reason; chuỗi hoặc null = ghi đè
+async function updateProductStatus(id, status, db = pool, rejectionReason) {
+  const params = [status, id];
+  let reasonClause = '';
+  if (rejectionReason !== undefined) {
+    params.push(rejectionReason);
+    reasonClause = `rejection_reason = $${params.length},`;
+  }
+
   const query = `
     UPDATE products
     SET status = $1,
+        ${reasonClause}
         updated_at = NOW()
     WHERE id = $2
     RETURNING *
   `;
-  const { rows } = await db.query(query, [status, id]);
+  const { rows } = await db.query(query, params);
   return rows[0] || null;
 }
 

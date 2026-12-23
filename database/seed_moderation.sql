@@ -1,5 +1,5 @@
-BEGIN;
--- Moderation demo: only seed products without existing order items.
+			BEGIN;
+-- Moderatio	n demo: only seed products without existing order items.
 UPDATE products p
 SET status = CASE WHEN right(p.id::text, 3)::integer % 3 = 0 THEN 'pending'
                   WHEN right(p.id::text, 3)::integer % 3 = 1 THEN 'rejected'
