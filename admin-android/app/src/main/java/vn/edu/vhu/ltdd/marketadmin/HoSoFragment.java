@@ -20,18 +20,20 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
+
+import java.util.Locale;
 
 import vn.edu.vhu.ltdd.marketadmin.api.TokenStore;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class HoSoFragment extends Fragment {
 
+    private TextView tvAvatarChuCai;
     private TextView tvTenHoSo;
-    private TextView tvTenChoHoSo;
-
-    private final MarketRepository.OnMarketChangeListener marketListener =
-            (marketId, marketName) -> capNhatThongTinHienThi();
 
     @Nullable
     @Override
@@ -40,21 +42,21 @@ public class HoSoFragment extends Fragment {
                              @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.activity_ho_so_fragment, container, false);
 
-        tvTenHoSo = view.findViewById(R.id.tvTenHoSo);
-        tvTenChoHoSo = view.findViewById(R.id.tvTenChoHoSo);
+        View headerHoSo = view.findViewById(R.id.headerHoSo);
+        apDungInsetsChoHeader(headerHoSo);
 
-        View btnCaiDat = view.findViewById(R.id.btnCaiDatHoSo);
+        tvAvatarChuCai = view.findViewById(R.id.tvAvatarChuCai);
+        tvTenHoSo = view.findViewById(R.id.tvTenHoSo);
+
         View btnDoiAnh = view.findViewById(R.id.btnDoiAnhHoSo);
         View rowThongTin = view.findViewById(R.id.rowThongTinCaNhan);
         View rowDoiMatKhau = view.findViewById(R.id.rowDoiMatKhau);
         View btnDangXuat = view.findViewById(R.id.btnDangXuatHoSo);
 
-        btnCaiDat.setOnClickListener(v ->
-                Toast.makeText(getContext(), "Phiên bản quản lý chợ 1.0", Toast.LENGTH_SHORT).show());
-
-        btnDoiAnh.setOnClickListener(v ->
-                Toast.makeText(getContext(), "Chức năng đổi ảnh đại diện đang phát triển", Toast.LENGTH_SHORT).show());
-
+        if (btnDoiAnh != null) {
+            btnDoiAnh.setOnClickListener(v ->
+                    Toast.makeText(getContext(), "Ảnh đại diện đang tự động theo chữ cái đầu", Toast.LENGTH_SHORT).show());
+        }
         rowThongTin.setOnClickListener(v -> hienDialogThongTinCaNhan());
         rowDoiMatKhau.setOnClickListener(v -> hienDialogDoiMatKhau());
         btnDangXuat.setOnClickListener(v -> xacNhanDangXuat());
@@ -66,14 +68,21 @@ public class HoSoFragment extends Fragment {
     @Override
     public void onStart() {
         super.onStart();
-        MarketRepository.addMarketChangeListener(marketListener);
         capNhatThongTinHienThi();
     }
 
-    @Override
-    public void onStop() {
-        super.onStop();
-        MarketRepository.removeMarketChangeListener(marketListener);
+    private void apDungInsetsChoHeader(@Nullable View header) {
+        if (header == null) return;
+        final int baseLeft = header.getPaddingLeft();
+        final int baseTop = header.getPaddingTop();
+        final int baseRight = header.getPaddingRight();
+        final int baseBottom = header.getPaddingBottom();
+
+        ViewCompat.setOnApplyWindowInsetsListener(header, (v, insets) -> {
+            Insets statusBar = insets.getInsets(WindowInsetsCompat.Type.statusBars());
+            v.setPadding(baseLeft, baseTop + statusBar.top, baseRight, baseBottom);
+            return insets;
+        });
     }
 
     private void capNhatThongTinHienThi() {
@@ -85,10 +94,13 @@ public class HoSoFragment extends Fragment {
         }
         tvTenHoSo.setText(ten);
 
-        String tenCho = !TextUtils.isEmpty(MarketRepository.currentMarketName)
-                ? MarketRepository.currentMarketName.trim()
-                : "Chưa chọn chợ";
-        tvTenChoHoSo.setText(tenCho);
+        if (tvAvatarChuCai != null) {
+            String trimmed = ten.trim();
+            String chuCai = !trimmed.isEmpty()
+                    ? trimmed.substring(0, 1).toUpperCase(Locale.ROOT)
+                    : "Q";
+            tvAvatarChuCai.setText(chuCai);
+        }
     }
 
     private void hienDialogThongTinCaNhan() {
@@ -199,28 +211,46 @@ public class HoSoFragment extends Fragment {
 
     private void xacNhanDangXuat() {
         if (getContext() == null) return;
-        new AlertDialog.Builder(getContext())
-                .setTitle("Đăng xuất")
-                .setMessage("Bạn có chắc muốn đăng xuất khỏi tài khoản quản lý?")
-                .setPositiveButton("Đăng xuất", (dialog, which) -> {
-                    TokenStore.xoaToken(requireContext());
-                    requireContext().getSharedPreferences("auth_prefs", Context.MODE_PRIVATE)
-                            .edit()
-                            .clear()
-                            .apply();
 
-                    MarketRepository.currentMarketId = null;
-                    MarketRepository.currentMarketName = null;
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = taoKhungDialog(
+                d,
+                "Đăng xuất",
+                "Bạn có chắc muốn đăng xuất khỏi tài khoản quản lý?"
+        );
 
-                    Toast.makeText(requireContext(), "Đã đăng xuất", Toast.LENGTH_SHORT).show();
+        AlertDialog dialog = new AlertDialog.Builder(getContext()).setView(root).create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
 
-                    Intent intent = new Intent(requireContext(), LoginActivity.class);
-                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                    startActivity(intent);
-                    requireActivity().finish();
-                })
-                .setNegativeButton("Hủy", null)
-                .show();
+        themHangNutDialog(root, d, "Hủy", "Đăng xuất", "#B91C1C",
+                v -> dialog.dismiss(),
+                v -> {
+                    dialog.dismiss();
+                    thucHienDangXuat();
+                });
+
+        dialog.show();
+    }
+
+    private void thucHienDangXuat() {
+        if (!isAdded()) return;
+        TokenStore.xoaToken(requireContext());
+        requireContext().getSharedPreferences("auth_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply();
+
+        MarketRepository.currentMarketId = null;
+        MarketRepository.currentMarketName = null;
+
+        Toast.makeText(requireContext(), "Đã đăng xuất", Toast.LENGTH_SHORT).show();
+
+        Intent intent = new Intent(requireContext(), LoginActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        requireActivity().finish();
     }
 
     private LinearLayout taoKhungDialog(float d, String title, String subtitle) {

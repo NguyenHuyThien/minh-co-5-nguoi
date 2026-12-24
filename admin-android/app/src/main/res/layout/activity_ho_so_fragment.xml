@@ -7,6 +7,7 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/headerHoSo"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#15803D"
@@ -15,35 +16,15 @@
         android:paddingTop="18dp"
         android:paddingBottom="24dp">
 
-        <LinearLayout
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Hồ sơ"
-                android:textColor="@android:color/white"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:id="@+id/btnCaiDatHoSo"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:clickable="true"
-                android:contentDescription="Cài đặt"
-                android:focusable="true"
-                android:padding="4dp"
-                android:src="@android:drawable/ic_menu_preferences"
-                app:tint="@android:color/white" />
-        </LinearLayout>
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Hồ sơ"
+            android:textColor="@android:color/white"
+            android:textSize="20sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -63,13 +44,15 @@
                     android:background="@drawable/bg_pill_shape"
                     android:backgroundTint="#DCFCE7">
 
-                    <ImageView
-                        android:layout_width="46dp"
-                        android:layout_height="46dp"
-                        android:layout_gravity="center"
-                        android:contentDescription="Ảnh đại diện"
-                        android:src="@android:drawable/ic_menu_myplaces"
-                        app:tint="#15803D" />
+                    <TextView
+                        android:id="@+id/tvAvatarChuCai"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:text="Q"
+                        android:textColor="#15803D"
+                        android:textSize="28sp"
+                        android:textStyle="bold" />
                 </FrameLayout>
 
                 <FrameLayout
@@ -125,32 +108,6 @@
                     android:textColor="#15803D"
                     android:textSize="12sp"
                     android:textStyle="bold" />
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <ImageView
-                        android:layout_width="15dp"
-                        android:layout_height="15dp"
-                        android:layout_marginEnd="6dp"
-                        android:contentDescription="Chợ"
-                        android:src="@android:drawable/ic_dialog_map"
-                        app:tint="#DCFCE7" />
-
-                    <TextView
-                        android:id="@+id/tvTenChoHoSo"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Chưa chọn chợ"
-                        android:textColor="#DCFCE7"
-                        android:textSize="13sp" />
-                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
