@@ -184,8 +184,7 @@ INSERT INTO stall_applications(id,market_id,area_id,stall_id,applicant_id,reques
  WHERE NOT EXISTS (SELECT 1 FROM stall_applications prior WHERE prior.id=pg_temp.uid(5,m,a*10+b))
  ON CONFLICT(id) DO NOTHING;
 
--- 10 mặt hàng/khu. Ảnh nguyên liệu từ Spoonacular, biểu tượng Twemoji
--- © Twitter và cộng tác viên, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+-- 10 mặt hàng/khu. Dùng URL đầy đủ hoặc tên ảnh nguyên liệu trên Spoonacular.
 CREATE TEMP TABLE hang ON COMMIT DROP AS
  SELECT m,mid,ma,sid,code,a,n,pg_temp.uid(6,m,a*10+n) pid,ten,dvt,gia+(m-1)*1000 gia_ban,anh
  FROM vitri JOIN (VALUES
@@ -204,21 +203,21 @@ CREATE TEMP TABLE hang ON COMMIT DROP AS
  (2,3,'Sườn cốt lết','kg',125000,'pork-chops'),
  (2,4,'Cá hồi phi lê','kg',385000,'salmon'),
  (2,5,'Gà ta làm sạch 1,3 kg','con',155000,'whole-chicken'),
- (2,6,'Trứng gà 10 quả','vỉ',32000,'1f95a'),
- (2,7,'Cua thịt 350 g','con',132000,'1f980'),
- (2,8,'Mực ống','kg',215000,'1f991'),
- (2,9,'Cá rô phi','kg',56000,'1f41f'),
- (2,10,'Thăn bò','kg',265000,'1f969'),
- (3,1,'Dao thái inox','cái',65000,'1f52a'),
- (3,2,'Muỗng inox','cái',9000,'1f944'),
- (3,3,'Đũa tre 10 đôi','bộ',32000,'1f962'),
- (3,4,'Tô sứ trắng','cái',24000,'1f963'),
- (3,5,'Chổi quét nhà','cây',44000,'1f9f9'),
- (3,6,'Miếng rửa chén','cái',7000,'1f9fd'),
- (3,7,'Xô nhựa 10 lít','cái',36000,'1faa3'),
- (3,8,'Xà phòng 90 g','bánh',15000,'1f9fc'),
- (3,9,'Giấy vệ sinh','cuộn',8000,'1f9fb'),
- (3,10,'Ấm trà gốm','cái',95000,'1fad6'),
+ (2,6,'Trứng gà 10 quả','vỉ',32000,'egg'),
+ (2,7,'Cua thịt 350 g','con',132000,'https://tmyugfowiqoitjrrfeoa.supabase.co/storage/v1/object/public/product-images/catalog/30000000-2026-4000-8000-000000000021-123cec1e.png'),
+ (2,8,'Mực ống','kg',215000,'https://tmyugfowiqoitjrrfeoa.supabase.co/storage/v1/object/public/product-images/catalog/30000000-2026-4000-8000-000000000017-0d07795b.webp'),
+ (2,9,'Cá rô phi','kg',56000,'https://tmyugfowiqoitjrrfeoa.supabase.co/storage/v1/object/public/product-images/catalog/30000000-2026-4000-8000-000000000002-c22fc151.jpg'),
+ (2,10,'Thăn bò','kg',265000,'beef-tenderloin'),
+ (3,1,'Dao thái inox','cái',65000,'https://tmyugfowiqoitjrrfeoa.supabase.co/storage/v1/object/public/product-images/catalog/30000000-2026-4000-8000-000000000094-36456063.jpg'),
+ (3,2,'Muỗng inox','cái',9000,'https://cdn.karaca.com/rcman/cw695h695q90gm/image/shopify_images/7209124/11-7209124.jpg'),
+ (3,3,'Đũa tre 10 đôi','bộ',32000,'https://mumuso.co.in/cdn/shop/files/Natural-Bamboo-Chopsticks-10-Pairs-Mumuso-5463.jpg?v=1706804079&width=1500'),
+ (3,4,'Tô sứ trắng','cái',24000,'https://tmyugfowiqoitjrrfeoa.supabase.co/storage/v1/object/public/product-images/catalog/30000000-2026-4000-8000-000000000099-a3451c55.jpg'),
+ (3,5,'Chổi quét nhà','cây',44000,'https://sudospaces.com/super-mro/2023/11/choi-dot-choi-chit.jpg'),
+ (3,6,'Miếng rửa chén','cái',7000,'https://mp-sellers-files.danubehome.com/sellers/AL-KHARJI/pi/179900022213/image_1695314222357.jpeg'),
+ (3,7,'Xô nhựa 10 lít','cái',36000,'https://cdn.bmstores.co.uk/images/hpcProductImage/imgFull/303226-10lt-Red-Bucket1.jpg'),
+ (3,8,'Xà phòng 90 g','bánh',15000,'https://www.restockit.com/cdn/shop/files/1064217385.jpg?v=1716087820'),
+ (3,9,'Giấy vệ sinh','cuộn',8000,'https://assets.superwarehouse.com/image/cache/data/product_alt/70630-850x850-0.JPG'),
+ (3,10,'Ấm trà gốm','cái',95000,'https://img.muji.net/img/item/4550512052296_1260.jpg'),
  (4,1,'Đậu phộng nhân','kg',58000,'peanuts'),
  (4,2,'Hạt điều rang 250 g','hộp',79000,'cashews'),
  (4,3,'Đậu đen xanh lòng','kg',68000,'black-beans'),
@@ -232,11 +231,16 @@ CREATE TEMP TABLE hang ON COMMIT DROP AS
  ) v(k,n,ten,dvt,gia,anh) ON a=k AND b=1+(n-1)%3;
 INSERT INTO products(id,stall_id,product_code,name,unit,price,image_url,stock_quantity,status,rejection_reason)
  SELECT pid,sid,ma||'-'||code||'-'||lpad(((n-1)/3+1)::text,2,'0'),ten,dvt,gia_ban,
- CASE WHEN anh LIKE '1%' THEN 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/'||anh||'.png'
+ CASE WHEN anh LIKE 'https://%' THEN anh
  ELSE 'https://img.spoonacular.com/ingredients_250x250/'||anh||'.jpg' END,
  8+(n*a+m)%28,CASE WHEN n<=7 THEN 'approved' WHEN n<=9 THEN 'pending' ELSE 'rejected' END,
  CASE WHEN n=10 THEN (ARRAY['Thiếu thông tin vùng trồng','Thiếu chứng từ kiểm dịch','Thiếu thông tin nhà sản xuất','Chưa ghi hạn sử dụng'])[a] END
- FROM hang ON CONFLICT(id) DO NOTHING;
+ FROM hang
+ ON CONFLICT(id) DO UPDATE SET image_url = EXCLUDED.image_url
+ WHERE products.product_code = EXCLUDED.product_code
+   AND products.name = EXCLUDED.name
+   AND (NULLIF(btrim(products.image_url), '') IS NULL
+        OR products.image_url LIKE 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/%.png');
 INSERT INTO price_history(id,product_id,old_price,new_price,changed_by,effective_at)
  SELECT pg_temp.uid(7,m,a),pid,gia_ban+2000,gia_ban,s.owner_id,now()-interval '7 days'
  FROM hang JOIN stalls s ON s.id=sid WHERE n=1 ON CONFLICT(id) DO NOTHING;
