@@ -22,13 +22,20 @@ CREATE TABLE IF NOT EXISTS merchant_violations (
  created_at timestamptz NOT NULL DEFAULT now(),
  FOREIGN KEY(stall_id,market_id) REFERENCES stalls(id,market_id)
 );
-CREATE OR REPLACE FUNCTION record_stall_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION public.record_stall_lock()
+RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF NEW.status='locked' AND OLD.status<>'locked' AND NEW.owner_id IS NOT NULL THEN
-   INSERT INTO merchant_violations(merchant_id,market_id,stall_id,reason)
-   VALUES(NEW.owner_id,NEW.market_id,NEW.id,NEW.rejection_reason);
- END IF;
- RETURN NEW;
+  IF OLD.status = 'approved' AND NEW.status = 'locked' AND NEW.owner_id IS NOT NULL THEN
+    INSERT INTO public.merchant_violations (merchant_id, market_id, stall_id, reason)
+    VALUES (
+      NEW.owner_id, NEW.market_id, NEW.id,
+      COALESCE(
+        NULLIF(regexp_replace(NEW.rejection_reason, '^[[:space:]]+|[[:space:]]+$', '', 'g'), ''),
+        'Admin khóa sạp (không có lý do cụ thể).'
+      )
+    );
+  END IF;
+  RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_record_lock ON stalls;
 CREATE TRIGGER trg_record_lock AFTER UPDATE OF status ON stalls
