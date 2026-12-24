@@ -41,8 +41,11 @@ public class ApiModels {
         public String email;
         @SerializedName("full_name")
         public String fullName;
+        public String phone;
         public String role;
         public String status;
+        @SerializedName("market_id")
+        public String marketId;
     }
 
     public static class Market {
@@ -147,6 +150,7 @@ public class ApiModels {
             this.phone = phone;
         }
     }
+
     public static class Order {
         public String id;
         @SerializedName("market_id")
@@ -271,6 +275,7 @@ public class ApiModels {
         @SerializedName("total_revenue")
         public double totalRevenue;
     }
+
     public static class OrderActionResponse {
         public String message;
         public Order order;

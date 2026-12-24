@@ -25,15 +25,12 @@ public interface ApiService {
     @GET("auth/me")
     Call<ApiModels.ItemResponse<ApiModels.User>> getMe();
 
-    // Markets
     @GET("markets")
     Call<ApiModels.ListResponse<ApiModels.Market>> getMarkets();
 
-    // Areas
     @GET("markets/{marketId}/areas")
     Call<ApiModels.ListResponse<ApiModels.Area>> getAreasByMarket(@Path("marketId") String marketId);
 
-    // Stalls
     @GET("stalls")
     Call<ApiModels.ListResponse<ApiModels.Stall>> getStalls(
             @Query("marketId") String marketId,
@@ -50,7 +47,6 @@ public interface ApiService {
             @Body Map<String, String> body
     );
 
-    // Products
     @GET("products")
     Call<ApiModels.ListResponse<ApiModels.Product>> getProducts(
             @Query("stallId") String stallId,
@@ -77,7 +73,6 @@ public interface ApiService {
             @Body RequestBody imageBody
     );
 
-    // Orders
     @GET("orders")
     Call<ApiModels.ListResponse<ApiModels.Order>> getOrders(
             @Query("customer_id") String customerId,
@@ -101,13 +96,13 @@ public interface ApiService {
             @Body ApiModels.AssignShopperRequest body
     );
 
-    // Complaints
     @GET("complaints")
     Call<ApiModels.ListResponse<ApiModels.Complaint>> getComplaints(
             @Query("customer_id") String customerId,
             @Query("order_id") String orderId,
             @Query("status") String status
     );
+
     @GET("complaints/{id}")
     Call<ApiModels.Complaint> getComplaintById(@Path("id") String id);
 
@@ -117,7 +112,6 @@ public interface ApiService {
             @Body ApiModels.UpdateComplaintStatusRequest body
     );
 
-    // Reports
     @GET("reports/orders")
     Call<ApiModels.OrderReport> getOrderReport(
             @Query("from") String from,
@@ -129,4 +123,12 @@ public interface ApiService {
             @Query("from") String from,
             @Query("to") String to
     );
+
+    @GET("users")
+    Call<ApiModels.ListResponse<ApiModels.User>> getUsersByRole(
+            @Query("role") String role,
+            @Query("market_id") String marketId
+    );
+    @GET("shoppers")
+    Call<ApiModels.ListResponse<ApiModels.User>> getShoppers(@Query("market_id") String marketId);
 }
