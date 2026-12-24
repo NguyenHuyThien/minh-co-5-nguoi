@@ -21,6 +21,16 @@ function validateCreateApplication(req, res, next) {
     errors.push('Invalid areaId format');
   }
 
+  if (body.stallId !== undefined && body.stall_id !== undefined && body.stallId !== body.stall_id) {
+    errors.push('Conflicting stallId and stall_id values');
+  }
+  const rawStallId = body.stallId !== undefined ? body.stallId : body.stall_id;
+  if (rawStallId !== undefined && rawStallId !== null && rawStallId !== '') {
+    if (!UUID_REGEX.test(String(rawStallId))) {
+      errors.push('Invalid stallId format');
+    }
+  }
+
   const name = String(body.requestedStallName || '').trim();
   if (!name) {
     errors.push('requestedStallName is required');

@@ -285,6 +285,32 @@ async function findOrderStatusHistoryByOrderId(orderId, db = pool) {
   return rows;
 }
 
+// Khóa dòng đơn hàng trong transaction để phân công shopper an toàn khi có yêu cầu đồng thời
+async function findOrderForUpdate(orderId, db = pool) {
+  const query = `
+    SELECT id, market_id, customer_id, shopper_id, assigned_by, status
+    FROM orders
+    WHERE id = $1
+    FOR UPDATE
+  `;
+  const { rows } = await db.query(query, [orderId]);
+  return rows[0] || null;
+}
+
+// Ghi nhận shopper được phân công cho đơn hàng (chỉ dùng các cột có trong schema.sql)
+async function assignShopperToOrder(orderId, shopperId, adminId, db = pool) {
+  const query = `
+    UPDATE orders
+    SET shopper_id = $2,
+        assigned_by = $3,
+        updated_at = NOW()
+    WHERE id = $1
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId, shopperId, adminId]);
+  return rows[0] || null;
+}
+
 module.exports = {
   withTransaction,
   marketExists,
@@ -300,4 +326,6 @@ module.exports = {
   findOrderHeaderById,
   findOrderItemsByOrderId,
   findOrderStatusHistoryByOrderId,
+  findOrderForUpdate,
+  assignShopperToOrder,
 };

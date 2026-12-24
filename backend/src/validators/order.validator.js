@@ -281,7 +281,37 @@ function validateMyOrdersQuery(req, res, next) {
   return next();
 }
 
+// Kiểm tra dữ liệu phân công shopper cho đơn hàng (chỉ admin, shopperId hợp lệ)
+function validateAssignShopper(req, res, next) {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['shopperId', 'shopper_id']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+
+  checkConflictingPair(body, 'shopperId', 'shopper_id', errors);
+  const rawShopperId = body.shopperId !== undefined ? body.shopperId : body.shopper_id;
+  if (!UUID_REGEX.test(String(rawShopperId || ''))) {
+    errors.push('Invalid shopperId format');
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedShopperId = String(rawShopperId).trim();
+  return next();
+}
+
 module.exports = {
+  validateAssignShopper,
   ALLOWED_ORDER_STATUSES,
   ALLOWED_PAYMENT_STATUSES,
   parsePositiveQuantity,

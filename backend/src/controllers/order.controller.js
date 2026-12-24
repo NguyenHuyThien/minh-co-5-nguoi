@@ -40,8 +40,21 @@ async function getMyOrderById(req, res, next) {
   }
 }
 
+// Xử lý request admin phân công shopper cho đơn hàng
+async function assignShopper(req, res, next) {
+  try {
+    const shopperId = req.validatedShopperId ||
+      (req.body && (req.body.shopperId || req.body.shopper_id));
+    const order = await orderService.assignShopper(req.user.id, req.params.id, shopperId);
+    res.json({ data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   createOrder,
   getMyOrders,
   getMyOrderById,
+  assignShopper,
 };

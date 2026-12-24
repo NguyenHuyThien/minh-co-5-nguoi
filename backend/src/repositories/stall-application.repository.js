@@ -8,11 +8,14 @@ const APPLICATION_SELECT = `
          m.name AS market_name,
          ma.name AS area_name,
          u.full_name AS applicant_name,
-         u.role AS applicant_role
+         u.role AS applicant_role,
+         st.stall_code AS stall_code,
+         st.status AS stall_status
   FROM stall_applications sa
   LEFT JOIN markets m ON m.id = sa.market_id
   LEFT JOIN market_areas ma ON ma.id = sa.area_id AND ma.market_id = sa.market_id
   LEFT JOIN users u ON u.id = sa.applicant_id
+  LEFT JOIN stalls st ON st.id = sa.stall_id
 `;
 // Chạy chuỗi thao tác trong transaction và rollback khi có lỗi
 async function withTransaction(callback) {
@@ -47,28 +50,54 @@ async function marketAreaExists(marketId, areaId, db = pool) {
   );
   return rows[0].exists;
 }
-// Tìm đơn đang chờ hoặc đã duyệt của merchant trong cùng một chợ (khớp uq_application_market_applicant_active)
-async function findActiveByApplicant(applicantId, marketId, db = pool) {
+// Khóa dòng người dùng trong transaction để tuần tự hóa kiểm tra giới hạn 2 sạp và cấp owner_slot
+async function lockUserForUpdate(userId, db) {
+  const { rows } = await db.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+  return rows[0] || null;
+}
+// Tìm đơn đang chờ duyệt của merchant trong cùng một chợ (khớp uq_one_pending_application)
+async function findPendingByApplicant(applicantId, marketId, db = pool) {
   const query = `
-    SELECT id, status, created_at
+    SELECT id, status, stall_id, created_at
     FROM stall_applications
     WHERE applicant_id = $1 AND market_id = $2
-      AND status IN ('pending', 'approved')
+      AND status = 'pending'
     ORDER BY created_at DESC
     LIMIT 1
   `;
   const { rows } = await db.query(query, [applicantId, marketId]);
   return rows[0] || null;
 }
-// Kiểm tra merchant đã có sạp trong chợ hay chưa (khớp uq_stall_owner_market_active)
-async function findActiveStallForOwner(ownerId, marketId, db = pool) {
+// Đếm số sạp đang được tính vào giới hạn của merchant trong cùng một chợ (pending, approved, locked)
+async function countActiveStallsForOwner(ownerId, marketId, db = pool) {
   const query = `
-    SELECT id, stall_code
+    SELECT COUNT(*)::int AS count
     FROM stalls
-    WHERE owner_id = $1 AND market_id = $2 AND status IN ('pending', 'approved', 'locked')
-    LIMIT 1
+    WHERE owner_id = $1 AND market_id = $2 AND status <> 'rejected'
   `;
   const { rows } = await db.query(query, [ownerId, marketId]);
+  return rows[0].count;
+}
+// Khóa và lấy thông tin vị trí sạp để kiểm tra vị trí trống khi đăng ký hoặc duyệt đơn
+async function findStallByIdForUpdate(stallId, db) {
+  const query = `
+    SELECT id, market_id, area_id, stall_code, owner_id, status
+    FROM stalls
+    WHERE id = $1
+    FOR UPDATE
+  `;
+  const { rows } = await db.query(query, [stallId]);
+  return rows[0] || null;
+}
+// Kiểm tra vị trí sạp trống đã có đơn đang chờ duyệt hay chưa (khớp uq_pending_position)
+async function findPendingByStallId(stallId, db = pool) {
+  const query = `
+    SELECT id, applicant_id, status
+    FROM stall_applications
+    WHERE stall_id = $1 AND status = 'pending'
+    LIMIT 1
+  `;
+  const { rows } = await db.query(query, [stallId]);
   return rows[0] || null;
 }
 // Kiểm tra mã sạp đã được dùng trong chợ hay chưa
@@ -79,17 +108,18 @@ async function stallCodeExists(marketId, stallCode, db = pool) {
   );
   return rows[0].exists;
 }
-// Tạo bản ghi mới trong database
+// Tạo bản ghi đơn đăng ký mới trong database (có thể gắn với vị trí sạp trống stall_id)
 async function create(data, db = pool) {
   const query = `
     INSERT INTO stall_applications
-      (market_id, area_id, applicant_id, requested_stall_name, business_description, contact_phone, status)
-    VALUES ($1, $2, $3, $4, $5, $6, $7)
+      (market_id, area_id, stall_id, applicant_id, requested_stall_name, business_description, contact_phone, status)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     RETURNING *
   `;
   const values = [
     data.marketId,
     data.areaId,
+    data.stallId || null,
     data.applicantId,
     data.requestedStallName,
     data.businessDescription || null,
@@ -199,12 +229,40 @@ async function createStall(data, db = pool) {
   return rows[0];
 }
 
+// Gán vị trí sạp trống cho merchant khi duyệt đơn (trigger trg_owner_slot tự cấp owner_slot 1 hoặc 2)
+async function assignVacantStall(stallId, data, db = pool) {
+  const query = `
+    UPDATE stalls
+    SET owner_id = $2,
+        name = $3,
+        description = COALESCE($4, description),
+        contact_phone = $5,
+        status = 'approved',
+        rejection_reason = NULL,
+        updated_at = NOW()
+    WHERE id = $1 AND owner_id IS NULL AND status = 'pending'
+    RETURNING *
+  `;
+  const values = [
+    stallId,
+    data.ownerId,
+    data.name,
+    data.description || null,
+    data.contactPhone || null,
+  ];
+  const { rows } = await db.query(query, values);
+  return rows[0] || null;
+}
+
 module.exports = {
   withTransaction,
   marketExists,
   marketAreaExists,
-  findActiveByApplicant,
-  findActiveStallForOwner,
+  lockUserForUpdate,
+  findPendingByApplicant,
+  countActiveStallsForOwner,
+  findStallByIdForUpdate,
+  findPendingByStallId,
   stallCodeExists,
   create,
   findAll,
@@ -213,4 +271,5 @@ module.exports = {
   findByIdForUpdate,
   updateDecision,
   createStall,
+  assignVacantStall,
 };

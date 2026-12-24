@@ -3,6 +3,7 @@
 
 const authRepository = require('../repositories/auth.repository');
 const orderRepository = require('../repositories/order.repository');
+const shopperRepository = require('../repositories/shopper.repository');
 const { USER_ROLES } = require('../constants/roles');
 const { parsePositiveQuantity } = require('../validators/order.validator');
 
@@ -21,6 +22,15 @@ async function requireActiveCustomer(userId) {
   const user = await authRepository.findById(userId);
   if (!user || user.status !== 'active' || user.role !== USER_ROLES.CUSTOMER) {
     throw createError('User is not authorized for this action', 403, 'FORBIDDEN');
+  }
+  return user;
+}
+
+// Kiểm tra tài khoản admin tồn tại, đang hoạt động và đúng role admin
+async function requireActiveAdmin(adminId) {
+  const user = await authRepository.findById(adminId);
+  if (!user || user.status !== 'active' || user.role !== USER_ROLES.ADMIN) {
+    throw createError('Admin access required', 403, 'FORBIDDEN');
   }
   return user;
 }
@@ -377,10 +387,45 @@ async function getMyOrderById(customerId, orderId) {
   };
 }
 
+// Admin phân công shopper cho đơn hàng sau khi xác minh role, trạng thái và cùng chợ với đơn
+async function assignShopper(adminId, orderId, shopperId) {
+  await requireActiveAdmin(adminId);
+
+  await orderRepository.withTransaction(async (client) => {
+    const order = await orderRepository.findOrderForUpdate(orderId, client);
+    if (!order) {
+      throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (['completed', 'delivered', 'cancelled'].includes(order.status)) {
+      throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
+    }
+
+    // Chốt chặn phía server: shopper phải active, đúng role shopper và market_id bằng order.market_id
+    const shopper = await shopperRepository.findActiveShopperInMarket(
+      shopperId,
+      order.market_id,
+      client
+    );
+    if (!shopper) {
+      throw createError(
+        'Shopper must be active and belong to the order market',
+        409,
+        'SHOPPER_MARKET_MISMATCH'
+      );
+    }
+
+    await orderRepository.assignShopperToOrder(orderId, shopperId, adminId, client);
+  });
+
+  return getOrderDetailById(orderId);
+}
+
 module.exports = {
   parseMoneyToCents,
   formatCentsToDecimal,
   createOrder,
   getMyOrders,
   getMyOrderById,
+  assignShopper,
 };

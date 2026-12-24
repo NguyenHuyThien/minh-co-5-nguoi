@@ -14,6 +14,7 @@ const {
 const {
   validateCreateOrder,
   validateMyOrdersQuery,
+  validateAssignShopper,
 } = require('../validators/order.validator');
 
 const router = express.Router();
@@ -45,6 +46,16 @@ router.get(
   roleMiddleware([USER_ROLES.CUSTOMER]),
   validateIdParam,
   orderController.getMyOrderById
+);
+
+// PATCH /api/orders/:id/assign - Admin phân công shopper cùng chợ cho đơn hàng
+router.patch(
+  '/:id/assign',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateAssignShopper,
+  orderController.assignShopper
 );
 
 module.exports = router;

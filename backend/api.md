@@ -548,23 +548,32 @@ Admin từ chối sản phẩm: `pending` → `rejected`. Bảng `products` hi�
 
 Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
 
+**Quy tắc số lượt mở sạp (đồng bộ `database/schema.sql`):**
+- Mỗi tiểu thương được sở hữu **tối đa 2 sạp trong cùng một chợ**, nhưng có thể có sạp ở nhiều chợ khác nhau.
+- Sạp có `status` là `pending`, `approved` hoặc `locked` đều **tính vào giới hạn**; sạp `rejected` **không tính**.
+- Một yêu cầu đang chờ duyệt (`stall_applications.status = 'pending'`) **giữ 1 lượt**, không cho gửi thêm yêu cầu mới trong cùng chợ vượt số lượt còn lại; khi yêu cầu bị từ chối thì lượt đó được **giải phóng**.
+- Không tính trùng yêu cầu đăng ký và sạp tương ứng (`stall_id`): đếm số sạp thực tế trong bảng `stalls`, kết hợp kiểm tra đơn `pending` để chốt lượt chờ duyệt.
+- Các request gửi đồng thời được tuần tự hóa bằng `SELECT ... FOR UPDATE` trên dòng `users` và bởi database: `uq_one_pending_application`, `uq_pending_position`, `trg_check_stall_application_eligibility`, `trg_owner_slot`/`uq_owner_slot` (tự gán `owner_slot = 1 hoặc 2`), `trg_apply_position`. Backend ánh xạ lỗi trigger/index thành `409` kèm thông báo rõ nghĩa, không tạo sạp trùng hoặc cấp slot không hợp lệ.
+
 ### POST /api/stall-applications
-Merchant gửi đơn đăng ký mở sạp. `applicant_id` luôn lấy từ JWT, không lấy từ body.
+Merchant gửi đơn đăng ký mở sạp. `applicant_id` luôn lấy từ JWT, không lấy từ body. Có thể chọn sẵn một vị trí sạp trống qua `stallId` (hoặc `stall_id`) hoặc để admin cấp sạp mới lúc duyệt.
 
 **Request Body:**
 ```json
 {
   "marketId": "uuid",
   "areaId": "uuid",
+  "stallId": "uuid",
   "requestedStallName": "Sạp trái cây tươi",
   "businessDescription": "Kinh doanh trái cây",
   "contactPhone": "0900000001"
 }
 ```
+Trong đó `stallId` là tùy chọn; nếu có phải là UUID của sạp trống (`owner_id = null`, `status = 'pending'`) thuộc đúng `marketId`, `areaId` và chưa có đơn `pending` khác.
 
-**Response (201):** `{ "data": { "id": "uuid", "status": "pending", "market_name": "...", "area_name": "..." } }`
+**Response (201):** `{ "data": { "id": "uuid", "status": "pending", "stall_id": "uuid|null", "market_name": "...", "area_name": "..." } }`
 
-**Lỗi:** 400 (validation), 401 (thiếu/sai JWT), 403 (không phải merchant), 404 (chợ/khu vực không tồn tại), 409 (đã có đơn pending/approved hoặc đã có sạp tại cùng chợ; mỗi tiểu thương chỉ được một sạp trong một chợ, được phép có sạp ở nhiều chợ khác nhau).
+**Lỗi:** 400 (validation hoặc `stallId` sai chợ/khu vực), 401 (thiếu/sai JWT), 403 (không phải merchant), 404 (chợ/khu vực/vị trí sạp không tồn tại), 409 (đã giữ đủ 2 sạp trong chợ, đã có đơn `pending` trong chợ, vị trí sạp đã có chủ hoặc đã có đơn `pending` khác, hoặc vi phạm ràng buộc đồng thời của database).
 
 ### GET /api/stall-applications/mine
 Merchant xem danh sách đơn của mình. Query: `status`, `marketId`, `areaId`, `page`, `limit`.
@@ -587,20 +596,24 @@ Admin xem danh sách tất cả đơn. Query: `status=pending|approved|rejected`
 Admin xem chi tiết một đơn.
 
 ### PATCH /api/stall-applications/:id/approve
-Admin duyệt đơn. Trong một transaction: khóa đơn, kiểm tra trạng thái `pending`, tạo sạp `approved` với mã sạp duy nhất trong chợ, cập nhật `status=approved` và `reviewed_at`.
+Admin duyệt đơn. Trong một transaction: khóa dòng đơn và dòng người nộp đơn (`FOR UPDATE`), kiểm tra `status = 'pending'` và số sạp hiện có của chủ đơn trong chợ (< 2), rồi:
+- Nếu đơn có `stall_id`: chuyển đơn sang `approved` trước để `trg_apply_position` không xử lý trùng, sau đó cập nhật đúng vị trí `stalls` đó thành `approved` với `owner_id = applicant_id`; `trg_owner_slot` tự gán `owner_slot` (1 hoặc 2).
+- Nếu đơn không có `stall_id`: tạo sạp `approved` mới với mã sạp duy nhất trong chợ, `owner_id = applicant_id` (`trg_owner_slot` tự gán `owner_slot`), sau đó cập nhật đơn sang `approved` và `reviewed_at`.
 
 **Request Body:** không bắt buộc.
 
-**Response (200):** `{ "data": { "id": "uuid", "status": "approved", "reviewed_at": "..." } }`
+**Response (200):** `{ "data": { "id": "uuid", "status": "approved", "stall_id": "uuid|null", "reviewed_at": "..." } }`
 
-**Lỗi:** 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý, hoặc chủ đơn đã có sạp trong chợ này kể cả khi hai request chạy đồng thời).
+**Lỗi:** 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý, chủ đơn đã giữ đủ 2 sạp trong chợ kể cả khi hai request chạy đồng thời, vị trí sạp không còn trống, hoặc `uq_owner_slot`/trigger từ chối).
 
 ### PATCH /api/stall-applications/:id/reject
-Admin từ chối đơn đang chờ xử lý.
+Admin từ chối đơn đang chờ xử lý. Chỉ cập nhật `stall_applications.status = 'rejected'` (không xóa/sửa sạp đã duyệt của tiểu thương), nhờ đó **giải phóng 1 lượt đăng ký** trong chợ đó.
 
 **Request Body:** `{ "reason": "Không đúng quy định" }`
 
 **Response (200):** `{ "data": { "id": "uuid", "status": "rejected", "admin_note": "Không đúng quy định", "reviewed_at": "..." } }`
+
+**Lỗi:** 400 (thiếu `reason`), 401 (thiếu/sai JWT), 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý).
 
 ---
 
@@ -731,6 +744,44 @@ Khách hàng xem chi tiết một đơn hàng của chính mình (bao gồm danh
 - **Response (200):** `{ "data": { "...": "...", "items": [...], "status_history": [...] } }`
 - **Mã lỗi HTTP:** `400` (ID không đúng định dạng UUID), `401` (thiếu/sai JWT), `403` (không phải `customer` hoặc đơn hàng thuộc khách hàng khác), `404` (không tìm thấy đơn hàng), `500`.
 
+### PATCH /api/orders/:id/assign
+Admin gán hoặc đổi shopper phân công cho đơn hàng. **Chốt chặn bắt buộc ở phía server** (không chỉ dựa vào danh sách mà admin app lọc): trong transaction có `SELECT ... FOR UPDATE` dòng đơn, kiểm tra shopper có `role = 'shopper'`, `status = 'active'` và `shopper.market_id = order.market_id`; đồng thời từ chối phân công lại khi đơn đã `delivered`, `completed` hoặc `cancelled`.
+- **Quyền:** `admin` (`active`)
+- **Request Body:** `{ "shopperId": "uuid" }` (chấp nhận `shopper_id`, không nhận thêm trường khác)
+- **Response (200):** `{ "data": { "id": "uuid", "shopper_id": "uuid", "assigned_by": "uuid", "status": "...", "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (ID đơn hoặc `shopperId` sai định dạng/thừa trường), `401` (thiếu/sai JWT), `403` (không phải `admin` hoặc tài khoản admin bị khóa), `404` (không tìm thấy đơn), `409` (shopper không đúng role `shopper`, không `active`, thuộc chợ khác với đơn hàng, hoặc đơn đã kết thúc), `500`.
+
+---
+
+## 8. SHOPPERS – Danh sách shopper theo chợ (Admin)
+
+### GET /api/shoppers?market_id={marketId}
+Ứng dụng admin lấy danh sách người đi chợ hộ đang hoạt động của **một chợ cụ thể** để phân công đơn hàng.
+- **Quyền:** `admin` (`active`). Tài khoản `customer`, `merchant`, `shopper` hoặc admin bị khóa đều bị từ chối `403`.
+- **Query Parameters:**
+  - `market_id` (**bắt buộc**, UUID hợp lệ của chợ); chấp nhận `marketId` nếu không xung đột với `market_id`.
+- **Điều kiện SQL (parameterized):** `role = 'shopper' AND status = 'active' AND market_id = $1 ORDER BY full_name ASC, id ASC`. Chỉ trả `id`, `full_name`, `phone`; **không trả** `password_hash`, email, trạng thái hay thông tin nhạy cảm khác.
+- **Response (200):**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "full_name": "Nguyễn Văn A",
+      "phone": "0901000001"
+    }
+  ]
+}
+```
+- Không có shopper phù hợp vẫn trả `200` với `"data": []`.
+- **Mã lỗi HTTP:** `400` (thiếu `market_id`, sai định dạng UUID hoặc `market_id`/`marketId` xung đột), `401` (thiếu/sai JWT), `403` (không phải admin đang hoạt động), `500`.
+- **Ví dụ gọi API:**
+```bash
+curl -X GET "http://localhost:3000/api/shoppers?market_id=11111111-1111-4111-8111-111111111111" \
+  -H "Authorization: Bearer <ADMIN_JWT>"
+```
+
 ---
 
 ## Quy tắc chung
@@ -752,4 +803,4 @@ Khách hàng xem chi tiết một đơn hàng của chính mình (bao gồm danh
 Email khi đăng nhập được so sánh **chính xác** với giá trị đã lưu (`User@gmail.com` khác `user@gmail.com`). Hệ thống chỉ cắt khoảng trắng thừa ở đầu/cuối, không đổi chữ hoa/thường khi đăng ký hoặc đăng nhập. Lưu ý: unique index hiện tại của database chuẩn hóa chữ thường, nên không thể tồn tại hai tài khoản chỉ khác nhau về chữ hoa/thường (đăng ký trùng sẽ trả `409`).
 
 ### Chạy kiểm thử
-`npm test` (Node.js 20). Các test cần database PostgreSQL **cục bộ** đã nạp `database/schema.sql`; đặt `TEST_DATABASE_URL` (host cục bộ, tên database chứa `test`, ví dụ `postgresql://user:pass@127.0.0.1:5432/choapp_test?sslmode=disable`). Test từ chối chạy nếu URL trỏ ra ngoài (ví dụ Supabase) vì có xóa dữ liệu. Không đặt biến này thì chỉ chạy các test không cần database.
+`npm test` (Node.js 20). Các test cần database PostgreSQL **cục bộ** đã nạp `database/schema.sql`; đặt `TEST_DATABASE_URL` (host cục bộ, tên database chứa `test`, ví dụ `postgresql://user:pass@127.0.0.1:5432/choapp_test?sslmode=disable`). Test từ chối chạy nếu URL trỏ ra ngoài (ví dụ Supabase) vì có xóa dữ liệu. Không đặt biến này thì chỉ chạy các test không cần database (bao gồm `tests/stall-application-two-stalls.test.js` và `tests/shopper-api.test.js` dùng repository mô phỏng).
