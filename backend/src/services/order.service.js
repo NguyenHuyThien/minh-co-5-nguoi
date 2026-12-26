@@ -5,6 +5,7 @@ const authRepository = require('../repositories/auth.repository');
 const orderRepository = require('../repositories/order.repository');
 const shopperRepository = require('../repositories/shopper.repository');
 const { USER_ROLES } = require('../constants/roles');
+const { NON_ASSIGNABLE_ORDER_STATUSES } = require('../constants/order-statuses');
 const { parsePositiveQuantity } = require('../validators/order.validator');
 
 const MAX_MONEY_CENTS = 999999999999n;
@@ -397,7 +398,7 @@ async function assignShopper(adminId, orderId, shopperId) {
       throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
     }
 
-    if (['completed', 'delivered', 'cancelled'].includes(order.status)) {
+    if (NON_ASSIGNABLE_ORDER_STATUSES.includes(order.status)) {
       throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
     }
 

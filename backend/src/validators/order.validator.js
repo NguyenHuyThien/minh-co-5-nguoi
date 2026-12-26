@@ -1,18 +1,12 @@
 // order.validator.js
 // Validator kiểm tra dữ liệu đầu vào cho API đặt hàng và xem đơn hàng của khách hàng
 
+const { ORDER_STATUSES } = require('../constants/order-statuses');
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
 
-const ALLOWED_ORDER_STATUSES = [
-  'pending',
-  'confirmed',
-  'preparing',
-  'ready',
-  'delivering',
-  'completed',
-  'cancelled',
-];
+const ALLOWED_ORDER_STATUSES = ORDER_STATUSES;
 
 const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded'];
 

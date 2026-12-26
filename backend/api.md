@@ -713,7 +713,7 @@ Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một ch
 ### GET /api/orders/mine
 Khách hàng xem danh sách đơn hàng của chính mình.
 - **Quyền:** `customer` (`active`)
-- **Query Parameters:** `status` (`pending|confirmed|preparing|ready|delivering|completed|cancelled`), `paymentStatus` (`pending|paid|failed|refunded`), `marketId` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+- **Query Parameters:** `status` (`pending|confirmed|preparing|ready|shopping|delivering|delivered|completed|cancelled`), `paymentStatus` (`pending|paid|failed|refunded`), `marketId` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
 - **Response (200):**
 ```json
 {
@@ -781,6 +781,184 @@ Admin gán hoặc đổi shopper phân công cho đơn hàng. **Chốt chặn b�
 curl -X GET "http://localhost:3000/api/shoppers?market_id=11111111-1111-4111-8111-111111111111" \
   -H "Authorization: Bearer <ADMIN_JWT>"
 ```
+
+---
+
+## 9. ADMIN STATISTICS – Thống kê quản trị (Admin)
+
+Tất cả endpoint bên dưới **chỉ dành cho tài khoản `admin` đang `active`**. Người dùng chưa đăng nhập bị trả `401`; tài khoản `customer`, `merchant`, `shopper` hoặc `admin` bị khóa bị trả `403`.
+
+- **Múi giờ thống nhất:** `Asia/Ho_Chi_Minh` (`UTC+7`, offset `+07:00`). Mọi bộ lọc ngày/tháng/năm/khoảng ngày được quy đổi sang khoảng nửa mở `[start, end)` theo `UTC+7`.
+- **Nguồn thời gian:**
+  - **Doanh thu:** chỉ tính đơn hàng có `orders.status = 'completed'` **và có bản ghi lịch sử `new_status = 'completed'` trong `order_status_history`** (kể cả khi không lọc thời gian). Không tính `delivered`, `cancelled` hoặc các trạng thái đang xử lý. Doanh thu tính bằng `SUM(orders.total_amount)` (mỗi đơn tối đa 1 lần bằng `MAX(h.created_at)`) và lọc theo `order_status_history.created_at`, **không dùng `orders.created_at`**. Đơn `completed` thiếu lịch sử được báo riêng qua `missing_completed_at_count`.
+  - **Đơn hàng & tỷ lệ hủy:** lọc theo `orders.created_at`. `cancellation_rate = (cancelled_orders / total_orders) * 100` (trả `0` nếu `total_orders = 0`).
+  - **Sạp hoạt động:** chỉ tính `stalls.status = 'approved'` thuộc chợ `markets.status = 'active'`; thống kê riêng theo từng chợ và tổng toàn hệ thống.
+
+### Query parameters thời gian (áp dụng cho `/overview`, `/revenue`, `/orders/status`)
+- `market_id` (tùy chọn, UUID; chấp nhận `marketId` nếu không xung đột với `market_id`).
+- `period` (tùy chọn: `day | month | year | range`; nếu bỏ trống server tự suy ra từ tham số được truyền).
+- `date` (`YYYY-MM-DD`, dùng cho `period=day`).
+- `month` (`YYYY-MM`, hoặc số `1..12` đi kèm `year`, dùng cho `period=month`).
+- `year` (`YYYY`, dùng cho `period=year`).
+- `from`, `to` (`YYYY-MM-DD`, lọc khoảng ngày bao gồm cả ngày đầu và ngày cuối, dùng cho `period=range`).
+- `group_by` (chỉ `/revenue`, tùy chọn: `day | month | year`; chấp nhận `groupBy` nếu không xung đột; mặc định `month` khi `period=year|all`, ngược lại `day`).
+
+### GET /api/admin/statistics/overview
+Lấy thống kê tổng quan gồm doanh thu, tổng đơn, đơn hủy, tỷ lệ hủy và số sạp hoạt động.
+- **Quyền:** `admin` (`active`)
+- **Response (200):**
+```json
+{
+  "success": true,
+  "data": {
+    "filters": {
+      "period": "day",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "offset": "+07:00",
+      "market_id": null,
+      "date": "2026-12-25",
+      "month": null,
+      "year": null,
+      "from": null,
+      "to": null,
+      "start": "2026-12-25T00:00:00+07:00",
+      "end": "2026-12-26T00:00:00+07:00"
+    },
+    "revenue": {
+      "total_revenue": 280000,
+      "subtotal_revenue": 250000,
+      "delivery_fee_total": 30000,
+      "completed_orders": 2,
+      "missing_completed_at_count": 0,
+      "time_field": "order_status_history.created_at (new_status = completed)"
+    },
+    "orders": {
+      "total_orders": 5,
+      "cancelled_orders": 1,
+      "cancellation_rate": 20,
+      "time_field": "orders.created_at"
+    },
+    "active_stalls": {
+      "total_active_stalls": 3,
+      "markets": [
+        { "market_id": "uuid", "market_name": "Chợ Bến Thành", "active_stall_count": 2 },
+        { "market_id": "uuid", "market_name": "Chợ Bình Tây", "active_stall_count": 1 }
+      ]
+    }
+  }
+}
+```
+
+### GET /api/admin/statistics/revenue
+Lấy tổng doanh thu và chuỗi doanh thu theo ngày/tháng/năm.
+- **Quyền:** `admin` (`active`)
+- **Response (200):**
+```json
+{
+  "success": true,
+  "data": {
+    "filters": {
+      "period": "range",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "offset": "+07:00",
+      "market_id": null,
+      "date": null,
+      "month": null,
+      "year": null,
+      "from": "2026-12-25",
+      "to": "2027-01-01",
+      "start": "2026-12-25T00:00:00+07:00",
+      "end": "2027-01-02T00:00:00+07:00",
+      "group_by": "day"
+    },
+    "summary": {
+      "total_revenue": 395000,
+      "subtotal_revenue": 350000,
+      "delivery_fee_total": 45000,
+      "completed_orders": 3,
+      "missing_completed_at_count": 0,
+      "time_field": "order_status_history.created_at (new_status = completed)"
+    },
+    "series": [
+      { "period": "2026-12-25", "total_revenue": 280000, "subtotal_revenue": 250000, "delivery_fee_total": 30000, "completed_orders": 2 },
+      { "period": "2027-01-01", "total_revenue": 115000, "subtotal_revenue": 100000, "delivery_fee_total": 15000, "completed_orders": 1 }
+    ]
+  }
+}
+```
+
+### GET /api/admin/statistics/active-stalls
+Thống kê số lượng sạp đang hoạt động (`approved`) riêng theo từng chợ đang hoạt động (`active`) và tổng toàn hệ thống.
+- **Quyền:** `admin` (`active`)
+- **Query Parameters:** `market_id` (tùy chọn, UUID; chấp nhận `marketId`). Chợ `inactive` hoặc sạp `pending`/`locked`/`rejected` không được tính.
+- **Response (200):**
+```json
+{
+  "success": true,
+  "data": {
+    "market_id": null,
+    "total_active_stalls": 3,
+    "markets": [
+      { "market_id": "uuid", "market_name": "Chợ Bến Thành", "active_stall_count": 2 },
+      { "market_id": "uuid", "market_name": "Chợ Bình Tây", "active_stall_count": 1 },
+      { "market_id": "uuid", "market_name": "Chợ Mới", "active_stall_count": 0 }
+    ]
+  }
+}
+```
+
+### GET /api/admin/statistics/orders/status
+Thống kê tình trạng đơn hàng theo đầy đủ 9 trạng thái (giữ riêng `delivered` và `completed`, lọc theo `created_at`).
+- **Quyền:** `admin` (`active`)
+- **Response (200):**
+```json
+{
+  "success": true,
+  "data": {
+    "filters": {
+      "period": "day",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "offset": "+07:00",
+      "market_id": null,
+      "date": "2026-12-25",
+      "month": null,
+      "year": null,
+      "from": null,
+      "to": null,
+      "start": "2026-12-25T00:00:00+07:00",
+      "end": "2026-12-26T00:00:00+07:00"
+    },
+    "time_field": "orders.created_at",
+    "total_orders": 6,
+    "cancelled_orders": 1,
+    "cancellation_rate": 16.67,
+    "by_status": {
+      "pending": 1,
+      "confirmed": 0,
+      "preparing": 0,
+      "ready": 0,
+      "shopping": 0,
+      "delivering": 0,
+      "delivered": 1,
+      "completed": 3,
+      "cancelled": 1
+    },
+    "statuses": [
+      { "status": "pending", "count": 1 },
+      { "status": "confirmed", "count": 0 },
+      { "status": "preparing", "count": 0 },
+      { "status": "ready", "count": 0 },
+      { "status": "shopping", "count": 0 },
+      { "status": "delivering", "count": 0 },
+      { "status": "delivered", "count": 1 },
+      { "status": "completed", "count": 3 },
+      { "status": "cancelled", "count": 1 }
+    ]
+  }
+}
+```
+
+- **Mã lỗi HTTP chung:** `400` (tham số ngày/tháng/năm không hợp lệ, `from > to`, trộn lẫn bộ lọc xung đột, `market_id`/`group_by`/`period` sai định dạng), `401` (thiếu/sai JWT), `403` (không phải admin đang hoạt động), `500` (lỗi hệ thống).
 
 ---
 

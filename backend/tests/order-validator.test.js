@@ -17,6 +17,10 @@ const {
   parseMoneyToCents,
   formatCentsToDecimal,
 } = require('../src/services/order.service');
+const {
+  ORDER_STATUSES,
+  canTransitionOrderStatus,
+} = require('../src/constants/order-statuses');
 
 const VALID_MARKET_ID = '11111111-1111-4111-8111-111111111111';
 const VALID_PRODUCT_ID = '22222222-2222-4222-8222-222222222222';
@@ -142,6 +146,15 @@ describe('Order validator & tính toán tiền tệ (không cần DB)', () => {
       null
     );
 
+    for (const validStatus of ['delivered', 'completed', 'shopping']) {
+      assert.equal(
+        await runMiddleware(validateMyOrdersQuery, {
+          query: { status: validStatus },
+        }),
+        null
+      );
+    }
+
     const badStatus = await runMiddleware(validateMyOrdersQuery, {
       query: { status: 'CHO_NGUOI_DI_CHO' },
     });
@@ -158,5 +171,19 @@ describe('Order validator & tính toán tiền tệ (không cần DB)', () => {
     assert.equal(unitCents, 1999n);
     assert.equal(formatCentsToDecimal(unitCents * 3n), '59.97');
     assert.equal(formatCentsToDecimal(parseMoneyToCents('15000') * 2n), '30000.00');
+  });
+
+  it('giữ delivered và completed riêng biệt và chặn đơn completed/cancelled quay lại xử lý', () => {
+    assert.equal(ORDER_STATUSES.includes('delivered'), true);
+    assert.equal(ORDER_STATUSES.includes('completed'), true);
+    assert.equal(canTransitionOrderStatus('delivering', 'delivered'), true);
+    assert.equal(canTransitionOrderStatus('delivered', 'completed'), true);
+    assert.equal(canTransitionOrderStatus('delivering', 'completed'), false);
+    assert.equal(canTransitionOrderStatus('delivered', 'cancelled'), false);
+
+    for (const status of ['pending', 'confirmed', 'preparing', 'ready', 'shopping', 'delivering', 'delivered']) {
+      assert.equal(canTransitionOrderStatus('completed', status), false);
+      assert.equal(canTransitionOrderStatus('cancelled', status), false);
+    }
   });
 });
