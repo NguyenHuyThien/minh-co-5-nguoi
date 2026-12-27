@@ -1,5 +1,5 @@
 // market.routes.js
-// Express router for market endpoints
+// Router xử lý các endpoint chợ
 
 const express = require('express');
 const { getMarkets, getMarketById } = require('../controllers/market.controller');

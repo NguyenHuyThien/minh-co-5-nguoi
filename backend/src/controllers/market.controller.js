@@ -1,8 +1,7 @@
 // market.controller.js
-// Controller layer for markets – receives request, calls service, returns response
+// Tầng controller cho chợ – Nhận request, gọi service và trả response
 
 const marketService = require('../services/market.service');
-
 // Xử lý request lấy danh sách chợ
 async function getMarkets(req, res, next) {
   try {
@@ -13,8 +12,7 @@ async function getMarkets(req, res, next) {
     next(err);
   }
 }
-
-// Xử lý request lấy chi tiết một chợ
+// Lấy chi tiết chợ theo ID
 async function getMarketById(req, res, next) {
   try {
     const market = await marketService.getMarketById(req.params.id);

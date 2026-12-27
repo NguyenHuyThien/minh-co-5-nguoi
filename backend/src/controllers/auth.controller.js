@@ -1,10 +1,9 @@
 // auth.controller.js
-// Controller layer for authentication
-// Receives request, calls service, returns response
+// Tầng controller cho xác thực
+// Nhận request, gọi service và trả response
 
 const authService = require('../services/auth.service');
-
-// Register new user
+// Đăng ký tài khoản người dùng mới
 async function register(req, res, next) {
   try {
     const result = await authService.register(req.body);
@@ -13,8 +12,7 @@ async function register(req, res, next) {
     next(err);
   }
 }
-
-// Login user
+// Xác thực thông tin đăng nhập và cấp JWT
 async function login(req, res, next) {
   try {
     const { token, user } = await authService.login(req.body);
@@ -23,8 +21,7 @@ async function login(req, res, next) {
     next(err);
   }
 }
-
-// Get current user
+// Lấy thông tin người dùng hiện tại
 async function me(req, res, next) {
   try {
     const user = await authService.getUserById(req.user.id);

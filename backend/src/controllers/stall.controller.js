@@ -1,8 +1,7 @@
 // stall.controller.js
-// Controller layer for stalls – receives request, calls service, returns response
+// Tầng controller cho sạp – Nhận request, gọi service và trả response
 
 const stallService = require('../services/stall.service');
-
 // Xử lý request lấy danh sách sạp
 async function getStalls(req, res, next) {
   try {
@@ -13,8 +12,7 @@ async function getStalls(req, res, next) {
     next(err);
   }
 }
-
-// Xử lý request lấy chi tiết một sạp
+// Lấy chi tiết sạp theo ID
 async function getStallById(req, res, next) {
   try {
     const stall = await stallService.getStallById(req.params.id);
@@ -24,11 +22,14 @@ async function getStallById(req, res, next) {
   }
 }
 
-async function updateStatus(req, res, next) {
+// Admin khóa hoặc mở khóa sạp
+async function updateStallStatus(req, res, next) {
   try {
-    const data = await stallService.updateStatus(req.params.id, req.body);
-    res.json({ data });
-  } catch (err) { next(err); }
+    const stall = await stallService.updateStallStatus(req.user, req.params.id, req.body.status);
+    res.json({ message: 'Stall status updated successfully', data: stall });
+  } catch (err) {
+    next(err);
+  }
 }
 
-module.exports = { getStalls, getStallById, updateStatus };
+module.exports = { getStalls, getStallById, updateStallStatus };

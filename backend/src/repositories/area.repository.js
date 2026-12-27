@@ -1,20 +1,14 @@
 // area.repository.js
-// Repository layer for market_areas – PostgreSQL queries via pg pool
+// Tầng repository cho bảng market_areas – PostgreSQL queries via pg pool
 
 const { pool } = require('../config/database');
-
-/**
- * Get all areas belonging to a specific market.
- */
+// Tìm các khu vực thuộc chợ theo market_id
 async function findByMarketId(marketId) {
   const query = 'SELECT * FROM market_areas WHERE market_id = $1 ORDER BY created_at DESC';
   const { rows } = await pool.query(query, [marketId]);
   return rows;
 }
-
-/**
- * Get a single area by ID.
- */
+// Tìm bản ghi theo ID
 async function findById(id) {
   const query = 'SELECT * FROM market_areas WHERE id = $1';
   const { rows } = await pool.query(query, [id]);

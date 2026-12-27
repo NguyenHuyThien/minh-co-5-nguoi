@@ -1,10 +1,9 @@
 // area.service.js
-// Service layer for area business logic
+// Tầng service chứa nghiệp vụ khu vực
 
 const areaRepository = require('../repositories/area.repository');
 const marketRepository = require('../repositories/market.repository');
-
-// Lấy danh sách khu vực theo marketId, kiểm tra chợ tồn tại trước
+// Lấy danh sách khu vực thuộc chợ
 async function getAreasByMarketId(marketId) {
   // Verify market exists
   const market = await marketRepository.findById(marketId);
@@ -16,8 +15,7 @@ async function getAreasByMarketId(marketId) {
 
   return await areaRepository.findByMarketId(marketId);
 }
-
-// Lấy chi tiết khu vực theo ID, trả lỗi 404 nếu không tìm thấy
+// Lấy chi tiết khu vực theo ID
 async function getAreaById(id) {
   const area = await areaRepository.findById(id);
   if (!area) {

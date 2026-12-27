@@ -1,6 +1,7 @@
 
 const express = require("express");
 
+// Thực hiện hàm null trong market.routes.js
 module.exports = (pool) => {
   const router = express.Router();
 

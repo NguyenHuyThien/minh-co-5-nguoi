@@ -1,11 +1,8 @@
 // stall.repository.js
-// Repository layer for stalls – PostgreSQL queries via pg pool
+// Tầng repository cho bảng stalls – PostgreSQL queries via pg pool
 
 const { pool } = require('../config/database');
-
-/**
- * Get stalls with optional filters: marketId, areaId, status.
- */
+// Truy vấn danh sách bản ghi theo bộ lọc
 async function findAll({ marketId, areaId, status } = {}) {
   let query = `
     SELECT s.*, u.full_name AS owner_name,
@@ -40,10 +37,7 @@ async function findAll({ marketId, areaId, status } = {}) {
   const { rows } = await pool.query(query, params);
   return rows;
 }
-
-/**
- * Get a single stall by ID with owner info.
- */
+// Tìm bản ghi theo ID
 async function findById(id) {
   const query = `
     SELECT s.*, u.full_name AS owner_name,
@@ -56,13 +50,17 @@ async function findById(id) {
   return rows[0] || null;
 }
 
-async function updateStatus(id, status, reason) {
-  const { rows } = await pool.query(
-    'UPDATE stalls SET status = $2, rejection_reason = $3, updated_at = now() WHERE id = $1 RETURNING *',
-    [id, status, reason]
-  );
+// Cập nhật trạng thái sạp có điều kiện trạng thái hiện tại (an toàn khi nhiều request đồng thời)
+async function updateStatusIfCurrent(id, currentStatus, newStatus) {
+  const query = `
+    UPDATE stalls
+    SET status = $3,
+        updated_at = NOW()
+    WHERE id = $1 AND status = $2
+    RETURNING id, status, updated_at
+  `;
+  const { rows } = await pool.query(query, [id, currentStatus, newStatus]);
   return rows[0] || null;
 }
 
-module.exports = { findAll, findById, updateStatus };
-
+module.exports = { findAll, findById, updateStatusIfCurrent };

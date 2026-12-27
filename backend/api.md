@@ -35,8 +35,10 @@ Base URL: `/api`
 }
 ```
 
+**Lỗi:** `400` (dữ liệu không hợp lệ hoặc role không được đăng ký công khai, ví dụ `admin`), `409` (email hoặc số điện thoại đã tồn tại), `500` (lỗi hệ thống).
+
 ### POST /api/auth/login
-Đăng nhập.
+Đăng nhập. Giới hạn số lần đăng nhập **thất bại** theo IP (mặc định 10 lần / 15 phút, đăng nhập thành công không bị tính). Vượt giới hạn trả `429`.
 
 **Request Body:**
 ```json
@@ -58,6 +60,8 @@ Base URL: `/api`
 }
 ```
 
+**Lỗi:** `400` (dữ liệu không hợp lệ), `401` (sai email hoặc mật khẩu), `403` (tài khoản không hoạt động/bị khóa), `429` (đăng nhập thất bại quá nhiều lần, thử lại sau), `500` (lỗi hệ thống).
+
 ### GET /api/auth/me
 Lấy thông tin người dùng hiện tại. Yêu cầu JWT.
 
@@ -74,6 +78,10 @@ Lấy thông tin người dùng hiện tại. Yêu cầu JWT.
   }
 }
 ```
+
+**Lỗi:** `401` (thiếu/sai/hết hạn token, hoặc tài khoản không còn tồn tại), `403` (tài khoản đang bị khóa), `404` (không tìm thấy người dùng), `500` (lỗi hệ thống).
+
+> **Áp dụng cho mọi API yêu cầu JWT:** ngoài việc xác minh token, hệ thống kiểm tra lại tài khoản trong database ở mỗi request. Tài khoản bị khóa sau khi đăng nhập sẽ nhận `403`, tài khoản đã bị xóa nhận `401`, dù token vẫn còn hạn. Role được lấy từ database tại thời điểm request.
 
 ---
 
@@ -234,12 +242,32 @@ Lấy chi tiết sạp.
 
 **Response (404):** `{ "error": "Stall not found" }`
 
+### PATCH /api/stalls/:id/status
+Admin khóa hoặc mở khóa sạp. Chỉ cho phép `approved` → `locked` (khóa) và `locked` → `approved` (mở khóa). Không áp dụng cho sạp `pending` hoặc `rejected`. Chỉ cập nhật `status` và `updated_at`.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Request Body** (chỉ nhận duy nhất trường `status`, giá trị `locked` hoặc `approved`):
+```json
+{
+  "status": "locked"
+}
+```
+- **Response (200):**
+```json
+{
+  "message": "Stall status updated successfully",
+  "data": { "id": "uuid", "status": "locked", "updated_at": "..." }
+}
+```
+- **Mã lỗi HTTP:** `400` (id không phải UUID, `status` không hợp lệ, thiếu body hoặc gửi thêm trường khác), `401` (thiếu/sai JWT), `403` (không phải admin hoặc tài khoản bị khóa), `404` (không tìm thấy sạp), `409` (sạp đang `pending`/`rejected`, đã ở trạng thái đích, hoặc vừa bị request khác đổi trạng thái), `500` (lỗi hệ thống).
+
 ---
 
 ## 5. PRODUCTS – Sản phẩm
 
 ### GET /api/products
-Lấy danh sách sản phẩm (chỉ sản phẩm có status `approved`). Hỗ trợ lọc, tìm kiếm, phân trang.
+Lấy danh sách sản phẩm công khai. Chỉ trả sản phẩm thỏa **cả ba** điều kiện: sản phẩm `approved`, sạp chứa nó `approved`, và chợ chứa sạp `active`. Sản phẩm của sạp `locked`/`pending`/`rejected` hoặc của chợ `inactive` không xuất hiện. Danh sách, tổng số (`pagination.total`), tìm kiếm và phân trang đều dùng cùng điều kiện lọc ở tầng truy vấn database. Hỗ trợ lọc, tìm kiếm, phân trang.
 
 **Query Parameters:**
 | Param | Type | Mô tả |
@@ -288,7 +316,7 @@ Lấy danh sách sản phẩm (chỉ sản phẩm có status `approved`). Hỗ t
 - `{ "error": "limit must be an integer between 1 and 100" }` – limit ngoài phạm vi
 
 ### GET /api/products/:id
-Lấy chi tiết một sản phẩm.
+Lấy chi tiết một sản phẩm công khai. Áp dụng cùng điều kiện hiển thị như danh sách: sản phẩm không đủ điều kiện (chưa duyệt, ẩn, bị từ chối, sạp bị khóa/chưa duyệt, chợ không hoạt động) trả `404`.
 
 **Response (200):**
 ```json
@@ -313,11 +341,446 @@ Lấy chi tiết một sản phẩm.
 **Response (404):** `{ "error": "Product not found" }`
 
 ### PUT /api/products/:id/image
-Upload ảnh sản phẩm (đã triển khai trước đó).
+Upload ảnh sản phẩm lên Supabase Storage.
 
 - **Headers:** `Authorization: Bearer <jwt>`, `Content-Type: image/jpeg | image/png | image/webp`
 - **Body:** dữ liệu ảnh binary (tối đa 5 MB)
-- **Quyền:** admin hoặc chủ sạp sở hữu sản phẩm
+- **Quyền:** `admin` hoặc `merchant` đang `active` sở hữu sạp chứa sản phẩm (`users.id → stalls.owner_id → products.stall_id`)
+- **Response (200):**
+```json
+{
+  "message": "Tải ảnh sản phẩm thành công",
+  "product_id": "uuid",
+  "image_url": "https://..."
+}
+```
+- **Mã lỗi HTTP:** `400` (ID hoặc chữ ký ảnh không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải admin hoặc không sở hữu sản phẩm, hoặc tài khoản bị khóa), `404` (không tìm thấy sản phẩm), `415` (sai Content-Type), `502` (lỗi Storage).
+
+### POST /api/products
+Tiểu thương thêm sản phẩm mới vào sạp đã được duyệt (`approved`) và thuộc chợ đang hoạt động (`active`) do mình sở hữu. Trạng thái mặc định khi tạo là `pending`.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu `stallId`)
+- **Request Body:**
+```json
+{
+  "stallId": "uuid",
+  "name": "Rau muống",
+  "description": "Rau muống tươi",
+  "price": 15000,
+  "unit": "bó",
+  "stockQuantity": 50
+}
+```
+- **Lưu ý:** Không chấp nhận `owner_id`, `status`, `id`, `created_at`, `updated_at`, `is_in_stock`, `image_url` từ client.
+- **Response (201):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "stall_id": "uuid",
+    "name": "Rau muống",
+    "description": "Rau muống tươi",
+    "price": "15000.00",
+    "unit": "bó",
+    "image_url": null,
+    "stock_quantity": 50,
+    "is_in_stock": true,
+    "status": "pending",
+    "stall_name": "Sạp rau xanh",
+    "stall_code": "A01",
+    "stall_status": "approved",
+    "market_id": "uuid",
+    "market_name": "Chợ Bến Thành",
+    "market_status": "active",
+    "area_id": "uuid",
+    "area_name": "Khu rau củ",
+    "created_at": "...",
+    "updated_at": "..."
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (dữ liệu không hợp lệ hoặc gửi trường hệ thống/định danh), `401` (thiếu/sai JWT), `403` (không phải merchant, tài khoản khóa, không sở hữu sạp, sạp chưa duyệt hoặc chợ ngừng hoạt động), `404` (không tìm thấy sạp), `500` (lỗi hệ thống).
+
+### GET /api/products/mine
+Tiểu thương xem danh sách sản phẩm thuộc tất cả các sạp do mình sở hữu.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`)
+- **Query Parameters:**
+| Param | Type | Mô tả |
+|---|---|---|
+| stallId | UUID | Lọc theo một sạp cụ thể thuộc sở hữu |
+| status | string | Lọc theo trạng thái: `pending`, `approved`, `hidden`, `rejected` |
+| search | string | Tìm kiếm theo tên sản phẩm (ILIKE) |
+| page | integer | Trang (mặc định: 1) |
+| limit | integer | Số bản ghi mỗi trang (mặc định: 20, tối đa: 100) |
+- **Response (200):**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "stall_id": "uuid",
+      "name": "Rau muống",
+      "price": "15000.00",
+      "unit": "bó",
+      "stock_quantity": 50,
+      "is_in_stock": true,
+      "status": "pending",
+      "stall_name": "Sạp rau xanh",
+      "stall_code": "A01",
+      "stall_status": "approved",
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "area_id": "uuid",
+      "area_name": "Khu rau củ"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (query tham số không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc tài khoản bị khóa), `500` (lỗi hệ thống).
+
+### GET /api/products/mine/:id
+Tiểu thương xem chi tiết một sản phẩm thuộc sạp mình sở hữu.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Response (200):** `{ "data": { "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (ID không đúng định dạng UUID), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc sản phẩm thuộc merchant khác), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
+
+### PATCH /api/products/:id
+Tiểu thương cập nhật thông tin cơ bản và tồn kho cho sản phẩm thuộc sạp mình sở hữu. Trigger database tự động đồng bộ `is_in_stock` theo `stock_quantity`.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Request Body (ít nhất 1 trường):**
+```json
+{
+  "name": "Rau muống sạch",
+  "description": "Rau muống hữu cơ",
+  "unit": "bó",
+  "stock_quantity": 30
+}
+```
+- **Lưu ý:** Có thể dùng `stockQuantity` hoặc `stock_quantity`. Không cho cập nhật `price`, `stall_id`, `status` hoặc các trường hệ thống tại endpoint này.
+- **Response (200):** `{ "data": { "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (dữ liệu không hợp lệ hoặc gửi `price`/`stall_id`/`status`/trường hệ thống), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc không sở hữu sản phẩm), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
+
+### PATCH /api/products/:id/price
+Tiểu thương cập nhật giá sản phẩm trong transaction. Trigger database (`trg_record_product_price_change`) tự động ghi `price_history` khi giá thay đổi; backend không insert thủ công.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Request Body:**
+```json
+{
+  "price": 20000
+}
+```
+- **Response (200):** `{ "data": { "id": "uuid", "price": "20000.00", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (giá âm hoặc không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc không sở hữu sản phẩm), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
+
+### PATCH /api/products/:id/status
+Tiểu thương cập nhật trạng thái sản phẩm hợp lệ (hiện cho phép chuyển `approved` → `hidden`). Chặn tự duyệt (`pending`/`rejected` → `approved`) và chặn tự từ chối (`rejected`). Chưa mở chuyển đổi `hidden` → `approved`/`pending` do chưa chốt quy tắc hiển thị lại.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
+- **Request Body:**
+```json
+{
+  "status": "hidden"
+}
+```
+- **Response (200):** `{ "data": { "id": "uuid", "status": "hidden", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (trạng thái không thuộc enum hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant, không sở hữu sản phẩm, hoặc cố tự chuyển sang `approved`/`rejected`), `404` (không tìm thấy sản phẩm), `409` (chuyển đổi trạng thái không hợp lệ hoặc chưa được xác nhận nghiệp vụ), `500` (lỗi hệ thống).
+
+### GET /api/products/admin
+Admin xem danh sách sản phẩm ở **mọi trạng thái** (không lọc `status` thì trả tất cả). Dùng `status=pending` để xem hàng chờ duyệt.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Query:** `status` (`pending|approved|hidden|rejected`), `stallId`, `marketId`, `areaId` (UUID), `search`, `page`, `limit` (1–100)
+- **Response (200):**
+```json
+{
+  "data": [{ "id": "uuid", "name": "Cà chua", "status": "pending", "stall_id": "uuid", "stall_name": "...", "stall_owner_id": "uuid", "market_name": "...", "area_name": "...", "...": "..." }],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+- **Mã lỗi HTTP:** `400` (query không hợp lệ), `401`, `403` (không phải admin), `500`.
+
+### GET /api/products/admin/:id
+Admin xem chi tiết một sản phẩm ở mọi trạng thái.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Response (200):** `{ "data": { "id": "uuid", "status": "pending", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (id không phải UUID), `401`, `403` (không phải admin), `404` (không tìm thấy sản phẩm), `500`.
+
+### PATCH /api/products/:id/approve
+Admin duyệt sản phẩm: `pending` → `approved`. Chỉ duyệt khi sạp chứa sản phẩm đang `approved` **và** chợ đang `active`. Thực hiện trong transaction: khóa lần lượt chợ (`FOR SHARE`) → sạp (`FOR UPDATE`) → sản phẩm (`FOR UPDATE`), rồi mới kiểm tra lại trạng thái, nên Admin khác khóa sạp hoặc đổi trạng thái chợ cùng lúc sẽ khiến request này chờ rồi trả `409`, không duyệt nhầm. Khóa luôn theo thứ tự này để tránh deadlock.
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin` (tiểu thương và khách hàng không được dùng)
+- **Request Body:** rỗng (không gửi hoặc `{}`)
+- **Response (200):** `{ "message": "Product approved successfully", "data": { "id": "uuid", "status": "approved", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400` (id không phải UUID hoặc body không rỗng), `401`, `403` (không phải admin), `404` (không tìm thấy sản phẩm), `409` (sản phẩm không ở trạng thái `pending`, sạp không ở trạng thái `approved`, hoặc chợ không `active`; trạng thái sản phẩm không bị thay đổi), `500`.
+
+### PATCH /api/products/:id/reject
+Admin từ chối sản phẩm: `pending` → `rejected`. Bảng `products` hiện **chưa có cột lưu lý do từ chối**, nên API không nhận `reason` (gửi sẽ trả `400`).
+
+- **Headers:** `Authorization: Bearer <jwt>`
+- **Quyền:** `admin`
+- **Request Body:** rỗng (không gửi hoặc `{}`)
+- **Response (200):** `{ "message": "Product rejected successfully", "data": { "id": "uuid", "status": "rejected", "updated_at": "...", "...": "..." } }`
+- **Mã lỗi HTTP:** `400`, `401`, `403` (không phải admin), `404`, `409` (sản phẩm không ở trạng thái `pending`), `500`.
+
+---
+
+## 6. STALL APPLICATIONS – Đăng ký và xét duyệt mở sạp
+
+Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
+
+**Quy tắc số lượt mở sạp (đồng bộ `database/schema.sql`):**
+- Mỗi tiểu thương được sở hữu **tối đa 2 sạp trong cùng một chợ**, nhưng có thể có sạp ở nhiều chợ khác nhau.
+- Sạp có `status` là `pending`, `approved` hoặc `locked` đều **tính vào giới hạn**; sạp `rejected` **không tính**.
+- Một yêu cầu đang chờ duyệt (`stall_applications.status = 'pending'`) **giữ 1 lượt**, không cho gửi thêm yêu cầu mới trong cùng chợ vượt số lượt còn lại; khi yêu cầu bị từ chối thì lượt đó được **giải phóng**.
+- Không tính trùng yêu cầu đăng ký và sạp tương ứng (`stall_id`): đếm số sạp thực tế trong bảng `stalls`, kết hợp kiểm tra đơn `pending` để chốt lượt chờ duyệt.
+- Các request gửi đồng thời được tuần tự hóa bằng `SELECT ... FOR UPDATE` trên dòng `users` và bởi database: `uq_one_pending_application`, `uq_pending_position`, `trg_check_stall_application_eligibility`, `trg_owner_slot`/`uq_owner_slot` (tự gán `owner_slot = 1 hoặc 2`), `trg_apply_position`. Backend ánh xạ lỗi trigger/index thành `409` kèm thông báo rõ nghĩa, không tạo sạp trùng hoặc cấp slot không hợp lệ.
+
+### POST /api/stall-applications
+Merchant gửi đơn đăng ký mở sạp. `applicant_id` luôn lấy từ JWT, không lấy từ body. Có thể chọn sẵn một vị trí sạp trống qua `stallId` (hoặc `stall_id`) hoặc để admin cấp sạp mới lúc duyệt.
+
+**Request Body:**
+```json
+{
+  "marketId": "uuid",
+  "areaId": "uuid",
+  "stallId": "uuid",
+  "requestedStallName": "Sạp trái cây tươi",
+  "businessDescription": "Kinh doanh trái cây",
+  "contactPhone": "0900000001"
+}
+```
+Trong đó `stallId` là tùy chọn; nếu có phải là UUID của sạp trống (`owner_id = null`, `status = 'pending'`) thuộc đúng `marketId`, `areaId` và chưa có đơn `pending` khác.
+
+**Response (201):** `{ "data": { "id": "uuid", "status": "pending", "stall_id": "uuid|null", "market_name": "...", "area_name": "..." } }`
+
+**Lỗi:** 400 (validation hoặc `stallId` sai chợ/khu vực), 401 (thiếu/sai JWT), 403 (không phải merchant), 404 (chợ/khu vực/vị trí sạp không tồn tại), 409 (đã giữ đủ 2 sạp trong chợ, đã có đơn `pending` trong chợ, vị trí sạp đã có chủ hoặc đã có đơn `pending` khác, hoặc vi phạm ràng buộc đồng thời của database).
+
+### GET /api/stall-applications/mine
+Merchant xem danh sách đơn của mình. Query: `status`, `marketId`, `areaId`, `page`, `limit`.
+
+**Response (200):**
+```json
+{
+  "data": [{ "id": "uuid", "status": "pending", "market_name": "Chợ Bến Thành" }],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+### GET /api/stall-applications/mine/:id
+Merchant xem chi tiết một đơn của mình. Trả 404 nếu đơn thuộc người khác.
+
+### GET /api/stall-applications
+Admin xem danh sách tất cả đơn. Query: `status=pending|approved|rejected`, `marketId`, `areaId`, `page`, `limit`.
+
+### GET /api/stall-applications/:id
+Admin xem chi tiết một đơn.
+
+### PATCH /api/stall-applications/:id/approve
+Admin duyệt đơn. Trong một transaction: khóa dòng đơn và dòng người nộp đơn (`FOR UPDATE`), kiểm tra `status = 'pending'` và số sạp hiện có của chủ đơn trong chợ (< 2), rồi:
+- Nếu đơn có `stall_id`: chuyển đơn sang `approved` trước để `trg_apply_position` không xử lý trùng, sau đó cập nhật đúng vị trí `stalls` đó thành `approved` với `owner_id = applicant_id`; `trg_owner_slot` tự gán `owner_slot` (1 hoặc 2).
+- Nếu đơn không có `stall_id`: tạo sạp `approved` mới với mã sạp duy nhất trong chợ, `owner_id = applicant_id` (`trg_owner_slot` tự gán `owner_slot`), sau đó cập nhật đơn sang `approved` và `reviewed_at`.
+
+**Request Body:** không bắt buộc.
+
+**Response (200):** `{ "data": { "id": "uuid", "status": "approved", "stall_id": "uuid|null", "reviewed_at": "..." } }`
+
+**Lỗi:** 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý, chủ đơn đã giữ đủ 2 sạp trong chợ kể cả khi hai request chạy đồng thời, vị trí sạp không còn trống, hoặc `uq_owner_slot`/trigger từ chối).
+
+### PATCH /api/stall-applications/:id/reject
+Admin từ chối đơn đang chờ xử lý. Chỉ cập nhật `stall_applications.status = 'rejected'` (không xóa/sửa sạp đã duyệt của tiểu thương), nhờ đó **giải phóng 1 lượt đăng ký** trong chợ đó.
+
+**Request Body:** `{ "reason": "Không đúng quy định" }`
+
+**Response (200):** `{ "data": { "id": "uuid", "status": "rejected", "admin_note": "Không đúng quy định", "reviewed_at": "..." } }`
+
+**Lỗi:** 400 (thiếu `reason`), 401 (thiếu/sai JWT), 403 (không phải admin), 404 (không tìm thấy đơn), 409 (đơn đã xử lý).
+
+---
+
+## 7. ORDERS – Đặt hàng và theo dõi đơn hàng
+
+Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
+
+### GET /api/orders
+Admin xem danh sách tất cả đơn hàng.
+- **Quyền:** `admin` (`active`)
+- **Query Parameters:** `marketId` (hoặc `market_id`), `customerId` (hoặc `customer_id`), `status`, `page` (mặc định `1`), `limit` (mặc định `100`, tối đa `100`)
+- **Response (200):** `{ "data": [...], "pagination": { "page": 1, "limit": 100, "total": ..., "totalPages": ... } }`
+
+### POST /api/orders
+Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một chợ**, nhưng có thể chứa sản phẩm từ **nhiều sạp trong cùng chợ**. Toàn bộ thao tác kiểm tra trạng thái chợ/sạp/sản phẩm, khóa dòng chống đặt vượt tồn kho (`FOR SHARE` chợ/sạp → `FOR UPDATE` sản phẩm), trừ tồn kho, tạo `orders`, `order_items` và ghi `order_status_history` được thực hiện trong **một PostgreSQL transaction**.
+
+- **Quyền:** `customer` (`active`)
+- **Request Body:**
+```json
+{
+  "marketId": "uuid (tùy chọn; nếu gửi sẽ đối chiếu khớp chợ của toàn bộ sản phẩm)",
+  "deliveryAddress": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+  "deliveryNote": "Giao giờ hành chính",
+  "deliverySlot": "2026-12-19T09:00:00.000Z",
+  "items": [
+    {
+      "productId": "uuid",
+      "quantity": 2,
+      "note": "Chọn phần tươi"
+    }
+  ]
+}
+```
+- **Lưu ý bảo mật & nghiệp vụ:**
+  - `customer_id` luôn lấy từ JWT; từ chối (`400`) nếu client gửi `customer_id`, `customerId`, `user_id`, `userId`, `status`, `payment_status`, `subtotal`, `delivery_fee`, `total_amount`, `unit_price`, `price`, `line_total` hoặc các trường hệ thống.
+  - Giá sản phẩm (`unit_price`), tên sản phẩm (`product_name`), đơn vị tính (`unit`) được chụp (snapshot) trực tiếp từ database tại thời điểm đặt hàng.
+  - `subtotal`, `delivery_fee` (tạm theo `DEFAULT 0` của schema do chưa chốt công thức phí giao hàng) và `total_amount` do backend tính toán.
+  - `orders.status` khởi tạo là `pending`; `orders.payment_status` khởi tạo là `pending`.
+- **Response (201):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "market_id": "uuid",
+    "market_name": "Chợ Bến Thành",
+    "market_address": "...",
+    "customer_id": "uuid",
+    "shopper_id": null,
+    "assigned_by": null,
+    "delivery_address": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+    "delivery_note": "Giao giờ hành chính",
+    "delivery_slot": "2026-12-19T09:00:00.000Z",
+    "subtotal": "30000.00",
+    "delivery_fee": "0.00",
+    "total_amount": "30000.00",
+    "payment_status": "pending",
+    "status": "pending",
+    "created_at": "...",
+    "updated_at": "...",
+    "items": [
+      {
+        "id": "uuid",
+        "order_id": "uuid",
+        "market_id": "uuid",
+        "product_id": "uuid",
+        "stall_id": "uuid",
+        "stall_name": "Sạp rau xanh",
+        "stall_code": "B01",
+        "stall_status": "approved",
+        "area_id": "uuid",
+        "area_name": "Khu rau củ",
+        "product_name": "Rau muống",
+        "unit": "bó",
+        "unit_price": "15000.00",
+        "quantity": 2,
+        "note": "Chọn phần tươi",
+        "line_total": "30000.00",
+        "product_image_url": "..."
+      }
+    ],
+    "status_history": [
+      {
+        "id": "uuid",
+        "order_id": "uuid",
+        "old_status": null,
+        "new_status": "pending",
+        "changed_by": "uuid",
+        "note": "Đơn hàng được tạo",
+        "created_at": "..."
+      }
+    ]
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (dữ liệu không hợp lệ, gửi trường bị cấm, hoặc sản phẩm thuộc nhiều chợ khác nhau), `401` (thiếu/sai JWT), `403` (không phải `customer` hoặc tài khoản bị khóa), `404` (không tìm thấy chợ hoặc sản phẩm), `409` (chợ ngừng hoạt động, sạp chưa duyệt/bị khóa, sản phẩm chưa duyệt/ẩn/từ chối, hoặc tồn kho không đủ), `500` (lỗi hệ thống).
+
+### GET /api/orders/mine
+Khách hàng xem danh sách đơn hàng của chính mình.
+- **Quyền:** `customer` (`active`)
+- **Query Parameters:** `status` (`pending|confirmed|preparing|ready|delivering|completed|cancelled`), `paymentStatus` (`pending|paid|failed|refunded`), `marketId` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+- **Response (200):**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "customer_id": "uuid",
+      "delivery_address": "...",
+      "subtotal": "30000.00",
+      "delivery_fee": "0.00",
+      "total_amount": "30000.00",
+      "payment_status": "pending",
+      "status": "pending",
+      "item_count": 1,
+      "created_at": "...",
+      "updated_at": "..."
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+### GET /api/orders/mine/:id
+Khách hàng xem chi tiết một đơn hàng của chính mình (bao gồm danh sách sản phẩm, sạp hàng, số lượng, đơn giá, thành tiền và lịch sử trạng thái).
+- **Quyền:** `customer` (`active`, là chủ đơn hàng)
+- **Response (200):** `{ "data": { "...": "...", "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (ID không đúng định dạng UUID), `401` (thiếu/sai JWT), `403` (không phải `customer` hoặc đơn hàng thuộc khách hàng khác), `404` (không tìm thấy đơn hàng), `500`.
+
+### PATCH /api/orders/:id/assign
+Admin gán hoặc đổi shopper phân công cho đơn hàng. **Chốt chặn bắt buộc ở phía server** (không chỉ dựa vào danh sách mà admin app lọc): trong transaction có `SELECT ... FOR UPDATE` dòng đơn, kiểm tra shopper có `role = 'shopper'`, `status = 'active'` và `shopper.market_id = order.market_id`; đồng thời từ chối phân công lại khi đơn đã `delivered`, `completed` hoặc `cancelled`.
+- **Quyền:** `admin` (`active`)
+- **Request Body:** `{ "shopperId": "uuid" }` (chấp nhận `shopper_id`, không nhận thêm trường khác)
+- **Response (200):** `{ "data": { "id": "uuid", "shopper_id": "uuid", "assigned_by": "uuid", "status": "...", "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (ID đơn hoặc `shopperId` sai định dạng/thừa trường), `401` (thiếu/sai JWT), `403` (không phải `admin` hoặc tài khoản admin bị khóa), `404` (không tìm thấy đơn), `409` (shopper không đúng role `shopper`, không `active`, thuộc chợ khác với đơn hàng, hoặc đơn đã kết thúc), `500`.
+
+---
+
+## 8. SHOPPERS – Danh sách shopper theo chợ (Admin)
+
+### GET /api/shoppers?market_id={marketId}
+Ứng dụng admin lấy danh sách người đi chợ hộ đang hoạt động của **một chợ cụ thể** để phân công đơn hàng.
+- **Quyền:** `admin` (`active`). Tài khoản `customer`, `merchant`, `shopper` hoặc admin bị khóa đều bị từ chối `403`.
+- **Query Parameters:**
+  - `market_id` (**bắt buộc**, UUID hợp lệ của chợ); chấp nhận `marketId` nếu không xung đột với `market_id`.
+- **Điều kiện SQL (parameterized):** `role = 'shopper' AND status = 'active' AND market_id = $1 ORDER BY full_name ASC, id ASC`. Chỉ trả `id`, `full_name`, `phone`; **không trả** `password_hash`, email, trạng thái hay thông tin nhạy cảm khác.
+- **Response (200):**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "e0000000-0000-4000-8000-000000000001",
+      "full_name": "Nguyễn Văn A",
+      "phone": "0901000001"
+    }
+  ]
+}
+```
+- Không có shopper phù hợp vẫn trả `200` với `"data": []`.
+- **Mã lỗi HTTP:** `400` (thiếu `market_id`, sai định dạng UUID hoặc `market_id`/`marketId` xung đột), `401` (thiếu/sai JWT), `403` (không phải admin đang hoạt động), `500`.
+- **Ví dụ gọi API:**
+```bash
+curl -X GET "http://localhost:3000/api/shoppers?market_id=11111111-1111-4111-8111-111111111111" \
+  -H "Authorization: Bearer <ADMIN_JWT>"
+```
 
 ---
 
@@ -326,4 +789,18 @@ Upload ảnh sản phẩm (đã triển khai trước đó).
 - API cần xác thực JWT (trừ các endpoint công khai đọc dữ liệu).
 - Mọi ID phải là UUID v4 hợp lệ.
 - Kiểm tra dữ liệu đầu vào trước khi xử lý.
-- Trả mã HTTP phù hợp: 200 OK, 201 Created, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 500 Internal Server Error.
+- Trả mã HTTP phù hợp: 200 OK, 201 Created, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 409 Conflict, 429 Too Many Requests, 500 Internal Server Error.
+- Response lỗi có dạng `{ "error": "<thông báo>" }`. Ở production lỗi hệ thống (5xx) luôn trả `{ "error": "Internal Server Error" }`, không kèm chi tiết hay stack trace.
+- Đường dẫn không tồn tại trả `404` với `{ "error": "Route not found" }`.
+
+### Biến môi trường liên quan (Render)
+- `CORS_ORIGIN`: mặc định `*` (cho phép mọi origin), kể cả production. Chỉ đặt biến này khi muốn thay đổi; cấu hình CORS giữ như ban đầu, không bật `credentials`.
+- `TRUST_PROXY`: số proxy tin cậy phía trước server. Mặc định production là `1` (Render), môi trường khác là tắt. Không dùng `true`.
+- `LOGIN_RATE_LIMIT_MAX` (mặc định `10`) và `LOGIN_RATE_LIMIT_WINDOW_MINUTES` (mặc định `15`): giới hạn số lần đăng nhập thất bại theo IP. Chỉ áp dụng cho `POST /api/auth/login`.
+  - **Giới hạn của bộ đếm RAM:** bộ đếm nằm trong bộ nhớ của tiến trình, nên bị xóa khi server khởi động lại (deploy, Render restart/ngủ đông) và không chia sẻ giữa nhiều instance (mỗi instance đếm riêng, giới hạn thực tế cao hơn). Chưa dùng Redis hay kho lưu trữ ngoài ở giai đoạn này.
+
+### Đăng nhập: email phân biệt chữ hoa/thường
+Email khi đăng nhập được so sánh **chính xác** với giá trị đã lưu (`User@gmail.com` khác `user@gmail.com`). Hệ thống chỉ cắt khoảng trắng thừa ở đầu/cuối, không đổi chữ hoa/thường khi đăng ký hoặc đăng nhập. Lưu ý: unique index hiện tại của database chuẩn hóa chữ thường, nên không thể tồn tại hai tài khoản chỉ khác nhau về chữ hoa/thường (đăng ký trùng sẽ trả `409`).
+
+### Chạy kiểm thử
+`npm test` (Node.js 20). Các test cần database PostgreSQL **cục bộ** đã nạp `database/schema.sql`; đặt `TEST_DATABASE_URL` (host cục bộ, tên database chứa `test`, ví dụ `postgresql://user:pass@127.0.0.1:5432/choapp_test?sslmode=disable`). Test từ chối chạy nếu URL trỏ ra ngoài (ví dụ Supabase) vì có xóa dữ liệu. Không đặt biến này thì chỉ chạy các test không cần database (bao gồm `tests/stall-application-two-stalls.test.js` và `tests/shopper-api.test.js` dùng repository mô phỏng).

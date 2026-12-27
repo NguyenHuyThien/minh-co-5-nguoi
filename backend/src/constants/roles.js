@@ -1,10 +1,10 @@
-// Define available user roles for the application
+// Khai báo các role người dùng của ứng dụng
 
 const USER_ROLES = {
   CUSTOMER: 'customer',
   MERCHANT: 'merchant',
   SHOPPER: 'shopper',
-  // Admin role is reserved and should not be assignable via registration
+  // Role admin chỉ dành cho Ban quản lý, không được đăng ký công khai
   ADMIN: 'admin',
 };
 

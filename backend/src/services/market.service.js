@@ -1,14 +1,12 @@
 // market.service.js
-// Service layer for market business logic
+// Tầng service chứa nghiệp vụ chợ
 
 const marketRepository = require('../repositories/market.repository');
-
-// Lấy danh sách tất cả chợ, có thể lọc theo trạng thái
+// Lấy danh sách chợ theo trạng thái
 async function getAllMarkets({ status } = {}) {
   return await marketRepository.findAll({ status });
 }
-
-// Lấy chi tiết một chợ theo ID, trả lỗi 404 nếu không tìm thấy
+// Lấy chi tiết chợ theo ID
 async function getMarketById(id) {
   const market = await marketRepository.findById(id);
   if (!market) {

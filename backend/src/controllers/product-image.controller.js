@@ -1,6 +1,8 @@
 const { randomUUID } = require('crypto');
 const { pool } = require('../config/database');
 const { config } = require('../config/env');
+const authRepository = require('../repositories/auth.repository');
+const { USER_ROLES } = require('../constants/roles');
 
 const MIME_TO_EXTENSION = {
   'image/jpeg': 'jpg',
@@ -8,6 +10,7 @@ const MIME_TO_EXTENSION = {
   'image/webp': 'webp',
 };
 
+// Kiểm tra signature ảnh có khớp định dạng MIME hay không
 function hasValidImageSignature(buffer, mimeType) {
   if (mimeType === 'image/jpeg') {
     return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
@@ -21,11 +24,13 @@ function hasValidImageSignature(buffer, mimeType) {
   return false;
 }
 
+// Tạo URL công khai cho tệp trên Supabase Storage
 function getObjectUrl(objectPath) {
   const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
   return `${config.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/${config.STORAGE_BUCKET}/${encodedPath}`;
 }
 
+// Tải ảnh lên Supabase Storage
 async function uploadToStorage(objectPath, fileBuffer, mimeType) {
   const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
   const url = `${config.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${config.STORAGE_BUCKET}/${encodedPath}`;
@@ -49,6 +54,7 @@ async function uploadToStorage(objectPath, fileBuffer, mimeType) {
   }
 }
 
+// Xóa ảnh khỏi Supabase Storage
 async function removeFromStorage(objectPath) {
   const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
   const url = `${config.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/${config.STORAGE_BUCKET}/${encodedPath}`;
@@ -61,6 +67,7 @@ async function removeFromStorage(objectPath) {
   });
 }
 
+// Xử lý request tải ảnh sản phẩm lên Storage
 async function uploadProductImage(req, res, next) {
   let uploadedPath;
 
@@ -89,6 +96,15 @@ async function uploadProductImage(req, res, next) {
       return res.status(400).json({ error: 'Nội dung tệp không khớp định dạng ảnh' });
     }
 
+    const currentUser = await authRepository.findById(req.user.id);
+    if (
+      !currentUser ||
+      currentUser.status !== 'active' ||
+      (currentUser.role !== USER_ROLES.ADMIN && currentUser.role !== USER_ROLES.MERCHANT)
+    ) {
+      return res.status(403).json({ error: 'Bạn không có quyền cập nhật ảnh sản phẩm này' });
+    }
+
     const productResult = await pool.query(
       `SELECT p.id, s.owner_id
        FROM products p
@@ -102,8 +118,11 @@ async function uploadProductImage(req, res, next) {
     }
 
     const product = productResult.rows[0];
-    const isAdmin = req.user.role === 'admin';
-    const isOwner = product.owner_id && product.owner_id === req.user.id;
+    const isAdmin = currentUser.role === USER_ROLES.ADMIN;
+    const isOwner =
+      currentUser.role === USER_ROLES.MERCHANT &&
+      product.owner_id &&
+      product.owner_id === currentUser.id;
 
     if (!isAdmin && !isOwner) {
       return res.status(403).json({ error: 'Bạn không có quyền cập nhật ảnh sản phẩm này' });
