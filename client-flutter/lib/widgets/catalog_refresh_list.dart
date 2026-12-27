@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/catalog_http_client.dart';
+import '../theme/app_theme.dart';
+import 'render_ui_surfaces.dart';
 
 // F8: kéo làm mới HTTP; FutureBuilder của demo giữ nguyên hành vi.
 class CatalogRefreshList<T> extends StatefulWidget {
@@ -72,15 +74,10 @@ class _CatalogRefreshListState<T> extends State<CatalogRefreshList<T>> {
       if (!_current(version)) return;
       if (_snapshot.hasData) {
         if (ModalRoute.of(context)?.isCurrent == false) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Không làm mới được danh mục. Dữ liệu cũ được giữ lại.',
-              ),
-            ),
-          );
+        showRenderRefreshErrorSnackBar(
+          context,
+          'Không làm mới được danh mục. Dữ liệu cũ được giữ lại.',
+        );
       } else {
         setState(() {
           _refreshed = AsyncSnapshot.withError(
@@ -111,8 +108,11 @@ class _CatalogRefreshListState<T> extends State<CatalogRefreshList<T>> {
         final scrollable =
             widget.listIncludesStatus ||
             (_snapshot.hasData && _snapshot.data!.isNotEmpty);
+        final renderTheme = AppTheme.isRenderTheme(context);
         return RefreshIndicator(
           key: ValueKey(_version),
+          color: renderTheme ? RenderDesignTokens.deepGreen : null,
+          backgroundColor: renderTheme ? RenderDesignTokens.cardSurface : null,
           onRefresh: _refresh,
           child: scrollable
               ? body

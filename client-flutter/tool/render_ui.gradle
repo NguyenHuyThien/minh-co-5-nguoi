@@ -1,0 +1,13 @@
+// Dùng riêng cho điểm vào tương tác, không áp dụng cho demo và rendercheck.
+beforeProject { project ->
+    if (project.path == ':app' && project.findProperty('target') == 'lib/main_render_ui.dart') {
+        project.layout.buildDirectory.set(project.rootProject.file('../build/render-ui'))
+        project.pluginManager.withPlugin('com.android.application') {
+            project.android.defaultConfig.applicationIdSuffix = '.renderui'
+            project.android.defaultConfig.versionNameSuffix = '-renderui'
+            project.android.sourceSets.release.manifest.srcFile(
+                project.rootProject.file('../tool/render_ui_manifest.xml')
+            )
+        }
+    }
+}

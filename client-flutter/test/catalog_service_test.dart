@@ -214,7 +214,7 @@ void main() {
           'page': '1',
           'limit': '20',
         });
-        return catalogResponse([
+        return productPageResponse([
           productJson(),
           productJson(id: productTwo, stock: 0),
         ]);
@@ -232,7 +232,7 @@ void main() {
   test(
     'Từ khóa trống bỏ search; trang rỗng không cần xác minh gian hàng',
     () async {
-      await f.initialize((_) => catalogResponse([]));
+      await f.initialize((_) => productPageResponse([]));
       final page = await f.services.products.getPage(
         marketId: marketOne,
         query: ' ',
@@ -255,7 +255,7 @@ void main() {
                 stallJson(status: 'locked'),
                 stallJson(id: stallTwo),
               ])
-            : catalogResponse([
+            : productPageResponse([
                 productJson(),
                 productJson(
                   id: productTwo,
@@ -279,7 +279,7 @@ void main() {
       await f.initialize(
         (r) => r.url.path.endsWith('/stalls')
             ? catalogResponse([], code)
-            : catalogResponse([productJson()]),
+            : productPageResponse([productJson()]),
       );
       await expectLater(
         f.services.products.getProducts(marketId: marketOne),
@@ -299,7 +299,7 @@ void main() {
       await f.initialize(
         (r) => r.url.path.endsWith('/stalls')
             ? catalogResponse([stallJson()])
-            : catalogResponse([row]),
+            : productPageResponse([row]),
       );
       for (final patch in [
         {'market_id': marketTwo},
@@ -402,7 +402,7 @@ void main() {
     },
   );
   test('Page/limit request không hợp lệ không gửi HTTP', () async {
-    await f.initialize((_) => catalogResponse([]));
+    await f.initialize((_) => productPageResponse([]));
     for (final config in [
       [0, 20],
       [1, 0],
@@ -499,7 +499,7 @@ void main() {
       await f.initialize(
         (r) => r.url.path.endsWith('/stalls')
             ? jsonResponse({}, 401)
-            : catalogResponse([productJson()]),
+            : productPageResponse([productJson()]),
       );
       await expectLater(
         f.services.products.getProducts(marketId: marketOne),

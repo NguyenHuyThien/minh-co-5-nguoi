@@ -41,7 +41,9 @@ http.Response _data(
     'gian hàng' => stallJson(marketId: marketId),
     _ => productJson(marketId: marketId),
   }..['name'] = name;
-  return catalogResponse(empty ? [] : [row]);
+  return page == 'sản phẩm'
+      ? productPageResponse(empty ? [] : [row])
+      : catalogResponse(empty ? [] : [row]);
 }
 
 Future<CatalogFixture> _open(
@@ -451,6 +453,27 @@ void main() {
       expect(find.text(_new), findsOneWidget);
       expect(find.text('Đến muộn'), findsNothing);
       expect(find.byKey(const ValueKey('load_more_products')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Refresh sản phẩm 403 giữ cache cũ, giữ token/phiên và hiện SnackBar',
+    (tester) async {
+      var calls = 0;
+      final f = await _open(tester, _products, (r) {
+        if (_verification('sản phẩm', r)) return catalogResponse([stallJson()]);
+        return ++calls == 1
+            ? _data('sản phẩm')
+            : jsonResponse({'error': 'Account not active'}, 403);
+      });
+      await _refresh(tester);
+      await tester.pump();
+      expect(find.text(_old), findsOneWidget);
+      expect(find.text(_kept), findsOneWidget);
+      expect(f.tokens.token, fixtureToken);
+      expect(f.tokens.clears, 0);
+      expect(f.session.accessToken, fixtureToken);
       expect(tester.takeException(), isNull);
     },
   );

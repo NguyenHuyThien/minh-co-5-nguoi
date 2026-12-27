@@ -1,0 +1,10 @@
+// Dùng riêng với gradlew -I ... -Ptarget=lib/main_render.dart :app:assembleDebug.
+// Tách sandbox Android của bản thử khỏi ứng dụng demo đang cài.
+beforeProject { p ->
+    if (p.path == ':app' && p.findProperty('target') == 'lib/main_render.dart') {
+        p.pluginManager.withPlugin('com.android.application') {
+            p.android.defaultConfig.applicationIdSuffix = '.rendercheck'
+            p.android.defaultConfig.versionNameSuffix = '-rendercheck'
+        }
+    }
+}

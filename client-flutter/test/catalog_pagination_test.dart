@@ -194,7 +194,7 @@ void main() {
       final pending = Completer<http.Response>();
       final f = await openCatalog(tester, (r) {
         if (r.url.queryParameters['marketId'] == marketTwo) {
-          return catalogResponse([
+          return productPageResponse([
             productJson(marketId: marketTwo, name: 'Hàng chợ mới'),
           ]);
         }
@@ -378,4 +378,31 @@ void main() {
     expect(productRequests(f), hasLength(2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Tổng server giảm khiến trang tiếp theo vượt totalPages: giữ trang trước và báo lỗi',
+    (tester) async {
+      final f = await openCatalog(
+        tester,
+        (r) => r.url.queryParameters['page'] == '2'
+            ? productPageResponse([], page: 2, total: 20)
+            : productPageResponse(firstPage(), total: 21),
+      );
+      await revealMore(tester);
+      await tester.tap(find.byKey(_moreKey));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Không tải được trang tiếp theo'),
+        findsOneWidget,
+      );
+      expect(find.text('Thử tải thêm'), findsOneWidget);
+      await revealFirst(tester);
+      expect(find.text('Trang một 1'), findsOneWidget);
+      expect(
+        productRequests(f).map((r) => r.url.queryParameters['page']).toList(),
+        ['1', '2'],
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

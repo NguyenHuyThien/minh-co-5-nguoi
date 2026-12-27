@@ -44,6 +44,18 @@ class SessionController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Xóa thông báo lỗi cũ khi chuyển qua lại giữa màn đăng nhập và đăng ký.
+  void clearFailure() {
+    if (_disposed ||
+        _busy ||
+        _status != SessionStatus.signedOut ||
+        _failure == null) {
+      return;
+    }
+    _failure = null;
+    _emit();
+  }
+
   void _dropIdentity() {
     _user = null;
     _token = null;

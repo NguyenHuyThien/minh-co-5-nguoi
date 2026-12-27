@@ -14,10 +14,22 @@ class CatalogApiPaths {
     this.markets = 'api/markets',
     this.stalls = 'api/stalls',
     this.products = 'api/products',
+    this.orders = 'api/orders',
   });
   final String markets;
   final String stalls;
   final String products;
+  final String orders;
+}
+
+class CatalogPostResponse {
+  const CatalogPostResponse({
+    required this.statusCode,
+    required this.bodyBytes,
+  });
+
+  final int statusCode;
+  final List<int> bodyBytes;
 }
 
 class CatalogHttpClient {
@@ -152,6 +164,42 @@ class CatalogHttpClient {
     final json = (await envelope(path))['data'];
     if (json is! Map<String, dynamic>) throw CatalogFailure.invalid;
     return json;
+  }
+
+  /// Gửi POST JSON có Bearer của đúng phiên hiện hành.
+  /// Không nuốt TimeoutException/SocketException/ClientException để tầng gọi phân biệt kết quả chưa rõ.
+  Future<CatalogPostResponse> postJsonRaw(
+    String path, {
+    required Map<String, Object?> body,
+  }) async {
+    _checkSession();
+    final token = session.accessToken!;
+    final uri = config.resolvePath(path);
+    final encoded = utf8.encode(jsonEncode(body));
+    final response = await _client
+        .post(
+          uri,
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: encoded,
+        )
+        .timeout(config.timeout);
+    _checkSession();
+    if (response.statusCode == 401) {
+      await session.expireSession(expectedRevision: _ownerRevision);
+      throw const CatalogFailure(
+        CatalogFailureKind.unauthorized,
+        'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.',
+        statusCode: 401,
+      );
+    }
+    return CatalogPostResponse(
+      statusCode: response.statusCode,
+      bodyBytes: response.bodyBytes,
+    );
   }
 
   void close() {

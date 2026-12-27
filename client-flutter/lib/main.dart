@@ -2,6 +2,7 @@ import 'state/demo_checkout_controller.dart';
 import 'state/demo_checkout_scope.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'services/catalog_http_client.dart';
 import 'services/complaint_image_service.dart';
 import 'state/demo_complaint_controller.dart';
 import 'state/demo_complaint_scope.dart';
@@ -11,14 +12,28 @@ import 'state/demo_order_controller.dart';
 import 'state/demo_order_scope.dart';
 import 'state/session_controller.dart';
 import 'state/session_scope.dart';
+import 'screens/login_page.dart';
 import 'screens/session_gate.dart';
+import 'theme/app_theme.dart';
 
 void main() => runApp(const MyApp());
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.sessionFactory});
-  // Chỉ test inject HTTP client giả ở 15.1. Không có factory trong main mặc định.
+  const MyApp({
+    super.key,
+    this.sessionFactory,
+    this.catalogClientFactory,
+    this.loginOptions,
+    this.allowOrderCreation = false,
+    this.now,
+  });
+  // Demo mặc định không có factory. Render UI và test truyền riêng khi khởi tạo.
   final SessionController Function()? sessionFactory;
+  final CatalogHttpClient Function(SessionController session)?
+  catalogClientFactory;
+  final LoginViewOptions? loginOptions;
+  final bool allowOrderCreation;
+  final DateTime Function()? now;
   @override
   State<MyApp> createState() => _MyAppState();
 }
@@ -37,17 +52,19 @@ class _MyAppState extends State<MyApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _session != null) unawaited(_session!.restoreSession());
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final lost = await ComplaintImageService().discardLostData();
-      if (!mounted || !lost) return;
-      _messenger.currentState?.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Phiên demo chọn ảnh đã kết thúc. Không thể khôi phục đơn và bản nháp; vui lòng tạo lại. Ảnh không được gắn tự động vào đơn khác.',
+    if (widget.loginOptions == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final lost = await ComplaintImageService().discardLostData();
+        if (!mounted || !lost) return;
+        _messenger.currentState?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Phiên demo chọn ảnh đã kết thúc. Không thể khôi phục đơn và bản nháp; vui lòng tạo lại. Ảnh không được gắn tự động vào đơn khác.',
+            ),
           ),
-        ),
-      );
-    });
+        );
+      });
+    }
   }
 
   @override
@@ -62,16 +79,24 @@ class _MyAppState extends State<MyApp> {
 
   @override
   Widget build(BuildContext context) {
+    final renderMode = widget.loginOptions != null;
     Widget app = MaterialApp(
       scaffoldMessengerKey: _messenger,
       title: 'Đi Chợ Hộ',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.green),
-        useMaterial3: true,
+      theme: renderMode ? AppTheme.render() : AppTheme.demo(),
+      home: SessionGate(
+        catalogClientFactory: widget.catalogClientFactory,
+        loginOptions: widget.loginOptions,
+        allowOrderCreation: widget.allowOrderCreation,
+        now: widget.now,
       ),
-      home: const SessionGate(),
     );
+    if (renderMode) {
+      return _session != null
+          ? SessionScope(controller: _session!, child: app)
+          : app;
+    }
     app = DemoCheckoutScope(controller: _checkout, child: app);
     if (_session != null) app = SessionScope(controller: _session!, child: app);
     return CartScope(

@@ -71,19 +71,9 @@ Map<String, dynamic> productJson({
   'stock_quantity': stock,
   'is_in_stock': stock > 0,
 };
-// Envelope đúng Backend; không tự chuyển response trong MockClient.
-http.Response catalogResponse(Object data, [int status = 200]) => status != 200
-    ? jsonResponse(data, status)
-    : jsonResponse({
-        'data': data,
-        if (data is List)
-          'pagination': {
-            'page': 1,
-            'limit': 20,
-            'total': data.length,
-            'totalPages': data.isEmpty ? 0 : 1,
-          },
-      });
+// Envelope {data} cho markets/areas/stalls và chi tiết; /products dùng productPageResponse.
+http.Response catalogResponse(Object data, [int status = 200]) =>
+    status != 200 ? jsonResponse(data, status) : jsonResponse({'data': data});
 http.Response productPageResponse(
   List<Map<String, dynamic>> data, {
   int page = 1,

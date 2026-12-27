@@ -5,14 +5,14 @@ import 'package:dichoho/state/session_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'auth_test_support.dart';
 
-// Response đại diện source backend@1871c14, không gọi server hoặc dùng JWT thật.
+// Response đại diện source backend@255259f (chưa xác nhận SHA deploy); không gọi server hoặc dùng JWT thật.
 void main() {
   for (final entry in {
     401: ('Invalid credentials', AuthFailureKind.invalidCredentials),
     403: ('Account not active', AuthFailureKind.forbidden),
   }.entries) {
     test(
-      'backend@1871c14: login ${entry.key} không có code, không lưu token',
+      'backend@255259f: login ${entry.key} không có code, không lưu token',
       () async {
         final tokens = MemoryTokenStore();
         final session = fixtureSession(
@@ -39,7 +39,7 @@ void main() {
 
   for (final error in ['Email already exists', 'Phone number already exists']) {
     test(
-      'backend@1871c14: register 409 ($error) dùng thông báo chung',
+      'backend@255259f: register 409 ($error) dùng thông báo chung',
       () async {
         final tokens = MemoryTokenStore();
         final session = fixtureSession(
@@ -153,6 +153,89 @@ void main() {
         'Toan@Example.invalid',
         'toan@example.invalid',
       ]);
+    },
+  );
+
+  test(
+    'backend@255259f: /me 500 giữ token, khóa truy cập; retry hợp lệ khôi phục phiên',
+    () async {
+      var calls = 0;
+      final tokens = MemoryTokenStore()..token = fixtureToken;
+      final session = fixtureSession(
+        tokens,
+        (_) => ++calls == 1
+            ? jsonResponse({'error': 'Internal Server Error'}, 500)
+            : jsonResponse({'user': userJson()}),
+      );
+      addTearDown(session.dispose);
+      await session.restoreSession();
+      expect(session.failure?.kind, AuthFailureKind.server);
+      expect(session.failure?.statusCode, 500);
+      expect(session.failure?.backendCode, isNull);
+      expect(session.status, SessionStatus.checkFailed);
+      expect(session.accessToken, isNull);
+      expect(tokens.token, fixtureToken);
+      expect(tokens.clears, 0);
+      expect(calls, 1);
+      await session.restoreSession();
+      expect(session.status, SessionStatus.signedIn);
+      expect(session.accessToken, fixtureToken);
+      expect(calls, 2);
+    },
+  );
+
+  test(
+    'backend@255259f: luồng register → login → /me → logout chỉ xóa local',
+    () async {
+      final paths = <String>[];
+      final tokens = MemoryTokenStore();
+      final session = fixtureSession(tokens, (request) {
+        paths.add(request.url.path);
+        if (request.url.path.endsWith('/me')) {
+          expect(request.headers['authorization'], 'Bearer $fixtureToken');
+          return jsonResponse({'user': userJson()});
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['email'], 'Toan@Example.invalid');
+        expect(body['password'], ' fixture-password ');
+        if (request.url.path.endsWith('/register')) {
+          expect(body['role'], 'customer');
+          expect(body['phone'], '0901234567');
+          expect(body.containsKey('confirm_password'), isFalse);
+          expect(body.containsKey('confirmPassword'), isFalse);
+          return jsonResponse({'user': userJson()}, 201);
+        }
+        return jsonResponse({'token': fixtureToken, 'user': userJson()});
+      });
+      addTearDown(session.dispose);
+      await session.restoreSession();
+      expect(
+        await session.register(
+          fullName: 'Toàn',
+          email: ' Toan@Example.invalid ',
+          phone: '0901234567',
+          password: ' fixture-password ',
+        ),
+        isNotNull,
+      );
+      expect(tokens.writes, 0);
+      expect(session.status, SessionStatus.signedOut);
+      expect(
+        await session.login(
+          email: ' Toan@Example.invalid ',
+          password: ' fixture-password ',
+        ),
+        isTrue,
+      );
+      expect(tokens.writes, 1);
+      await session.restoreSession();
+      expect(session.status, SessionStatus.signedIn);
+      final beforeLogout = paths.length;
+      await session.logout();
+      expect(tokens.token, isNull);
+      expect(session.status, SessionStatus.signedOut);
+      expect(paths.length, beforeLogout);
+      expect(paths, ['/api/auth/register', '/api/auth/login', '/api/auth/me']);
     },
   );
 

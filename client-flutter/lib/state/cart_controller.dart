@@ -28,9 +28,23 @@ class CartController extends ChangeNotifier {
   int _nextId = 0;
   int _generation = 0;
   int _revision = 0;
+  bool _skipSingleDeleteConfirm = false;
+  bool _disposed = false;
   int get revision => _revision;
   // Đổi chợ/tạo đơn thành công bắt đầu phiên giỏ mới.
   int get generation => _generation;
+  // Tùy chọn "Không hỏi lại" khi giảm 1 -> 0; chỉ giữ trong bộ nhớ phiên hiện tại.
+  bool get skipSingleDeleteConfirm => _skipSingleDeleteConfirm;
+
+  void rememberSkipSingleDeleteConfirm() {
+    setSkipSingleDeleteConfirm(true);
+  }
+
+  void setSkipSingleDeleteConfirm(bool value) {
+    if (_disposed || _skipSingleDeleteConfirm == value) return;
+    _skipSingleDeleteConfirm = value;
+    notifyListeners();
+  }
 
   Market? get market => _market;
   List<CartItem> get items => List.unmodifiable(_items);
@@ -53,6 +67,24 @@ class CartController extends ChangeNotifier {
     }
     return null;
   }
+
+  /// Trả về dòng không ghi chú của [productId] trong giỏ nếu có.
+  CartItem? noNoteItemForProduct(String productId) {
+    for (final item in _items) {
+      if (item.product.id == productId && item.note.isEmpty) return item;
+    }
+    return null;
+  }
+
+  /// Tổng số lượng của [productId] trên tất cả dòng trong giỏ (gồm cả dòng có ghi chú).
+  int totalQuantityForProduct(String productId) => _items
+      .where((item) => item.product.id == productId)
+      .fold<int>(0, (sum, item) => sum + item.quantity);
+
+  /// Số dòng có ghi chú của [productId] trong giỏ.
+  int notedLineCountForProduct(String productId) => _items
+      .where((item) => item.product.id == productId && item.note.isNotEmpty)
+      .length;
 
   bool needsMarketChangeConfirmation(Market market) {
     return _items.isNotEmpty && _market?.id != market.id;
@@ -78,7 +110,7 @@ class CartController extends ChangeNotifier {
         throw const CartException('Số lượng phải là số nguyên dương.');
       }
       if (item.product.priceVnd < 0) {
-        throw const CartException('Giá mẫu không hợp lệ.');
+        throw const CartException('Giá sản phẩm không hợp lệ.');
       }
       if (BigInt.from(item.quantity) > limit) {
         throw const CartException(
@@ -125,7 +157,7 @@ class CartController extends ChangeNotifier {
     }
     if (!product.inStock) {
       throw const CartException(
-        'Sản phẩm mẫu đã hết hàng, không thể thêm vào giỏ.',
+        'Sản phẩm đã hết hàng, không thể thêm vào giỏ.',
       );
     }
     if (quantity <= 0) {
@@ -206,8 +238,23 @@ class CartController extends ChangeNotifier {
     return removal;
   }
 
+  /// Xóa hàng loạt nhiều dòng hàng trong một lần cập nhật.
+  int removeAll(Iterable<String> ids) {
+    final targets = ids.toSet();
+    if (targets.isEmpty) return 0;
+    final before = _items.length;
+    _items.removeWhere((item) => targets.contains(item.id));
+    final removed = before - _items.length;
+    if (removed > 0) {
+      _revision++;
+      notifyListeners();
+    }
+    return removed;
+  }
+
   bool restore(CartRemoval removal) {
-    if (!identical(removal._owner, this) ||
+    if (_disposed ||
+        !identical(removal._owner, this) ||
         removal._restored ||
         removal._generation != _generation ||
         _market?.id != removal.item.product.marketId) {
@@ -230,5 +277,11 @@ class CartController extends ChangeNotifier {
     removal._restored = true;
     _replaceItems(updated);
     return true;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

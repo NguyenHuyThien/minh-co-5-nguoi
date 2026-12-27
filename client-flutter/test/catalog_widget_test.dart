@@ -153,7 +153,7 @@ void main() {
             productJson(name: 'Cải chi tiết', price: 21000, stock: 0),
           );
         }
-        return catalogResponse([productJson()]);
+        return productPageResponse([productJson()]);
       });
       final cart = CartController();
       addTearDown(cart.dispose);
@@ -223,7 +223,10 @@ void main() {
   testWidgets(
     'Tìm HTTP chỉ gửi khi Search, xóa q và tìm toàn chợ vẫn đúng chợ',
     (tester) async {
-      final f = await ready(tester, (_) => catalogResponse([productJson()]));
+      final f = await ready(
+        tester,
+        (_) => productPageResponse([productJson()]),
+      );
       await tester.pumpWidget(products(f));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -266,7 +269,7 @@ void main() {
       var fail = false;
       final f = await ready(
         tester,
-        (_) => fail ? catalogResponse({}, 500) : catalogResponse([]),
+        (_) => fail ? catalogResponse({}, 500) : productPageResponse([]),
       );
       await tester.pumpWidget(products(f, whole: true));
       await tester.pumpAndSettle();
@@ -303,7 +306,7 @@ void main() {
       (r) => switch (r.url.queryParameters['search']) {
         'A' => first.future,
         'B' => second.future,
-        _ => catalogResponse([]),
+        _ => productPageResponse([]),
       },
     );
     await tester.pumpWidget(products(f, whole: true));
@@ -311,9 +314,9 @@ void main() {
     await submit(tester, 'A');
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     await submit(tester, 'B');
-    second.complete(catalogResponse([productJson(name: 'Kết quả B')]));
+    second.complete(productPageResponse([productJson(name: 'Kết quả B')]));
     await tester.pumpAndSettle();
-    first.complete(catalogResponse([productJson(name: 'Kết quả A')]));
+    first.complete(productPageResponse([productJson(name: 'Kết quả A')]));
     await tester.pumpAndSettle();
     expect(find.text('Kết quả B'), findsOneWidget);
     expect(find.text('Kết quả A'), findsNothing);
@@ -329,7 +332,7 @@ void main() {
           r.url.queryParameters['marketId'] ==
               '10000000-0000-4000-8000-000000000001'
           ? pending.future
-          : catalogResponse([
+          : productPageResponse([
               productJson(
                 marketId: '10000000-0000-4000-8000-000000000002',
                 name: 'Hàng chợ 10000000-0000-4000-8000-000000000002',
@@ -357,7 +360,7 @@ void main() {
       isEmpty,
     );
     pending.complete(
-      catalogResponse([
+      productPageResponse([
         productJson(name: 'Hàng chợ 10000000-0000-4000-8000-000000000001'),
       ]),
     );
@@ -382,7 +385,7 @@ void main() {
     (tester) async {
       final f = await ready(
         tester,
-        (_) => catalogResponse([
+        (_) => productPageResponse([
           productJson(),
           productJson(
             id: '40000000-0000-4000-8000-000000000002',
@@ -499,7 +502,10 @@ void main() {
   testWidgets(
     'Logout che ngay dữ liệu đã tải, phiên mới không dùng lại client cũ',
     (tester) async {
-      final f = await ready(tester, (_) => catalogResponse([productJson()]));
+      final f = await ready(
+        tester,
+        (_) => productPageResponse([productJson()]),
+      );
       await tester.pumpWidget(products(f));
       await tester.pumpAndSettle();
       expect(
@@ -539,7 +545,7 @@ void main() {
     await tester.pumpWidget(products(f));
     await tester.pump();
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
-    pending.complete(catalogResponse([productJson()]));
+    pending.complete(productPageResponse([productJson()]));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -553,7 +559,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
-    final f = await ready(tester, (_) => catalogResponse([]));
+    final f = await ready(tester, (_) => productPageResponse([]));
     await tester.pumpWidget(products(f));
     await tester.pumpAndSettle();
     await submit(tester, 'rau');
@@ -688,7 +694,7 @@ void main() {
     final pending = Completer<http.Response>();
     final f = await ready(tester, (r) {
       if (r.url.queryParameters['search'] == 'mới') {
-        return catalogResponse([productJson(name: 'Kết quả mới')]);
+        return productPageResponse([productJson(name: 'Kết quả mới')]);
       }
       if (r.url.queryParameters['page'] == '2') return pending.future;
       return productPageResponse([

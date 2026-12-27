@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../theme/app_theme.dart';
+import '../widgets/render_ui_surfaces.dart';
 import 'cart_page.dart';
 import 'demo_order_list_page.dart';
 import 'demo_shopping_tab.dart';
@@ -40,9 +42,30 @@ class _DemoHomePageState extends State<DemoHomePage> {
       ),
       body: Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.all(8),
-            child: Text('Demo · Dữ liệu mẫu'),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              color: RenderDesignTokens.softCreamTint,
+              border: Border(
+                bottom: BorderSide(color: RenderDesignTokens.hairlineDivider),
+              ),
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: RenderDesignTokens.spaceMd,
+                vertical: RenderDesignTokens.spaceSm,
+              ),
+              child: Center(
+                child: RenderStatusPill(
+                  key: ValueKey('demo_mode_badge'),
+                  label: 'Demo · Dữ liệu mẫu',
+                  icon: Icons.science_outlined,
+                  backgroundColor: RenderDesignTokens.warningSurface,
+                  borderColor: RenderDesignTokens.warningBorder,
+                  foregroundColor: RenderDesignTokens.warningForeground,
+                  compact: true,
+                ),
+              ),
+            ),
           ),
           Expanded(
             child: IndexedStack(
@@ -56,27 +79,34 @@ class _DemoHomePageState extends State<DemoHomePage> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        key: const ValueKey('demo_navigation'),
-        selectedIndex: _tab,
-        onDestinationSelected: _select,
-        destinations: const [
-          NavigationDestination(
-            key: ValueKey('demo_tab_shopping'),
-            icon: Icon(Icons.storefront_outlined),
-            label: 'Đi chợ',
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: RenderDesignTokens.hairlineDivider),
           ),
-          NavigationDestination(
-            key: ValueKey('demo_tab_cart'),
-            icon: Icon(Icons.shopping_cart_outlined),
-            label: 'Giỏ hàng',
-          ),
-          NavigationDestination(
-            key: ValueKey('demo_tab_orders'),
-            icon: Icon(Icons.receipt_long_outlined),
-            label: 'Đơn hàng',
-          ),
-        ],
+        ),
+        child: NavigationBar(
+          key: const ValueKey('demo_navigation'),
+          selectedIndex: _tab,
+          onDestinationSelected: _select,
+          destinations: const [
+            NavigationDestination(
+              key: ValueKey('demo_tab_shopping'),
+              icon: Icon(Icons.storefront_outlined),
+              label: 'Đi chợ',
+            ),
+            NavigationDestination(
+              key: ValueKey('demo_tab_cart'),
+              icon: Icon(Icons.shopping_cart_outlined),
+              label: 'Giỏ hàng',
+            ),
+            NavigationDestination(
+              key: ValueKey('demo_tab_orders'),
+              icon: Icon(Icons.receipt_long_outlined),
+              label: 'Đơn hàng',
+            ),
+          ],
+        ),
       ),
     ),
   );

@@ -1,17 +1,42 @@
 import 'package:flutter/material.dart';
+import '../services/catalog_http_client.dart';
 import '../state/session_controller.dart';
 import '../state/session_scope.dart';
+import '../theme/app_theme.dart';
+import '../widgets/render_ui_surfaces.dart';
+import 'api_session_page.dart';
 import 'login_page.dart';
 
 class SessionGate extends StatelessWidget {
-  const SessionGate({super.key});
+  const SessionGate({
+    super.key,
+    this.catalogClientFactory,
+    this.loginOptions,
+    this.allowOrderCreation = false,
+    this.now,
+  });
+  final CatalogHttpClient Function(SessionController session)?
+  catalogClientFactory;
+  final LoginViewOptions? loginOptions;
+  final bool allowOrderCreation;
+  final DateTime Function()? now;
   @override
   Widget build(BuildContext context) {
     final session = SessionScope.maybeOf(context);
     if (session == null || session.status == SessionStatus.signedOut) {
-      return const LoginPage();
+      return LoginPage(options: loginOptions);
     }
     if (session.status == SessionStatus.signedIn) {
+      if (catalogClientFactory != null) {
+        return ApiSessionPage(
+          key: ValueKey((session, session.sessionRevision)),
+          session: session,
+          catalogClientFactory: catalogClientFactory!,
+          enableCart: loginOptions != null,
+          allowOrderCreation: allowOrderCreation,
+          now: now,
+        );
+      }
       final user = session.user!;
       return Scaffold(
         appBar: AppBar(title: const Text('Tài khoản khách hàng')),
@@ -42,6 +67,152 @@ class SessionGate extends StatelessWidget {
                   child: const Text('Đăng xuất local'),
                 ),
               ],
+            ),
+          ),
+        ),
+      );
+    }
+    final renderMode = loginOptions != null;
+    if (renderMode) {
+      final theme = Theme.of(context);
+      final isChecking = session.status == SessionStatus.checking;
+      return Scaffold(
+        appBar: AppBar(title: const Text('Kiểm tra phiên đăng nhập')),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(RenderDesignTokens.spaceXl),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: RenderDesignTokens.maxAuthCardWidth,
+                ),
+                child: isChecking
+                    ? RenderSurfaceCard(
+                        borderRadius: RenderDesignTokens.radiusHero,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: RenderDesignTokens.spaceXxl,
+                          vertical: 28,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: RenderStatusPill(
+                                label: session.logoutPending
+                                    ? 'Đang đăng xuất'
+                                    : 'Đang khôi phục phiên',
+                                icon: session.logoutPending
+                                    ? Icons.logout_rounded
+                                    : Icons.verified_user_outlined,
+                                backgroundColor:
+                                    RenderDesignTokens.softGreenSurface,
+                                borderColor: RenderDesignTokens.softGreenBorder,
+                                foregroundColor: RenderDesignTokens.deepGreen,
+                              ),
+                            ),
+                            const SizedBox(height: RenderDesignTokens.spaceXl),
+                            const Center(child: CircularProgressIndicator()),
+                            const SizedBox(height: RenderDesignTokens.spaceLg),
+                            Text(
+                              session.logoutPending
+                                  ? 'Đang đăng xuất…'
+                                  : 'Đang kiểm tra phiên…',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: RenderDesignTokens.spaceSm),
+                            Text(
+                              session.logoutPending
+                                  ? 'Đang xóa phiên đăng nhập đã lưu trên thiết bị.'
+                                  : 'Đang xác minh lại phiên đăng nhập của bạn…',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: RenderDesignTokens.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : RenderStatusStateView(
+                        icon: session.logoutPending
+                            ? Icons.logout_rounded
+                            : Icons.wifi_off_outlined,
+                        iconBackground: RenderDesignTokens.errorSurface,
+                        iconColor: RenderDesignTokens.errorForeground,
+                        title: session.logoutPending
+                            ? 'Chưa đăng xuất hoàn tất. Vui lòng thử lại.'
+                            : 'Chưa xác minh được phiên đăng nhập.',
+                        message:
+                            session.failure?.message ?? 'Vui lòng thử lại.',
+                        action: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: RenderStatusPill(
+                                label: session.logoutPending
+                                    ? 'Cần thử lại đăng xuất'
+                                    : 'Cần xác minh lại phiên',
+                                icon: Icons.lock_outline_rounded,
+                                backgroundColor:
+                                    RenderDesignTokens.warningSurface,
+                                borderColor: RenderDesignTokens.warningBorder,
+                                foregroundColor:
+                                    RenderDesignTokens.warningForeground,
+                                compact: true,
+                              ),
+                            ),
+                            const SizedBox(height: RenderDesignTokens.spaceMd),
+                            RenderInfoBanner(
+                              icon: Icons.shield_outlined,
+                              backgroundColor: RenderDesignTokens.softCreamTint,
+                              borderColor: RenderDesignTokens.cardBorder,
+                              iconColor: RenderDesignTokens.inkSecondary,
+                              textColor: RenderDesignTokens.inkSecondary,
+                              message: session.logoutPending
+                                  ? 'Vui lòng thử lại để hoàn tất đăng xuất trước khi tiếp tục.'
+                                  : 'Phiên đăng nhập vẫn được giữ trên thiết bị. Hãy thử kiểm tra lại khi mạng ổn định hoặc đăng xuất để đăng nhập lại.',
+                            ),
+                            const SizedBox(height: RenderDesignTokens.spaceLg),
+                            FilledButton.icon(
+                              key: const ValueKey('retry_session'),
+                              onPressed: session.busy
+                                  ? null
+                                  : (session.logoutPending
+                                        ? session.logout
+                                        : session.restoreSession),
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: Text(
+                                session.logoutPending
+                                    ? 'Thử lại đăng xuất'
+                                    : 'Thử lại kiểm tra phiên',
+                              ),
+                            ),
+                            if (!session.logoutPending) ...[
+                              const SizedBox(
+                                height: RenderDesignTokens.spaceSm,
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('session_failed_logout'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor:
+                                      RenderDesignTokens.errorForeground,
+                                  side: const BorderSide(
+                                    color: RenderDesignTokens.errorBorder,
+                                  ),
+                                ),
+                                onPressed: session.busy ? null : session.logout,
+                                icon: const Icon(
+                                  Icons.logout_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Đăng xuất'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+              ),
             ),
           ),
         ),
