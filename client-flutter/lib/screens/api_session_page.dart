@@ -6,6 +6,7 @@ import '../models/market.dart';
 import '../services/cart_stall_check_service.dart';
 import '../services/catalog_http_client.dart';
 import '../services/catalog_services.dart';
+import '../services/market_location_service.dart';
 import '../services/order_create_service.dart';
 import '../services/order_read_service.dart';
 import '../state/cart_controller.dart';
@@ -34,6 +35,7 @@ class ApiSessionPage extends StatefulWidget {
     super.key,
     required this.session,
     required this.catalogClientFactory,
+    this.locationService,
     this.enableCart = false,
     this.allowOrderCreation = false,
     this.now,
@@ -42,6 +44,7 @@ class ApiSessionPage extends StatefulWidget {
   final SessionController session;
   final CatalogHttpClient Function(SessionController session)
   catalogClientFactory;
+  final MarketLocationService? locationService;
   final bool enableCart;
   final bool allowOrderCreation;
   final DateTime Function()? now;
@@ -131,6 +134,7 @@ class _ApiSessionPageState extends State<ApiSessionPage> {
               transport: _client,
               cart: _cart,
               navigation: navigation,
+              locationService: widget.locationService,
             ),
           ),
         ),
@@ -253,6 +257,7 @@ class _ApiAccountHomePage extends StatefulWidget {
     required this.transport,
     this.cart,
     this.navigation,
+    this.locationService,
   });
 
   final SessionController session;
@@ -261,6 +266,7 @@ class _ApiAccountHomePage extends StatefulWidget {
   final CatalogHttpClient transport;
   final CartController? cart;
   final _RenderNavigationState? navigation;
+  final MarketLocationService? locationService;
 
   @override
   State<_ApiAccountHomePage> createState() => _ApiAccountHomePageState();
@@ -288,6 +294,7 @@ class _ApiAccountHomePageState extends State<_ApiAccountHomePage> {
         MaterialPageRoute<Market>(
           builder: (_) => MarketSelectionPage(
             catalog: widget.catalog,
+            locationService: widget.locationService,
           ),
         ),
       );

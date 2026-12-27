@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'services/catalog_http_client.dart';
 import 'services/complaint_image_service.dart';
+import 'services/market_location_service.dart';
 import 'state/demo_complaint_controller.dart';
 import 'state/demo_complaint_scope.dart';
 import 'state/cart_controller.dart';
@@ -23,6 +24,7 @@ class MyApp extends StatefulWidget {
     super.key,
     this.sessionFactory,
     this.catalogClientFactory,
+    this.marketLocationService,
     this.loginOptions,
     this.allowOrderCreation = false,
     this.now,
@@ -31,6 +33,7 @@ class MyApp extends StatefulWidget {
   final SessionController Function()? sessionFactory;
   final CatalogHttpClient Function(SessionController session)?
   catalogClientFactory;
+  final MarketLocationService? marketLocationService;
   final LoginViewOptions? loginOptions;
   final bool allowOrderCreation;
   final DateTime Function()? now;
@@ -87,6 +90,7 @@ class _MyAppState extends State<MyApp> {
       theme: renderMode ? AppTheme.render() : AppTheme.demo(),
       home: SessionGate(
         catalogClientFactory: widget.catalogClientFactory,
+        marketLocationService: widget.marketLocationService,
         loginOptions: widget.loginOptions,
         allowOrderCreation: widget.allowOrderCreation,
         now: widget.now,

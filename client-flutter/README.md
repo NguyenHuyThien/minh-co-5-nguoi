@@ -20,30 +20,30 @@ Flutter Client phục vụ khách hàng chọn chợ, mua hàng và theo dõi đ
 
 Cấu hình dependency nằm trong [pubspec.yaml](pubspec.yaml); applicationId nằm trong [android/app/build.gradle.kts](android/app/build.gradle.kts).
 
-Project dùng Flutter SDK, `cupertino_icons`, `flutter_test`, `flutter_lints` và **`image_picker: 1.2.3`** đã được duyệt để chọn ảnh Android. Có thêm `http: ^1.6.0` trực tiếp và `shared_preferences: ^2.5.5` cho nền tảng xác thực 15.1, đang kiểm thử bằng HTTP giả; chưa kết nối Backend thật hoặc định vị. Package nền tảng/dependency gián tiếp được ghi trong pubspec.lock.
+Project dùng Flutter SDK, `cupertino_icons`, `flutter_test`, `flutter_lints` và **`image_picker: 1.2.3`** đã được duyệt để chọn ảnh Android. Có thêm `http: ^1.6.0` trực tiếp và `shared_preferences: ^2.5.5` cho nền tảng xác thực 15.1 với HTTP giả trong test. Điểm vào Render UI dùng phiên RAM. Package nền tảng/dependency gián tiếp được ghi trong pubspec.lock.
 
-## Trạng thái chức năng
+## Trạng thái chức năng của bản demo mặc định
 
 | Chức năng | Trạng thái thực tế | Giới hạn |
 |---|---|---|
 | Giao diện đăng nhập | Đã triển khai | Email, mật khẩu, ẩn/hiện mật khẩu và kiểm tra dữ liệu |
 | Giao diện đăng ký khách hàng | Đã triển khai | Họ tên, email, SĐT, mật khẩu, xác nhận mật khẩu |
-| Gửi form tài khoản hợp lệ | Đã có phản hồi giao diện | Chỉ thông báo đang chờ kết nối Backend |
+| Gửi form đăng nhập | Demo phản hồi cục bộ | Bản Render UI gửi khi người dùng bấm và kiểm tra lại qua `/me` |
 | Điều hướng tài khoản | Đã triển khai | Mở đăng ký và quay lại đăng nhập bằng Navigator |
 | Khung NavigationBar theo F6 | Đã triển khai demo | Đi chợ / Giỏ hàng / Đơn hàng; giữ State bằng IndexedStack, chưa nối vào phiên HTTP |
 | Chọn chợ | Đã triển khai **demo với Mock Data** | Danh sách chợ mẫu, chọn và trả kết quả về màn hình trước |
 | Loading, dữ liệu, rỗng, lỗi và thử lại | Đã triển khai cho chợ, khu vực, gian hàng và sản phẩm mẫu | Chuyển kịch bản bằng bộ chọn trên từng màn hình demo |
-| Nền tảng xác thực và lưu token | Đã có code và kiểm thử HTTP giả | Service/model/session, SharedPreferences; chưa bật trong main mặc định |
-| Danh mục HTTP 15.2 | Đã có service/model/giao diện và kiểm thử HTTP giả | Chưa bật trong main, chưa gọi API thật; chỉ đọc, không dùng giỏ demo |
+| Nền tảng xác thực và lưu token | Có code và luồng kiểm thử HTTP giả | Service/model/session, SharedPreferences; có điểm inject factory, chưa bật trong main mặc định |
+| Danh mục HTTP 15.2 | Có service/model/giao diện và khung phiên inject bằng factory | Render UI đọc danh mục thật trong phiên khách hàng, demo dùng danh mục mẫu |
 | Xác thực Backend thật | Chưa tích hợp/kiểm chứng | Chờ base URL và hợp đồng xác thực của nhóm |
-| Chọn chợ gần nhất theo vị trí | Dự kiến | Chưa lấy vị trí, tính khoảng cách hoặc sắp theo khoảng cách |
+| Gợi ý chợ gần nhất | Có trong bản Render UI | Dùng vị trí gần đúng khi bấm; vẫn chọn thủ công nếu thiếu quyền, vị trí hoặc tọa độ chợ |
 | Khu vực và gian hàng | Đã triển khai demo bằng Mock Data | Xem khu vực theo chợ, gian hàng theo khu vực; lọc đúng ID chợ và khu vực, chưa gọi API thật |
 | Tìm kiếm và chi tiết sản phẩm | Đã triển khai demo bằng Mock Data | Danh sách theo gian hàng; tìm tên trong gian hàng hoặc toàn chợ; chi tiết, giá và tồn hàng đều là mẫu |
 | Giỏ hàng nhiều gian hàng trong cùng chợ | Đã triển khai demo bằng Mock Data | Thêm/gộp dòng, số lượng nguyên, ghi chú riêng, nhóm gian hàng, xác nhận xóa và hoàn tác; chỉ giữ trong bộ nhớ |
 | Checkout, chọn khung giờ và xem phí | Đã triển khai demo bằng Mock Data | Phí mẫu 15.000 đồng; xem lại trước tạo đơn local |
 | Tạo đơn local | Đã triển khai demo trong bộ nhớ | Thành công xóa giỏ nhưng giữ chợ; lưu snapshot, chống tạo trùng |
 | Tạo đơn thật | Chưa triển khai | API vẫn là đề xuất, chưa kết nối Backend |
-| Theo dõi đơn hàng | Đã triển khai demo trong bộ nhớ | Danh sách, chi tiết, lịch sử và nút mô phỏng trạng thái; chưa có cập nhật thật |
+| Theo dõi đơn hàng | Render UI đọc đơn của khách, demo dùng đơn mẫu | Danh sách phân trang, chi tiết và lịch sử trạng thái. Kiểm thử Render UI bằng HTTP giả. Nút mô phỏng chỉ có trong demo. |
 | Khiếu nại kèm ảnh | Đã triển khai demo trong bộ nhớ | Chọn ảnh thật, form, xem lại; chưa upload/gửi BQL hoặc xử lý thật |
 
 ### NavigationBar demo theo Lab F6
@@ -61,7 +61,7 @@ Tại màn đăng nhập, bấm **“Trải nghiệm demo đầy đủ”** đ�
 ### Phạm vi demo
 
 - **Chưa kết nối Backend và chưa xác thực người dùng thật.** Gửi form hợp lệ không tạo tài khoản hoặc phiên đăng nhập.
-- Không tạo JWT giả hoặc lưu mật khẩu. Bản mặc định chưa lưu token; TokenStore chỉ hoạt động khi session được khởi tạo rõ ràng, hiện dùng trong test.
+- Demo chỉ kiểm tra dữ liệu nhập. Render UI dùng kho phiên RAM riêng và mở lại bằng form trống khi tiến trình kết thúc.
 - Nút **“Demo chọn chợ · Dữ liệu mẫu”** là lối trải nghiệm giao diện được ghi rõ trên màn hình đăng nhập; không cấp quyền đặt hàng.
 - Tên và địa chỉ chợ trong [MockMarketService](lib/services/mock_market_service.dart) đều là dữ liệu minh họa trong bộ nhớ, không phải danh sách chợ lấy từ API.
 - Không hiển thị khoảng cách, tọa độ hoặc vị trí giả như dữ liệu thật.
@@ -127,27 +127,37 @@ Tại màn đăng nhập, bấm **“Trải nghiệm demo đầy đủ”** đ�
 - [DemoComplaint](lib/models/demo_complaint.dart), [DemoComplaintController](lib/state/demo_complaint_controller.dart) và [DemoComplaintScope](lib/state/demo_complaint_scope.dart) tách dữ liệu/state dùng chung; [ComplaintImageService](lib/services/complaint_image_service.dart) xử lý ảnh thật, [MockComplaintService](lib/services/mock_complaint_service.dart) chỉ mô phỏng lưu local.
 - Quy tắc giới hạn trên là demo được Toàn duyệt, không phải hợp đồng Backend đã chốt. Đơn thật cần kiểm tra quyền sở hữu, điều kiện gửi và upload ở server.
 
-### Nền tảng xác thực 15.1 — chỉ kiểm thử HTTP giả
+### Nền tảng xác thực 15.1 và kiểm thử HTTP giả
 
 - Đã có [AuthUser/LoginResult](lib/models/auth_user.dart), [AuthFailure](lib/models/auth_failure.dart), [ApiConfig](lib/services/api_config.dart), [AuthService](lib/services/auth_service.dart), [TokenStore](lib/services/token_store.dart), [SessionController](lib/state/session_controller.dart), [SessionScope](lib/state/session_scope.dart) và [SessionGate](lib/screens/session_gate.dart).
-- **Chưa gọi API thật.** `main()` chạy `MyApp()` không có `sessionFactory`, không tạo HTTP client, không khôi phục token hoặc tự gọi `/me`. Đăng nhập/đăng ký mặc định vẫn thông báo chờ Backend. Không có base URL mặc định hoặc công tắc tự bật API qua môi trường.
+- **Trong demo**, `main()` chạy `MyApp()` không có `sessionFactory`, không tạo HTTP client, không khôi phục token hoặc tự gọi `/me`. Đăng nhập/đăng ký mặc định vẫn thông báo chờ Backend. Không có base URL mặc định hoặc công tắc tự bật API qua môi trường.
 - Test inject `MockClient` qua service/factory và dùng domain `.invalid` cùng token fixture chỉ trong thư mục test. Không tạo JWT hoặc tài khoản demo trong app để giả xác thực.
 - Hợp đồng tạm theo source Backend đã rà soát: POST `/api/auth/register` gửi `full_name/email/phone/password/role: customer`, nhận user và không tạo phiên; POST `/api/auth/login` nhận token/user; GET `/api/auth/me` dùng Bearer. Cần chốt URL, JSON và lỗi thực tế trước kết nối.
 - Đăng ký thành công (trong test) trả email về form đăng nhập và xóa mật khẩu. Role khác customer hoặc user có trạng thái không active bị chặn trước mở phiên.
 - Chỉ đăng nhập hoàn tất sau khi lưu token thành công. Ghi token lỗi có thể để lại dữ liệu một phần nên controller thử xóa; nếu xóa tiếp tục lỗi thì khóa phiên và cho thử lại đăng xuất.
-- Hợp đồng xác thực đối chiếu `backend@1871c14`: sai đăng nhập 401, tài khoản khóa 403, trùng email/SĐT 409 và quá số lần đăng nhập thất bại 429. Test dùng response `{error: chuỗi}` như middleware hiện tại, không giả định có `code`. Hiển thị thông báo 409 chung cho email/SĐT và 429 yêu cầu chờ; không tự retry hoặc suy đoán từ chuỗi error. Test lỗi server 500 vẫn được giữ riêng. Email chỉ trim, không đổi chữ hoa/thường; mật khẩu giữ nguyên.
+- Hợp đồng xác thực đối chiếu source `backend@255259f` đang được nhập trong merge chưa commit: sai đăng nhập 401, tài khoản khóa 403, trùng email/SĐT 409 và quá số lần đăng nhập thất bại 429; phần này giữ nguyên so với 1871c14. Test dùng response `{error: chuỗi}` như middleware hiện tại, không giả định có `code`. Hiển thị thông báo 409 chung cho email/SĐT và 429 yêu cầu chờ; không tự retry hoặc suy đoán từ chuỗi error. Test lỗi server 500 vẫn được giữ riêng. Email chỉ trim, không đổi chữ hoa/thường; mật khẩu giữ nguyên. Mốc source không chứng minh SHA đang deploy trên Render.
 - Khôi phục phiên phải kiểm tra `/me`. 401 xóa token; lỗi mạng/timeout/500/403 giữ token nhưng chưa mở luồng cần xác thực. Màn tài khoản HTTP có **Kiểm tra lại phiên**; khi xác minh thất bại có **Thử lại kiểm tra phiên** và **Đăng xuất local**. Kiểm tra lại tăng revision nên client danh mục cũ không được tái sử dụng. Không tự gọi `/me` hoặc đăng xuất chỉ vì một GET danh mục trả 403.
 - Đăng xuất local xóa token/user và có callback xóa dữ liệu API theo người dùng khi các luồng đó được tích hợp. Không xóa giỏ/đơn/khiếu nại demo, không tuyên bố đã thu hồi JWT trên server.
 - Xóa token thất bại không báo đăng xuất hoàn tất: khóa API và cho thử lại. Dùng số hiệu thao tác để bỏ response cũ, hàng đợi lưu/xóa để tránh login ghi lại token sau logout.
 - `http` được khai báo trực tiếp; `shared_preferences` lưu đúng khóa token, không lưu mật khẩu. Service sở hữu client, root sở hữu controller được tạo qua factory và dispose đúng vòng đời.
 - Kiểm thử tự động dùng bộ nhớ/SharedPreferences mock, không dùng server hoặc database thật. Các mã lỗi fixture thể hiện hành vi cần kiểm tra, **không chứng minh Backend đã sửa các lỗi được rà soát**.
 
-### Danh mục 15.2 — đã đối chiếu Backend mới, chỉ kiểm thử HTTP giả
+### Nối phiên xác thực với danh mục bằng factory
 
-- Mốc hợp đồng HTTP là `backend@1871c14`; `main@bc77f0c` cung cấp tình huống dữ liệu ba chợ/trạng thái duyệt. Hai nhánh chưa đồng nhất: main còn hành vi auth cũ, chưa mount API đơn khách hàng và có schema/seed khác. Không tự gộp chúng thành một hợp đồng hoặc bản deploy. Chưa gọi Render hoặc xác minh phiên bản triển khai.
+- `MyApp` nhận `sessionFactory` và `catalogClientFactory` tùy chọn. `main()` vẫn chạy `const MyApp()` không truyền factory; không tạo client thật, không có base URL mặc định hoặc cờ môi trường tự bật API. Test inject MockClient, token store trong bộ nhớ và cấu hình domain `.invalid`.
+- Khi có phiên customer hợp lệ và có factory danh mục, [SessionGate](lib/screens/session_gate.dart) mở [ApiSessionPage](lib/screens/api_session_page.dart), gắn với cặp đối tượng phiên và sessionRevision. Không có factory danh mục thì giao diện xác thực độc lập hiện có vẫn hoạt động.
+- Nhánh phiên API sở hữu một CatalogHttpClient và CatalogServices, có Navigator và ScaffoldMessenger riêng. Từ trang tài khoản có thể chọn chợ rồi duyệt khu vực → gian hàng → sản phẩm → chi tiết bằng các màn hiện có. Chợ API chỉ thuộc nhánh này, không thay chợ hoặc giỏ demo. Back ưu tiên màn API con rồi mới trả về hành vi root.
+- Rời phiên đã xác thực hoặc đổi revision sẽ tháo cả nhánh và đóng client cũ. Kiểm tra lại phiên thành công tạo client mới; logout/401 hoặc lỗi kiểm tra phiên không giữ ngăn xếp API cũ. Response đến muộn không phục hồi màn, dữ liệu hoặc thông báo của phiên trước.
+- Giữ nguyên chính sách lỗi: 401 kết thúc đúng phiên, lỗi xóa token khóa truy cập đến khi đăng xuất lại thành công; 403/mạng/server không tự logout hoặc tự gửi lại request. Refresh lỗi vẫn giữ cache theo quy tắc đã duyệt. Không đưa sản phẩm API vào giỏ/checkout/đơn demo, không nối năm nháp 15.3.
+- Kiểm thử giao diện dùng HTTP giả. [Render UI](lib/main_render_ui.dart) truyền hai factory thật khi chạy gói tương tác riêng. Xem hướng dẫn dưới đây để phân biệt với demo.
+- Đăng nhập và đăng ký tự cuộn đến ô đang nhập khi xoay màn hình với bàn phím mở. Khi hủy đăng ký, form đăng nhập giữ dữ liệu và bỏ tiêu điểm. Đăng ký thành công điền email, xóa mật khẩu và bắt đầu lượt kiểm tra mới khi nhập hoặc gửi form.
+
+### Danh mục 15.2 và kiểm thử HTTP giả
+
+- Mốc hợp đồng HTTP được đối chiếu là source `backend@255259f`; fixture ba chợ/trạng thái duyệt tiếp tục dùng dữ liệu đại diện tham khảo từ `main@bc77f0c`, không phải dump database đang deploy. Các mốc 1871c14 và main cũ trong lịch sử không còn là hợp đồng hiện hành. Việc kiểm thử này chỉ dùng HTTP giả; SHA thực tế trên Render chưa được xác minh.
 - [CatalogHttpClient](lib/services/catalog_http_client.dart) đọc danh sách/chi tiết trong `data`. Auth vẫn đọc `user/token`, không dùng chung cách unwrap `data`.
 - MockClient, domain `.invalid`, token fixture và UUID thử chỉ ở test. **Main mặc định không tạo catalog HTTP, không có lối vào HTTP và không khôi phục phiên thật.** Demo giữ nguyên, không fallback sang mock khi HTTP lỗi.
-- Ứng dụng vẫn yêu cầu phiên customer để mở danh mục HTTP theo lựa chọn của Toàn; các route GET danh mục Backend hiện công khai. Đây là chính sách Client, không phải bằng chứng Backend bảo vệ GET bằng JWT.
+- Ứng dụng vẫn yêu cầu phiên customer để mở danh mục HTTP theo lựa chọn của Toàn. Backend cho đọc danh mục công khai; riêng danh sách và chi tiết sản phẩm xác thực JWT khi có header Authorization. Vì Client gửi Bearer, hai route sản phẩm có thể trả 401/403 theo token/trạng thái tài khoản. Các GET chợ/khu vực/gian hàng không kiểm tra JWT; không dùng response giả 401/403 ở chúng làm bằng chứng xác thực phía server.
 
 | Method | Route đã đối chiếu source | Query | Response |
 |---|---|---|---|
@@ -160,19 +170,19 @@ Tại màn đăng nhập, bấm **“Trải nghiệm demo đầy đủ”** đ�
 - UUID chỉ kiểm tra tại biên HTTP; không đổi ID trong Mock Data. Parser tiếp tục từ chối bản ghi hỏng/sai quan hệ thay vì hiển thị một phần.
 - Product API không có `stall_status`. Service tải riêng gian hàng thuộc đúng chợ, đối chiếu `stall_id`, chợ và khu vực nếu có; [Product](lib/models/product.dart) nhận Stall đã xác minh. Không tự thêm `approved` vào JSON thiếu trường. Không xác minh được gian hàng hoặc lỗi tải gian hàng thì báo lỗi cả lượt; gian hàng đã xác minh nhưng bị khóa/chưa duyệt không được hiển thị như sản phẩm khả dụng.
 - Chỉ hiển thị sản phẩm approved thuộc gian hàng approved. Hàng hết tồn vẫn xem được với nhãn hết hàng. Kiểm tra này là snapshot; server vẫn phải kiểm tra lại giá/quyền/trạng thái/tồn kho lúc đặt đơn.
-- Backend 1871c14 còn lọc chợ active tại truy vấn sản phẩm công khai; main bc77f0c chưa có cùng điều kiện. Danh sách sản phẩm công khai vẫn cần xác minh Stall riêng. Trường sơ đồ, chủ sạp, mã hàng và tọa độ thêm trong main không được tự diễn giải thành vị trí/khoảng cách thật trên Flutter. Fixture ba chợ là dữ liệu đại diện trong test, không phải dump database đang deploy; tài khoản seed main không dùng để đăng nhập.
+- Backend 255259f lọc sản phẩm approved, gian hàng approved và chợ active tại truy vấn sản phẩm công khai. Response có thêm stall_code/owner_id/owner_name nhưng không có stall_status; Client vẫn xác minh Stall riêng. Các route khu vực/gian hàng chưa lọc trạng thái chợ; kiểm tra chợ trước mỗi request và thay đổi cache khi chợ inactive chưa được triển khai trong đợt cập nhật test này. Trường sơ đồ, chủ sạp, mã hàng và tọa độ không được tự diễn giải thành vị trí/khoảng cách thật trên Flutter; tài khoản seed không dùng để đăng nhập.
 - [ProductPage/ProductPagination](lib/models/product_page.dart) giữ metadata server. Có nút **Tải thêm**, loading/lỗi/thử tải lại; trang trước được giữ khi tải trang sau lỗi. Từ chối metadata sai, tổng thay đổi hoặc ID lặp giữa các trang; người dùng có thể gửi lại tìm kiếm để làm mới danh sách.
-- main sắp sản phẩm theo `created_at, id`, backend hiện chỉ theo `created_at`. Cần Backend xác nhận thứ tự ổn định khi trùng thời gian; Flutter vẫn chặn dòng trùng và giữ trang trước, không âm thầm bỏ trùng hoặc nới kiểm tra. Đã kiểm thử trang lặp ID rồi thử lại với response ổn định.
+- Truy vấn danh sách sản phẩm công khai trong backend 255259f có `ORDER BY p.created_at DESC, p.id`. Flutter giữ thứ tự server, vẫn chặn dòng trùng và giữ trang trước, không âm thầm bỏ trùng hoặc nới kiểm tra. Test HTTP giả kiểm tra cách Client xử lý thứ tự/metadata và thay đổi dữ liệu giữa các trang; không chứng minh SQL hoặc database thật đã được kiểm thử, cũng không bảo đảm dữ liệu bất biến giữa hai request.
 - Theo F8, danh sách HTTP chợ/khu vực/gian hàng/sản phẩm có **kéo làm mới**, kể cả danh sách ngắn hoặc rỗng. [CatalogRefreshList](lib/widgets/catalog_refresh_list.dart) dùng RefreshIndicator và AlwaysScrollableScrollPhysics; demo vẫn dùng FutureBuilder theo hành vi cũ, không thêm kéo làm mới vào demo.
 - Trong lúc refresh vẫn hiện dữ liệu cũ; lỗi mạng/server/schema giữ dữ liệu và báo SnackBar, kéo lại để thử tiếp. Lượt tải đầu chưa có dữ liệu vẫn có loading/lỗi/thử lại; thành công với mảng rỗng thay danh sách bằng trạng thái rỗng. Không gọi chồng refresh; response sau đổi phạm vi/phiên hoặc Back bị bỏ, 401 vẫn che dữ liệu theo quy tắc phiên.
-- Refresh sản phẩm dùng chợ/gian hàng/từ khóa đã submit hiện tại (không lấy từ khóa đang gõ chưa gửi), tải trang 1. Thành công thay toàn bộ các trang cũ và metadata; thất bại giữ cả danh sách đã tải và metadata cũ. Vô hiệu response Tải thêm đang chờ, khóa Tải thêm trong lúc refresh; đổi Search vẫn bắt đầu lượt tải độc lập. Không thêm vào giỏ demo hoặc gọi API thật.
+- Refresh sản phẩm dùng chợ/gian hàng/từ khóa đã submit hiện tại (không lấy từ khóa đang gõ chưa gửi), tải trang 1. Thành công thay toàn bộ các trang cũ và metadata; thất bại giữ cả danh sách đã tải và metadata cũ. Vô hiệu response Tải thêm đang chờ, khóa Tải thêm trong lúc refresh; đổi Search vẫn bắt đầu lượt tải độc lập. Refresh chỉ đọc danh mục của phiên hiện tại.
 - Search chỉ gửi khi nút/keyboard Search. Đổi từ khóa/chợ/gian hàng hoặc xóa tìm kiếm tải lại trang 1; phản hồi cũ không được trộn vào danh sách mới. Tìm toàn chợ bỏ `stallId` nhưng luôn giữ `marketId`. Demo vẫn tìm local theo từng ký tự.
 - Giữ giá VND nguyên, đọc được `18000.00`, từ chối phần lẻ thay vì làm tròn. Schema NUMERIC vẫn cho phép phần lẻ nên quy ước VND cần nhóm xác nhận trước kết nối thật.
 - HTTP chỉ đọc: không đưa sản phẩm vào giỏ/checkout/đơn demo. Chi tiết tải lại từ service và xác minh gian hàng; ảnh thiếu/lỗi có placeholder/loading/error, test dùng ảnh bộ nhớ, không tải ảnh mạng.
 - Giữ xử lý phiên 401 đúng lượt, response cũ sau logout/phiên mới và 403/404/mạng/timeout. Client gắn với một phiên; nơi tạo client chịu trách nhiệm đóng client.
 - Đã build và chạy lại demo trên emulator-5554 sau cập nhật: chọn chợ → khu vực → gian hàng → tìm tên Rau/xóa từ khóa → chi tiết Cải xanh. Phân trang HTTP được kiểm thử bằng MockClient, chưa bật trong app mặc định.
 - **15.3 đang tạm dừng:** năm file nháp model/lỗi/service/controller/màn hình checkout HTTP chỉ giữ local, không nằm trong phạm vi commit phần đã hoàn thiện; chưa hoàn thiện/kiểm thử và chưa mở trong main. Các endpoint báo phí/khung giờ/chống trùng của nháp vẫn là đề xuất, chưa có route Backend được đăng ký tương ứng.
-- backend 1871c14 đã mount POST `/api/orders`, GET `/api/orders/mine` và GET `/api/orders/mine/:id`; Flutter chưa tích hợp các route này. Payload trực tiếp và `{data: order}` không khớp nháp `quote_id/request_id`. Phí service hiện tạm bằng 0, không phải chính sách được chốt; chưa có quote/khung giờ/idempotency như đề xuất. Không tự gửi lại tạo đơn khi timeout vì có thể server đã commit. main bc77f0c chỉ mount danh sách đơn Admin.
+- Backend 255259f mount `order.routes.js`: POST `/api/orders`, GET `/api/orders/mine` và GET `/api/orders/mine/:id`; Render UI dùng hai GET để đọc đơn của khách. Payload trực tiếp và `{data: order}` không khớp nháp `quote_id/request_id`. Phí service customer hiện tạm bằng 0, không phải chính sách được chốt; chưa có quote/danh sách khung giờ/idempotency như đề xuất. File `orders.routes.js` không được mount trong app.js. Không tự gửi lại tạo đơn khi timeout vì có thể server đã commit.
 - Các thay đổi COD, loại bỏ hàng từ gian hàng khóa và ánh xạ trạng thái đơn cần được chốt cho bước checkout; tác vụ này không sửa demo, Backend hoặc Database.
 
 
@@ -213,6 +223,7 @@ client-flutter/
 │   │   ├── auth_user.dart
 │   │   └── catalog_failure.dart
 │   ├── screens/
+│   │   ├── api_session_page.dart
 │   │   ├── login_page.dart
 │   │   ├── demo_home_page.dart
 │   │   ├── demo_shopping_tab.dart
@@ -290,6 +301,9 @@ client-flutter/
 │   ├── auth_widget_test.dart
 │   ├── auth_test_support.dart
 │   ├── auth_backend_contract_test.dart
+│   ├── api_auth_small_screen_test.dart
+│   ├── session_catalog_test_support.dart
+│   ├── session_catalog_wiring_test.dart
 │   ├── catalog_service_test.dart
 │   ├── catalog_widget_test.dart
 │   ├── catalog_pagination_test.dart
@@ -322,7 +336,58 @@ client-flutter/
 - [validators/auth_validators.dart](lib/validators/auth_validators.dart): quy tắc kiểm tra dùng chung.
 - [test/](test/): kiểm thử validator, form, điều hướng và các trạng thái danh sách chợ, khu vực, gian hàng và sản phẩm.
 
-## Chạy ứng dụng
+## Ba bản Android
+
+| Điểm vào | Hậu tố gói | Cách dùng |
+|---|---|---|
+| [Demo mặc định](lib/main.dart) | Gói gốc | Chạy `flutter run` để dùng dữ liệu mẫu. |
+| [Kiểm tra tự động](lib/main_render.dart) | `.rendercheck` | [Script kiểm tra](tool/render_check.gradle). Một lần đăng nhập thủ công khởi chạy đối chiếu tự động rồi xóa phiên. |
+| [Giao diện Render](lib/main_render_ui.dart) | `.renderui` | Người dùng tự nhập, chọn chợ và duyệt từng màn. APK dùng thư mục build riêng. |
+
+### Đăng nhập và duyệt danh mục Render
+
+1. Mở **Render UI**. Ứng dụng gửi `GET /health` đến địa chỉ HTTPS trong [README nhóm](../README.md). Khi thấy HTTP 200 và máy chủ sẵn sàng, tự nhập email, mật khẩu rồi bấm **Đăng nhập Render** một lần. Nếu kiểm tra kết nối thất bại, nút **Kiểm tra lại kết nối** chỉ gửi lại GET sức khỏe.
+2. Ứng dụng gửi một `POST /api/auth/login` cho lần bấm rồi xác minh `GET /api/auth/me`. Hai phản hồi phải khớp mã và email, cùng vai trò `customer` và trạng thái `active`. Phiên chỉ nằm trong RAM. Chọn **Chọn chợ** rồi vào **Xem khu vực và gian hàng** để đi từ khu đến gian hàng, sản phẩm và chi tiết.
+3. Tìm theo tên trong gian hàng hoặc cả chợ, nhấn **Tìm kiếm**, dùng **Tải thêm** nếu còn trang và kéo xuống để làm mới. Back trở về màn trước. Để kết thúc phiên, về trang tài khoản và bấm **Đăng xuất local**. Mở lại ứng dụng sau khi tiến trình kết thúc sẽ hiện form trống.
+
+Từ trang tài khoản, chọn **Đơn hàng của tôi** để xem đơn của khách đang đăng nhập, kể cả khi chưa chọn chợ. Chạm vào một đơn để xem từng món và tên sạp, ghi chú, địa chỉ, tiền và lịch sử trạng thái. Quay lại để tiếp tục duyệt danh sách. Kéo xuống để cập nhật hoặc bấm **Tải thêm đơn hàng** khi còn trang.
+
+[Client Render UI](lib/services/render_ui_client.dart) chặn chuyển hướng. [Bộ đọc đơn](lib/services/order_read_service.dart) sử dụng các đường dẫn sau với phiên khách hàng đã xác minh.
+
+| Phương thức | Đường dẫn | Dữ liệu hiển thị |
+|---|---|---|
+| GET | `/api/orders/mine?page=1&limit=20` | Danh sách và phân trang |
+| GET | `/api/orders/mine/{id}` | Chi tiết đơn theo UUID |
+
+[Kiểm thử màn đơn](test/customer_orders_ui_test.dart) dùng HTTP giả từ đăng nhập qua danh sách đến chi tiết. Chức năng tạo đơn và mô phỏng trạng thái thuộc bản demo.
+
+Trong **Chọn chợ**, bấm **Tìm chợ gần tôi** và cấp quyền vị trí gần đúng nếu được hỏi. Khoảng cách là ước tính đường chim bay. Chợ thiếu tọa độ vẫn chọn được. Để thử trên AVD, bật Location trong Android rồi bật **Enable GPS signal** và gửi một điểm mẫu bằng **Extended Controls → Location → Set Location**. Tình trạng nghiệm thu trên máy ảo được ghi trong [PLAN.md](PLAN.md).
+
+### Build và cài bản tương tác trên AVD x86_64
+
+Từ thư mục Flutter với SDK và dependency đã có, dùng PowerShell. Thay đường dẫn SDK hoặc ID nếu khác máy. Kiểm tra đúng tên AVD trước khi cài. [Gradle init](tool/render_ui.gradle) và [manifest riêng](tool/render_ui_manifest.xml) đặt hậu tố, nhãn và giới hạn lưu dự phòng cho bản release thử ký bằng khóa debug theo cấu hình dự án.
+
+```powershell
+$initUi = (Resolve-Path tool/render_ui.gradle).Path
+android\gradlew.bat -p android --offline --no-daemon --max-workers=3 -I $initUi '-Ptarget=lib/main_render_ui.dart' '-Pkotlin.incremental=false' '-Ptarget-platform=android-x64' :app:assembleRelease
+if ($LASTEXITCODE -ne 0) { throw 'Build lỗi' }
+$apkUi = 'build/render-ui/outputs/apk/release/app-release.apk'
+$pkgUi = 'com.minhco5nguoi.dichoho.renderui'
+$sdkUi = 'D:\AndroidStudio\Sdk'
+$adbUi = "$sdkUi\platform-tools\adb.exe"
+$deviceUi = 'emulator-5554'
+$metaUi = & "$sdkUi\build-tools\36.0.0\aapt.exe" dump badging $apkUi
+if ($LASTEXITCODE -ne 0 -or !($metaUi -match "^package: name='$([regex]::Escape($pkgUi))' ")) { throw 'Sai gói thử' }
+if (!(& $adbUi -s $deviceUi emu avd name | Select-String '^Medium_Phone\s*$')) { throw 'Sai AVD' }
+if (& $adbUi -s $deviceUi shell pm path $pkgUi | Select-String '^package:') { throw 'Gói đã cài, mở từ biểu tượng Render UI' }
+& $adbUi -s $deviceUi install $apkUi
+if ($LASTEXITCODE -ne 0) { throw 'Cài đặt lỗi' }
+& $adbUi -s $deviceUi shell am start -W -n "$pkgUi/com.minhco5nguoi.dichoho.MainActivity"
+```
+
+Chỉ cài sau khi kiểm đúng hậu tố. Lệnh `flutter run -t lib/main_render_ui.dart` riêng lẻ bỏ qua init script và có thể thay thế gói demo.
+
+## Chạy ứng dụng demo
 
 Cần Flutter SDK tương thích với ràng buộc Dart trong project, Android SDK, JDK và Android Emulator hoặc điện thoại đã bật USB debugging. Kiểm tra môi trường bằng `flutter doctor -v`; hoàn tất Android licenses nếu công cụ yêu cầu.
 
@@ -402,7 +467,13 @@ flutter analyze
 flutter test
 ```
 
-**Kết quả kiểm thử mới nhất: 320 bài đều đạt** khi chạy `flutter test --no-pub --reporter expanded`, thêm 5 bài so với mốc 315: vị trí con trỏ nhập ở ba form khi bàn phím chiếm màn ngang nhỏ và vùng kết quả tìm kiếm có dữ liệu/rỗng. Đã format và analyze riêng 8 file Dart thay đổi, không có vấn đề. Tất cả HTTP vẫn dùng MockClient. Analyze toàn project còn 25 info có sẵn trong nháp 15.3, không có error/warning; lệnh trả exit code 1. Không tắt lint hoặc sửa nháp để báo kết quả sạch giả. 15.3 chưa được kiểm thử/hoàn thiện.
+**Kiểm tra màn hình nhỏ ngày 25/12/2026.** Cả 347 bài đạt khi chạy `flutter --no-version-check --suppress-analytics test --no-pub --reporter expanded`. Bảy bài mới dùng HTTP giả, mô phỏng 320 × 568 và 568 × 320. Sáu tệp Dart đã kiểm tra format. `flutter --no-version-check --suppress-analytics analyze --no-pub` trả mã 1 do 25 thông tin lint trong nháp 15.3. Không có lỗi hoặc cảnh báo. Bàn phím Android và nút Back vật lý của luồng này còn chờ thử trên thiết bị.
+
+**Mốc nối phiên với danh mục trước khi kiểm tra màn hình nhỏ.** File test điều hướng đạt 10/10, toàn bộ đạt 340/340. Đã kiểm chứng cả thông báo từ ScaffoldMessenger gốc trong nhánh API và việc SnackBar danh mục không lọt sang đăng nhập.
+
+**Kết quả lịch sử của lượt cập nhật test hợp đồng backend 255259f ngày 25/12/2026:** `flutter --no-version-check --suppress-analytics test --no-pub --reporter expanded` đạt **330/330**, exit 0 (thêm 10 test: 2 auth, 6 hợp đồng danh mục, 1 phân trang và 1 refresh). Khi đó kiểm tra format đúng 8 file test đã sửa đạt; `flutter --no-version-check --suppress-analytics analyze --no-pub` không có error/warning hoặc chẩn đoán trong test, còn đúng 25 info ở nháp 15.3 nên exit 1. Lượt đó chỉ thay test và tài liệu, toàn bộ lib/, HEAD, stash và index merge đã được đối chiếu giữ nguyên. Đây không phải kết quả của lượt nối phiên với danh mục bằng factory. Chi tiết tiếp nối nằm ở phần cuối [PLAN.md](PLAN.md).
+
+**Kết quả lịch sử trước đợt cập nhật hợp đồng 255259f: 320 bài đều đạt** khi chạy `flutter test --no-pub --reporter expanded`, thêm 5 bài so với mốc 315: vị trí con trỏ nhập ở ba form khi bàn phím chiếm màn ngang nhỏ và vùng kết quả tìm kiếm có dữ liệu/rỗng. Khi đó đã format và analyze riêng 8 file Dart thay đổi, không có vấn đề. Tất cả HTTP dùng MockClient. Analyze toàn project còn 25 info có sẵn trong nháp 15.3, không có error/warning; lệnh trả exit code 1. Không tắt lint hoặc sửa nháp để báo kết quả sạch giả. 15.3 chưa được kiểm thử/hoàn thiện.
 
 Khi chuẩn bị commit, đã kiểm tra lại hai tập source trên bản sao HEAD trong thư mục build/ được ignore, không chuyển nhánh hoặc đụng đến nháp local. Nhóm 41 file tầng dữ liệu cùng giao diện cũ: 145 test đạt và analyze không có vấn đề. Sau khi thêm 46 file giao diện/test/tài liệu: 320 test đạt và analyze không có vấn đề. Cả hai bản sao không chứa năm file nháp 15.3; vì vậy 25 info nêu trên chỉ thuộc workspace có nháp, không thuộc phần source chuẩn bị commit. Không tắt lint hoặc đổi code nháp để có kết quả này; không gọi API thật hoặc chạy lại release trong bước chuẩn bị commit. Danh sách từng nhóm được ghi tại [PLAN.md](PLAN.md).
 
@@ -474,10 +545,12 @@ flutter test test/socket_exception_test.dart
 - [demo_complaint_test.dart](test/demo_complaint_test.dart): ảnh thật PNG/JPEG, sai loại/hỏng/quá dung lượng, bất biến, hủy chọn/quyền ảnh/lost data, điều kiện đơn và nội dung, lưu lỗi/thử lại/chống trùng, Back và màn hình nhỏ. Ảnh [PNG](test/fixtures/complaint_sample.png)/[JPEG](test/fixtures/complaint_sample.jpg) được tạo riêng với chữ MOCK DATA để kiểm thử; không phải ảnh từ chợ.
 
 - [auth_service_session_test.dart](test/auth_service_session_test.dart): JSON/UTF-8, HTTP giả, token và SharedPreferences mock, lỗi HTTP/mạng/timeout, role, khôi phục, lỗi lưu/xóa, logout và response cũ. [auth_widget_test.dart](test/auth_widget_test.dart): form/điều hướng/loading/retry, mặc định không bật session, logout giữ giỏ demo, dispose và màn hình nhỏ. [auth_test_support.dart](test/auth_test_support.dart) chỉ chứa fixture/MockClient dùng trong test.
-- [auth_backend_contract_test.dart](test/auth_backend_contract_test.dart): 7 bài theo response backend 1871c14, 401/403/409 không có code, 429 không tự retry, giữ hoa/thường email và cấu hình đường dẫn. Widget test thêm 429 giữ form và kiểm tra lại phiên 403 → retry/đăng xuất, không tự xóa token vì 403.
+- [auth_backend_contract_test.dart](test/auth_backend_contract_test.dart): response backend 255259f, 401/403/409 không có code, 429 không tự retry, giữ hoa/thường email và cấu hình đường dẫn; bổ sung /me lỗi server rồi khôi phục phiên và chuỗi register → login → me → logout local. Widget test giữ kiểm tra 429 giữ form và kiểm tra lại phiên 403 → retry/đăng xuất, không tự xóa token vì 403.
+- [api_auth_small_screen_test.dart](test/api_auth_small_screen_test.dart) đo vùng nhập và con trỏ khi xoay màn hình với bàn phím giả. Kiểm tra lỗi nhập, 401, 409, đăng ký thành công và Back khi còn chờ phản hồi.
+- [session_catalog_wiring_test.dart](test/session_catalog_wiring_test.dart) kiểm tra MyApp → SessionGate → danh mục theo phiên, vòng đời client, recheck/401/logout, lỗi xóa token, phản hồi muộn và tách SnackBar/giỏ demo. Trên màn hình nhỏ, test mở chi tiết qua khu vực và gian hàng, tìm toàn chợ khi xoay, kiểm tra Back và giữ từ khóa. Cả hai tệp dùng [bộ giả lập phiên và danh mục](test/session_catalog_test_support.dart) với MockClient.
 
 - [catalog_service_test.dart](test/catalog_service_test.dart): contract GET/Bearer/query/UTF-8, giá nguyên, schema/trạng thái/phạm vi, response cũ và 401 đúng phiên. [catalog_widget_test.dart](test/catalog_widget_test.dart): loading/rỗng/lỗi/thử lại, Navigator, tìm submit/xóa/toàn chợ, readonly giữ giỏ demo, đổi phiên/chợ, ảnh bộ nhớ và màn hình nhỏ. [catalog_test_support.dart](test/catalog_test_support.dart) chỉ dùng trong test.
-- [catalog_backend_contract_test.dart](test/catalog_backend_contract_test.dart): 7 bài với dữ liệu đại diện ba chợ main, trường bổ sung/thiếu tọa độ, sạp approved/pending/locked/rejected, tìm tên đúng từng chợ, hàng hết tồn, chi tiết 404 và 403 → kiểm tra `/me` thủ công → vô hiệu client phiên cũ. Test phân trang bổ sung trường hợp trùng created_at/ID và thử lại không nhân đôi.
+- [catalog_backend_contract_test.dart](test/catalog_backend_contract_test.dart): hợp đồng backend 255259f với dữ liệu đại diện ba chợ main/seed; trường bổ sung/thiếu tọa độ, sạp approved/pending/locked/rejected, tìm tên đúng từng chợ, hàng hết tồn, chi tiết 404 và 403 → kiểm tra `/me` thủ công → vô hiệu client phiên cũ. Bổ sung 401/403 qua service danh sách/chi tiết, đơn vị tiếng Việt, URL ảnh có query/đuôi hoa/WebP và giữ thứ tự server khi created_at trùng. Test phân trang tiếp tục kiểm tra ID lặp, tổng giảm làm trang tiếp theo vượt totalPages, giữ trang trước và thử lại không nhân đôi.
 - [catalog_refresh_test.dart](test/catalog_refresh_test.dart): 22 bài với MockClient, thao tác kéo thật trên bốn danh sách ngắn/rỗng, giữ cache và SnackBar khi lỗi, chặn refresh chồng, mảng rỗng mới, 401, sai chợ, đổi chợ/từ khóa và Back. Bao phủ hai trang sản phẩm trước refresh, reset trang 1 khi thành công, giữ phân trang khi lỗi và bỏ response Tải thêm đến muộn; demo không có RefreshIndicator.
 - [demo_navigation_test.dart](test/demo_navigation_test.dart): 14 bài kiểm tra lối mới/cũ, ba mục dùng một AppBar, đồng bộ chợ, Back/thoát, giữ form đăng nhập, thêm hàng từ màn con, giữ vị trí cuộn giỏ/đơn, Hoàn tác qua đổi tab, Hủy/xác nhận đổi chợ, giữ nháp checkout và đơn/ảnh khiếu nại khi thoát/mở lại; bố cục 320 × 568. Test form cũ chỉ thêm chờ bố cục ổn định sau ensureVisible trước khi tap, giữ nguyên kỳ vọng thông báo chờ Backend.
 
@@ -509,4 +582,4 @@ Loading/error dùng FutureBuilder có căn cứ ở F7–F8 và **Phụ lục 3 
 
 ## Hướng phát triển tiếp theo
 
-15.1–15.2 đã cập nhật theo hợp đồng backend 1871c14 và dữ liệu đại diện main bc77f0c, chỉ kiểm thử bằng HTTP giả. Cần xác nhận commit Backend/schema đang deploy, URL và tài khoản customer thật trước khi kết nối. Giữ nháp 15.3 đang tạm dừng; chốt báo phí, khung giờ, người nhận, lỗi từng dòng, trạng thái và chống trùng trước khi thiết kế lại. Flutter chưa tạo/đọc đơn thật hoặc gửi khiếu nại; checkout, đơn và khiếu nại trong app mặc định vẫn là demo trong bộ nhớ. Không dùng khóa bí mật Supabase/database hoặc JWT_SECRET trong Flutter.
+Bản Render UI dùng phiên khách hàng để đọc danh mục và đơn của mình. Xem [PLAN](PLAN.md) để biết mức kiểm chứng từng luồng. Checkout 15.3 đang tạm gác.

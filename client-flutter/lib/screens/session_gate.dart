@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/catalog_http_client.dart';
+import '../services/market_location_service.dart';
 import '../state/session_controller.dart';
 import '../state/session_scope.dart';
 import '../theme/app_theme.dart';
@@ -11,12 +12,14 @@ class SessionGate extends StatelessWidget {
   const SessionGate({
     super.key,
     this.catalogClientFactory,
+    this.marketLocationService,
     this.loginOptions,
     this.allowOrderCreation = false,
     this.now,
   });
   final CatalogHttpClient Function(SessionController session)?
   catalogClientFactory;
+  final MarketLocationService? marketLocationService;
   final LoginViewOptions? loginOptions;
   final bool allowOrderCreation;
   final DateTime Function()? now;
@@ -32,6 +35,7 @@ class SessionGate extends StatelessWidget {
           key: ValueKey((session, session.sessionRevision)),
           session: session,
           catalogClientFactory: catalogClientFactory!,
+          locationService: marketLocationService,
           enableCart: loginOptions != null,
           allowOrderCreation: allowOrderCreation,
           now: now,

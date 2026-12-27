@@ -71,4 +71,34 @@ class CatalogJson {
         ? uri.toString()
         : null;
   }
+
+  static double? _coordinate(Object? value, double min, double max) {
+    double? parsed;
+    if (value is num) {
+      if (!value.isFinite) return null;
+      parsed = value.toDouble();
+    } else if (value is String) {
+      final trimmed = value.trim();
+      if (!RegExp(r'^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$').hasMatch(trimmed)) {
+        return null;
+      }
+      parsed = double.tryParse(trimmed);
+    }
+    if (parsed == null || !parsed.isFinite || parsed < min || parsed > max) {
+      return null;
+    }
+    return parsed;
+  }
+
+  // Chợ thiếu hoặc sai tọa độ vẫn hợp lệ để người dùng chọn thủ công.
+  static ({double? latitude, double? longitude}) coordinates(
+    Map<String, dynamic> json,
+  ) {
+    final latitude = _coordinate(json['latitude'], -90, 90);
+    final longitude = _coordinate(json['longitude'], -180, 180);
+    if (latitude == null || longitude == null) {
+      return (latitude: null, longitude: null);
+    }
+    return (latitude: latitude, longitude: longitude);
+  }
 }

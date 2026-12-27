@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'main.dart';
 import 'screens/login_page.dart';
 import 'services/catalog_http_client.dart';
+import 'services/market_location_service.dart';
 import 'services/render_ui_client.dart';
 import 'services/token_store.dart';
 import 'state/session_controller.dart';
@@ -25,11 +26,13 @@ void main() => runApp(
 
 Widget buildRenderUi({
   required http.Client Function() clientFactory,
+  MarketLocationService? locationService,
   bool allowOrderCreation = false,
   DateTime Function()? now,
   TokenStore? tokenStore,
 }) => _RenderUiHost(
   clientFactory: clientFactory,
+  locationService: locationService ?? const GeolocatorMarketLocationService(),
   allowOrderCreation: allowOrderCreation,
   now: now,
   tokenStore: tokenStore,
@@ -38,12 +41,14 @@ Widget buildRenderUi({
 class _RenderUiHost extends StatefulWidget {
   const _RenderUiHost({
     required this.clientFactory,
+    required this.locationService,
     required this.allowOrderCreation,
     this.now,
     this.tokenStore,
   });
 
   final http.Client Function() clientFactory;
+  final MarketLocationService locationService;
   final bool allowOrderCreation;
   final DateTime Function()? now;
   final TokenStore? tokenStore;
@@ -121,6 +126,7 @@ class _RenderUiHostState extends State<_RenderUiHost> {
   Widget build(BuildContext context) => MyApp(
     sessionFactory: _createSession,
     catalogClientFactory: _createCatalogClient,
+    marketLocationService: widget.locationService,
     allowOrderCreation: widget.allowOrderCreation,
     now: widget.now,
     loginOptions: LoginViewOptions(
