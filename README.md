@@ -15,7 +15,7 @@
 | 3 | **Võ Phan Thanh Ngân** | `231A010596` | [@thanhngan10211-spec](https://github.com/thanhngan10211-spec) | Android Admin (Quản lý chợ) + Support Vận hành | 
 | 4 | **Trịnh Thanh Toàn** | `221A010953` | [@TrinhToan-0410](https://github.com/TrinhToan-0410)| Flutter Client (Ứng dụng khách hàng)| 
 
----
+
 
 ## 2. Cấu trúc thư mục dự án
 
@@ -26,3 +26,15 @@ minh-co-5-nguoi/
 ├── client-flutter/   # Ứng dụng đặt hàng đi chợ hộ cho Khách hàng (Flutter)
 ├── database/         # Script khởi tạo CSDL (schema.sql) và dữ liệu mẫu (seed.sql)
 └── docs/             # Tài liệu phân tích thiết kế & báo cáo đồ án
+```
+
+## 3. Danh sách tài khoản (môi trường test / demo)
+
+| Vai trò / Ứng dụng | Tài khoản / Email | Mật khẩu | 
+| :--- | :--- | :--- | 
+| **App Admin (BQL)** | `admin01@gmail.com` | `Admin@123` | 
+| **Flutter Client (Khách hàng)** | *(cập nhật từ nhóm)* | 
+| **Tiểu thương** | *(cập nhật từ nhóm)* | *(cập nhật)* | 
+| **Người đi chợ hộ** | *(cập nhật từ nhóm)* | *(cập nhật)* | 
+
+
