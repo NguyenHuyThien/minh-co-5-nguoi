@@ -12,10 +12,10 @@ import retrofit2.converter.gson.GsonConverterFactory;
 
 public class ApiClient {
     private static final String BASE_URL = "https://minh-co-5-nguoi.onrender.com/api/";
-    private static Retrofit retrofit;
+    private static ApiService apiService;
 
-    public static ApiService get(Context context) {
-        if (retrofit == null) {
+    public static synchronized ApiService get(Context context) {
+        if (apiService == null) {
             Context appContext = context.getApplicationContext();
 
             HttpLoggingInterceptor logging = new HttpLoggingInterceptor();
@@ -23,10 +23,16 @@ public class ApiClient {
 
             OkHttpClient client = new OkHttpClient.Builder()
                     .addInterceptor(chain -> {
-                        String token = TokenStore.layToken(appContext);
-                        Request.Builder builder = chain.request().newBuilder();
-                        if (token != null && !token.isEmpty()) {
-                            builder.addHeader("Authorization", "Bearer " + token);
+                        Request original = chain.request();
+                        String path = original.url().encodedPath();
+                        boolean isAuthEndpoint = path.endsWith("/auth/login") || path.endsWith("/auth/register");
+
+                        Request.Builder builder = original.newBuilder();
+                        if (!isAuthEndpoint) {
+                            String token = TokenStore.layToken(appContext);
+                            if (token != null && !token.isEmpty()) {
+                                builder.header("Authorization", "Bearer " + token);
+                            }
                         }
                         return chain.proceed(builder.build());
                     })
@@ -36,12 +42,14 @@ public class ApiClient {
                     .writeTimeout(90, TimeUnit.SECONDS)
                     .build();
 
-            retrofit = new Retrofit.Builder()
+            Retrofit retrofit = new Retrofit.Builder()
                     .baseUrl(BASE_URL)
                     .client(client)
                     .addConverterFactory(GsonConverterFactory.create())
                     .build();
+
+            apiService = retrofit.create(ApiService.class);
         }
-        return retrofit.create(ApiService.class);
+        return apiService;
     }
 }

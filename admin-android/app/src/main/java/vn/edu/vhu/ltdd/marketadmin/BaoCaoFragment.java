@@ -10,7 +10,9 @@ import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.FrameLayout;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -21,23 +23,30 @@ import androidx.fragment.app.Fragment;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
+import vn.edu.vhu.ltdd.marketadmin.api.ApiService;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class BaoCaoFragment extends Fragment {
 
+    private static final String TIMEZONE_VN = "Asia/Ho_Chi_Minh";
+
     private TextView tvTieuDeBaoCao;
     private TextView tvTongQuanBaoCao;
+    private TextView tvNgayBaoCao;
+    private Spinner spLocThoiGianBaoCao;
     private TextView btnLamMoiBaoCao;
     private TextView tvBcGianHangHoatDong;
     private TextView tvBcGianHangNgung;
@@ -57,50 +66,40 @@ public class BaoCaoFragment extends Fragment {
     private BieuDoTronView bieuDoTronView;
     private BieuDoDoanhSoView bieuDoView;
 
-    public static final List<GianHangThongKe> danhSachGianHang = new ArrayList<>();
     public static final List<DoanhSoKhuVuc> danhSachDoanhSoKhuVuc = new ArrayList<>();
 
-    private int soGianHangHoatDongApi = 0;
-    private int soGianHangNgungApi = 0;
-    private long tongDonApi = 0L;
-    private long soDonHoanTatApi = 0L;
-    private long soDonDangXuLyApi = 0L;
-    private long soDonHuyApi = 0L;
-    private long doanhSoChoHienTaiApi = 0L;
+    private boolean dangTaiBaoCao = false;
+    private boolean coDuLieuHopLe = false;
+    private boolean dangDungFallback = false;
+    @Nullable
+    private String loiBaoCao = null;
+    @Nullable
+    private Date lanCapNhatCuoi = null;
 
+    private long soSapHoatDongApi = 0L;
+    private long soSapNgungApi = 0L;
+    private long tongDonApi = 0L;
+    private long donHoanTatApi = 0L;
+    private long donDangXuLyApi = 0L;
+    private long donDaHuyApi = 0L;
+    private double tyLeHuyApi = 0.0;
+    private long doanhSoHoanTatApi = 0L;
     private int requestVersion = 0;
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuBaoCao();
 
-    public static class GianHangThongKe {
-        public final String marketId;
-        public final String khuVuc;
-        public final String trangThaiDuyet;
-
-        public GianHangThongKe(String marketId, String khuVuc, String trangThaiDuyet) {
-            this.marketId = marketId;
-            this.khuVuc = khuVuc;
-            this.trangThaiDuyet = trangThaiDuyet;
-        }
-    }
-
     public static class DoanhSoKhuVuc {
         public final String marketId;
         public final String tenKhuVuc;
-        public long doanhSo;
+        public final boolean active;
+        public final long doanhSo;
 
-        public DoanhSoKhuVuc(String marketId, String tenKhuVuc, long doanhSo) {
+        public DoanhSoKhuVuc(String marketId, String tenKhuVuc, boolean active, long doanhSo) {
             this.marketId = marketId;
             this.tenKhuVuc = tenKhuVuc;
+            this.active = active;
             this.doanhSo = doanhSo;
-        }
-    }
-
-    public static void capNhatDanhSachGianHang(List<GianHangThongKe> items) {
-        danhSachGianHang.clear();
-        if (items != null) {
-            danhSachGianHang.addAll(items);
         }
     }
 
@@ -113,6 +112,8 @@ public class BaoCaoFragment extends Fragment {
 
         tvTieuDeBaoCao = view.findViewById(R.id.tvTieuDeBaoCao);
         tvTongQuanBaoCao = view.findViewById(R.id.tvTongQuanBaoCao);
+        tvNgayBaoCao = view.findViewById(R.id.tvNgayBaoCao);
+        spLocThoiGianBaoCao = view.findViewById(R.id.spLocThoiGianBaoCao);
         btnLamMoiBaoCao = view.findViewById(R.id.btnLamMoiBaoCao);
         tvBcGianHangHoatDong = view.findViewById(R.id.tvBcGianHangHoatDong);
         tvBcGianHangNgung = view.findViewById(R.id.tvBcGianHangNgung);
@@ -132,18 +133,32 @@ public class BaoCaoFragment extends Fragment {
         if (btnLamMoiBaoCao != null) {
             btnLamMoiBaoCao.setOnClickListener(v -> taiDuLieuBaoCao());
         }
+        if (spLocThoiGianBaoCao != null) {
+            spLocThoiGianBaoCao.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                    capNhatNhanKhoangThoiGian();
+                    taiDuLieuBaoCao();
+                }
 
-        if (getContext() != null) {
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {
+                }
+            });
+        }
+
+        Context ctx = getContext();
+        if (ctx != null) {
+            Context appCtx = ctx.getApplicationContext();
             if (containerBieuDoTron != null) {
-                bieuDoTronView = new BieuDoTronView(getContext());
+                bieuDoTronView = new BieuDoTronView(appCtx);
                 containerBieuDoTron.removeAllViews();
                 containerBieuDoTron.addView(bieuDoTronView, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
             }
-
             if (containerBieuDoKhuVuc != null) {
-                bieuDoView = new BieuDoDoanhSoView(getContext());
+                bieuDoView = new BieuDoDoanhSoView(appCtx);
                 containerBieuDoKhuVuc.removeAllViews();
                 containerBieuDoKhuVuc.addView(bieuDoView, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -151,7 +166,8 @@ public class BaoCaoFragment extends Fragment {
             }
         }
 
-        capNhatBaoCao();
+        capNhatNhanKhoangThoiGian();
+        capNhatGiaoDien();
         return view;
     }
 
@@ -165,205 +181,449 @@ public class BaoCaoFragment extends Fragment {
     @Override
     public void onStop() {
         super.onStop();
+        requestVersion++;
+        dangTaiBaoCao = false;
         MarketRepository.removeMarketChangeListener(marketListener);
     }
 
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        if (containerBieuDoTron != null) containerBieuDoTron.removeAllViews();
+        if (containerBieuDoKhuVuc != null) containerBieuDoKhuVuc.removeAllViews();
+        bieuDoTronView = null;
+        bieuDoView = null;
+
+        tvTieuDeBaoCao = null;
+        tvTongQuanBaoCao = null;
+        tvNgayBaoCao = null;
+        spLocThoiGianBaoCao = null;
+        btnLamMoiBaoCao = null;
+        tvBcGianHangHoatDong = null;
+        tvBcGianHangNgung = null;
+        tvBcTongDonHang = null;
+        tvBcTyLeDonHuy = null;
+        tvTieuDeBieuDoTron = null;
+        tvDonHoanTat = null;
+        tvDonDangXuLy = null;
+        tvDonDaHuy = null;
+        tvChiTietTrangThaiDon = null;
+        tvChiTietDoanhSoKhuVuc = null;
+        tvHoatDongSoLuong = null;
+        tvTamNgungSoLuong = null;
+        containerBieuDoTron = null;
+        containerBieuDoKhuVuc = null;
+    }
+
+    private String[] layKhoangThoiGianIso() {
+        int pos = spLocThoiGianBaoCao != null ? spLocThoiGianBaoCao.getSelectedItemPosition() : 0;
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone(TIMEZONE_VN));
+
+        Calendar toCal = Calendar.getInstance(TimeZone.getTimeZone(TIMEZONE_VN));
+        String to = sdf.format(toCal.getTime());
+
+        Calendar fromCal = (Calendar) toCal.clone();
+        if (pos == 1) {
+            fromCal.add(Calendar.DAY_OF_YEAR, -6);
+        } else if (pos == 2) {
+            fromCal.add(Calendar.DAY_OF_YEAR, -29);
+        }
+        return new String[]{sdf.format(fromCal.getTime()), to};
+    }
+
+    private void capNhatNhanKhoangThoiGian() {
+        if (tvNgayBaoCao == null) return;
+        String[] range = layKhoangThoiGianIso();
+        tvNgayBaoCao.setText("Kỳ báo cáo: " + range[0] + " → " + range[1]);
+    }
+
     private void taiDuLieuBaoCao() {
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null) return;
+
+        final Context appCtx = ctx.getApplicationContext();
         final int currentVersion = ++requestVersion;
-        soGianHangHoatDongApi = 0;
-        soGianHangNgungApi = 0;
-        tongDonApi = 0L;
-        soDonHoanTatApi = 0L;
-        soDonDangXuLyApi = 0L;
-        soDonHuyApi = 0L;
-        doanhSoChoHienTaiApi = 0L;
-        danhSachDoanhSoKhuVuc.clear();
-        capNhatBaoCao();
+        dangTaiBaoCao = true;
+        dangDungFallback = false;
+        loiBaoCao = null;
+        capNhatGiaoDien();
 
-        if (getContext() == null) return;
-
-        final String currentMarketId = !TextUtils.isEmpty(MarketRepository.currentMarketId)
+        String[] range = layKhoangThoiGianIso();
+        String marketId = !TextUtils.isEmpty(MarketRepository.currentMarketId)
                 ? MarketRepository.currentMarketId.trim()
                 : null;
-        final String tenChoHienTai = !TextUtils.isEmpty(MarketRepository.currentMarketName)
-                ? MarketRepository.currentMarketName.trim()
-                : "Tất cả chợ";
 
-        ApiClient.get(getContext()).getStalls(currentMarketId, null, null)
-                .enqueue(new Callback<>() {
+        ApiService api = ApiClient.get(appCtx);
+        api.getAdminReportSummary(range[0], range[1], marketId, TIMEZONE_VN)
+                .enqueue(new Callback<ApiModels.ItemResponse<ApiModels.AdminReportSummary>>() {
+                    @Override
+                    public void onResponse(@NonNull Call<ApiModels.ItemResponse<ApiModels.AdminReportSummary>> call,
+                                           @NonNull Response<ApiModels.ItemResponse<ApiModels.AdminReportSummary>> response) {
+                        if (!isAdded() || currentVersion != requestVersion) return;
+
+                        if (!response.isSuccessful() || response.body() == null || response.body().data == null) {
+                            chayFallbackBaoCao(appCtx, api, range[0], range[1], marketId, currentVersion, response.code());
+                            return;
+                        }
+
+                        dangTaiBaoCao = false;
+                        dangDungFallback = false;
+                        lanCapNhatCuoi = new Date();
+                        apDungSummaryTuServer(response.body().data, marketId);
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<ApiModels.ItemResponse<ApiModels.AdminReportSummary>> call,
+                                          @NonNull Throwable t) {
+                        if (!isAdded() || currentVersion != requestVersion) return;
+                        chayFallbackBaoCao(appCtx, api, range[0], range[1], marketId, currentVersion, -1);
+                    }
+                });
+    }
+
+    private void chayFallbackBaoCao(@NonNull Context appCtx,
+                                    @NonNull ApiService api,
+                                    @NonNull String from,
+                                    @NonNull String to,
+                                    @Nullable String marketId,
+                                    int currentVersion,
+                                    int summaryCode) {
+        final FallbackState state = new FallbackState();
+
+        if (!TextUtils.isEmpty(MarketRepository.currentMarketId)) {
+            state.marketNames.put(
+                    MarketRepository.currentMarketId.trim(),
+                    layTenChoTheoId(MarketRepository.currentMarketId)
+            );
+        }
+        for (DoanhSoKhuVuc old : danhSachDoanhSoKhuVuc) {
+            if (old != null && !TextUtils.isEmpty(old.marketId)) {
+                state.marketNames.putIfAbsent(old.marketId.trim(), old.tenKhuVuc);
+                state.marketActive.putIfAbsent(old.marketId.trim(), old.active);
+            }
+        }
+
+        final Runnable tryRender = () -> {
+            if (!isAdded() || currentVersion != requestVersion) return;
+            if (!state.marketsDone || !state.stallsDone || !state.ordersDone || !state.revenueDone) return;
+
+            dangTaiBaoCao = false;
+            if (!state.marketsOk && !state.stallsOk && !state.ordersOk && !state.revenueOk) {
+                dangDungFallback = false;
+                coDuLieuHopLe = false;
+                loiBaoCao = summaryCode > 0
+                        ? "Không tải được báo cáo (mã " + summaryCode + ")"
+                        : "Lỗi kết nối máy chủ thống kê";
+                hienToastLoi(loiBaoCao);
+                capNhatGiaoDien();
+                return;
+            }
+
+            dangDungFallback = true;
+            coDuLieuHopLe = true;
+            lanCapNhatCuoi = new Date();
+            loiBaoCao = summaryCode == 404
+                    ? "Fallback summary 404"
+                    : "Fallback thống kê";
+
+            tongDonApi = state.tongDon;
+            donHoanTatApi = state.donHoanTat;
+            donDaHuyApi = state.donDaHuy;
+            donDangXuLyApi = Math.max(0L, tongDonApi - donHoanTatApi - donDaHuyApi);
+            tyLeHuyApi = tongDonApi == 0L ? 0.0 : (donDaHuyApi * 100.0) / tongDonApi;
+
+            soSapHoatDongApi = state.sapHoatDong;
+            soSapNgungApi = state.sapNgung;
+
+            Map<String, Long> mergedRevenue = new LinkedHashMap<>();
+            for (Map.Entry<String, Long> entry : state.revenueByMarketFromOrders.entrySet()) {
+                mergedRevenue.put(entry.getKey(), Math.max(0L, entry.getValue()));
+            }
+            for (Map.Entry<String, Long> entry : state.revenueByMarketFromReport.entrySet()) {
+                long reportRev = Math.max(0L, entry.getValue());
+                if (reportRev > 0L || !mergedRevenue.containsKey(entry.getKey())) {
+                    mergedRevenue.put(entry.getKey(), reportRev);
+                }
+            }
+
+            danhSachDoanhSoKhuVuc.clear();
+            for (Map.Entry<String, String> entry : state.marketNames.entrySet()) {
+                String mId = entry.getKey();
+                String name = entry.getValue();
+                boolean isActive = state.marketActive.containsKey(mId) ? state.marketActive.get(mId) : true;
+                long rev = mergedRevenue.containsKey(mId) ? mergedRevenue.get(mId) : 0L;
+                danhSachDoanhSoKhuVuc.add(new DoanhSoKhuVuc(mId, name, isActive, rev));
+            }
+            for (Map.Entry<String, Long> entry : mergedRevenue.entrySet()) {
+                String mId = entry.getKey();
+                if (state.marketNames.containsKey(mId)) continue;
+                danhSachDoanhSoKhuVuc.add(new DoanhSoKhuVuc(mId, layTenChoTheoId(mId), true, entry.getValue()));
+            }
+
+            long selectedRev = 0L;
+            if (!TextUtils.isEmpty(marketId) && mergedRevenue.containsKey(marketId)) {
+                selectedRev = mergedRevenue.get(marketId);
+            } else {
+                for (long v : mergedRevenue.values()) {
+                    selectedRev += v;
+                }
+            }
+            doanhSoHoanTatApi = selectedRev > 0L ? selectedRev : state.doanhThuTuDon;
+
+            capNhatGiaoDien();
+        };
+
+        api.getMarkets().enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
+            @Override
+            public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                                   @NonNull Response<ApiModels.ListResponse<ApiModels.Market>> response) {
+                if (!isAdded() || currentVersion != requestVersion) return;
+                state.marketsDone = true;
+                if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                    state.marketsOk = true;
+                    state.marketNames.clear();
+                    state.marketActive.clear();
+                    for (ApiModels.Market m : response.body().data) {
+                        if (m == null || TextUtils.isEmpty(m.id)) continue;
+                        String id = m.id.trim();
+                        boolean active = TextUtils.isEmpty(m.status) || "active".equalsIgnoreCase(m.status.trim());
+                        String baseName = !TextUtils.isEmpty(m.name) ? m.name.trim() : id;
+                        String label = active ? baseName : (baseName + " (ngừng)");
+                        state.marketNames.put(id, label);
+                        state.marketActive.put(id, active);
+                    }
+                }
+                tryRender.run();
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                                  @NonNull Throwable t) {
+                if (!isAdded() || currentVersion != requestVersion) return;
+                state.marketsDone = true;
+                tryRender.run();
+            }
+        });
+
+        api.getStalls(marketId, null, null)
+                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {
                         if (!isAdded() || currentVersion != requestVersion) return;
+                        state.stallsDone = true;
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
-                            int demApproved = 0;
-                            int demNgung = 0;
-                            List<GianHangThongKe> listTam = new ArrayList<>();
+                            state.stallsOk = true;
+                            long active = 0L;
+                            long inactive = 0L;
                             for (ApiModels.Stall s : response.body().data) {
-                                String status = s.status != null ? s.status.trim().toLowerCase(Locale.ROOT) : "";
-                                String trangThaiDuyet = "approved".equals(status)
-                                        ? "DA_DUYET"
-                                        : status.toUpperCase(Locale.ROOT);
-                                if ("approved".equals(status) || "active".equals(status)) {
-                                    demApproved++;
-                                } else if ("locked".equals(status) || "suspended".equals(status) || "inactive".equals(status)) {
-                                    demNgung++;
+                                if (s == null) continue;
+                                if (!TextUtils.isEmpty(marketId) && !TextUtils.isEmpty(s.marketId)
+                                        && !marketId.equals(s.marketId.trim())) {
+                                    continue;
                                 }
-                                listTam.add(new GianHangThongKe(
-                                        s.marketId != null ? s.marketId : "",
-                                        s.areaId != null ? s.areaId : "",
-                                        trangThaiDuyet
-                                ));
+                                String st = s.status != null ? s.status.trim().toLowerCase(Locale.ROOT) : "";
+                                if ("approved".equals(st) || "active".equals(st)) {
+                                    active++;
+                                } else if ("locked".equals(st) || "inactive".equals(st) || "rejected".equals(st)) {
+                                    inactive++;
+                                }
                             }
-                            soGianHangHoatDongApi = demApproved;
-                            soGianHangNgungApi = demNgung;
-                            capNhatDanhSachGianHang(listTam);
-                            capNhatBaoCao();
+                            state.sapHoatDong = active;
+                            state.sapNgung = inactive;
                         }
+                        tryRender.run();
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                           @NonNull Throwable t) {
                         if (!isAdded() || currentVersion != requestVersion) return;
-                        Toast.makeText(getContext(),
-                                "Không tải được danh sách sạp hàng",
-                                Toast.LENGTH_SHORT).show();
+                        state.stallsDone = true;
+                        tryRender.run();
                     }
                 });
 
-        ApiClient.get(getContext()).getOrders(null, null, null, currentMarketId)
-                .enqueue(new Callback<>() {
+        api.getOrders(null, null, null, null)
+                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Order>>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Order>> response) {
                         if (!isAdded() || currentVersion != requestVersion) return;
+                        state.ordersDone = true;
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
-                            long tong = 0L;
-                            long hoanTat = 0L;
-                            long dangXuLy = 0L;
-                            long huy = 0L;
-                            long doanhSo = 0L;
-
+                            state.ordersOk = true;
+                            long total = 0L;
+                            long done = 0L;
+                            long cancelled = 0L;
+                            long revDoneSelected = 0L;
                             for (ApiModels.Order o : response.body().data) {
-                                tong++;
-                                String status = o.status != null ? o.status.trim().toLowerCase(Locale.ROOT) : "";
-                                if ("completed".equals(status)) {
-                                    hoanTat++;
-                                    doanhSo += Math.round(o.totalAmount);
-                                } else if ("cancelled".equals(status)) {
-                                    huy++;
-                                } else {
-                                    dangXuLy++;
-                                    doanhSo += Math.round(o.totalAmount);
+                                if (o == null) continue;
+                                String orderMarketId = o.marketId != null ? o.marketId.trim() : "";
+                                String st = o.status != null ? o.status.trim().toLowerCase(Locale.ROOT) : "";
+                                boolean isDone = "delivered".equals(st) || "completed".equals(st);
+                                boolean isCancelled = "cancelled".equals(st);
+                                long amount = Math.max(0L, Math.round(o.totalAmount));
+
+                                if (isDone && !TextUtils.isEmpty(orderMarketId)) {
+                                    long prev = state.revenueByMarketFromOrders.containsKey(orderMarketId)
+                                            ? state.revenueByMarketFromOrders.get(orderMarketId) : 0L;
+                                    state.revenueByMarketFromOrders.put(orderMarketId, prev + amount);
+                                }
+
+                                if (!TextUtils.isEmpty(marketId) && !marketId.equals(orderMarketId)) {
+                                    continue;
+                                }
+                                total++;
+                                if (isDone) {
+                                    done++;
+                                    revDoneSelected += amount;
+                                } else if (isCancelled) {
+                                    cancelled++;
                                 }
                             }
-
-                            tongDonApi = tong;
-                            soDonHoanTatApi = hoanTat;
-                            soDonDangXuLyApi = dangXuLy;
-                            soDonHuyApi = huy;
-                            doanhSoChoHienTaiApi = doanhSo;
-                            capNhatBaoCao();
+                            state.tongDon = total;
+                            state.donHoanTat = done;
+                            state.donDaHuy = cancelled;
+                            state.doanhThuTuDon = revDoneSelected;
                         }
+                        tryRender.run();
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                           @NonNull Throwable t) {
                         if (!isAdded() || currentVersion != requestVersion) return;
-                        Toast.makeText(getContext(),
-                                "Không tải được danh sách đơn hàng",
-                                Toast.LENGTH_SHORT).show();
+                        state.ordersDone = true;
+                        tryRender.run();
                     }
                 });
 
-        ApiClient.get(getContext()).getMarkets()
-                .enqueue(new Callback<>() {
+        api.getMarketRevenueReport(from, to)
+                .enqueue(new Callback<List<ApiModels.MarketRevenueReport>>() {
                     @Override
-                    public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
-                                           @NonNull Response<ApiModels.ListResponse<ApiModels.Market>> response) {
+                    public void onResponse(@NonNull Call<List<ApiModels.MarketRevenueReport>> call,
+                                           @NonNull Response<List<ApiModels.MarketRevenueReport>> response) {
                         if (!isAdded() || currentVersion != requestVersion) return;
-                        if (!response.isSuccessful() || response.body() == null || response.body().data == null) {
-                            return;
+                        state.revenueDone = true;
+                        if (response.isSuccessful() && response.body() != null) {
+                            state.revenueOk = true;
+                            for (ApiModels.MarketRevenueReport r : response.body()) {
+                                if (r == null || TextUtils.isEmpty(r.marketId)) continue;
+                                String mId = r.marketId.trim();
+                                long prev = state.revenueByMarketFromReport.containsKey(mId)
+                                        ? state.revenueByMarketFromReport.get(mId) : 0L;
+                                state.revenueByMarketFromReport.put(mId, prev + Math.max(0L, Math.round(r.totalRevenue)));
+                            }
                         }
-
-                        List<ApiModels.Market> markets = response.body().data;
-                        if (markets.isEmpty()) return;
-
-                        final Map<String, DoanhSoKhuVuc> mapCho = new LinkedHashMap<>();
-                        for (ApiModels.Market m : markets) {
-                            String id = m.id != null ? m.id.trim() : "";
-                            String ten = !TextUtils.isEmpty(m.name) ? m.name.trim() : id;
-                            long doanhSoKhoiTao = (!TextUtils.isEmpty(currentMarketId) && currentMarketId.equals(id))
-                                    ? doanhSoChoHienTaiApi : 0L;
-                            mapCho.put(id, new DoanhSoKhuVuc(id, ten, doanhSoKhoiTao));
-                        }
-                        dongBoDanhSachDoanhSo(mapCho);
-                        capNhatBaoCao();
-
-                        for (ApiModels.Market m : markets) {
-                            final String marketId = m.id != null ? m.id.trim() : "";
-                            if (TextUtils.isEmpty(marketId)) continue;
-
-                            ApiClient.get(getContext()).getOrders(null, null, null, marketId)
-                                    .enqueue(new Callback<>() {
-                                        @Override
-                                        public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
-                                                               @NonNull Response<ApiModels.ListResponse<ApiModels.Order>> res) {
-                                            if (!isAdded() || currentVersion != requestVersion) return;
-                                            long tongDoanhSo = 0L;
-                                            if (res.isSuccessful() && res.body() != null && res.body().data != null) {
-                                                for (ApiModels.Order o : res.body().data) {
-                                                    String status = o.status != null ? o.status.trim().toLowerCase(Locale.ROOT) : "";
-                                                    if (!"cancelled".equals(status)) {
-                                                        tongDoanhSo += Math.round(o.totalAmount);
-                                                    }
-                                                }
-                                            }
-                                            DoanhSoKhuVuc item = mapCho.get(marketId);
-                                            if (item != null) {
-                                                item.doanhSo = tongDoanhSo;
-                                            }
-                                            if (marketId.equals(currentMarketId)) {
-                                                doanhSoChoHienTaiApi = tongDoanhSo;
-                                            }
-                                            dongBoDanhSachDoanhSo(mapCho);
-                                            capNhatBaoCao();
-                                        }
-
-                                        @Override
-                                        public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
-                                                              @NonNull Throwable t) {
-                                        }
-                                    });
-                        }
+                        tryRender.run();
                     }
 
                     @Override
-                    public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                    public void onFailure(@NonNull Call<List<ApiModels.MarketRevenueReport>> call,
                                           @NonNull Throwable t) {
                         if (!isAdded() || currentVersion != requestVersion) return;
-                        danhSachDoanhSoKhuVuc.clear();
-                        if (doanhSoChoHienTaiApi > 0) {
-                            danhSachDoanhSoKhuVuc.add(new DoanhSoKhuVuc(
-                                    currentMarketId != null ? currentMarketId : "",
-                                    tenChoHienTai,
-                                    doanhSoChoHienTaiApi
-                            ));
-                        }
-                        capNhatBaoCao();
+                        state.revenueDone = true;
+                        tryRender.run();
                     }
                 });
     }
 
-    private void dongBoDanhSachDoanhSo(Map<String, DoanhSoKhuVuc> mapCho) {
-        danhSachDoanhSoKhuVuc.clear();
-        danhSachDoanhSoKhuVuc.addAll(mapCho.values());
+    private String layTenChoTheoId(@Nullable String marketId) {
+        if (TextUtils.isEmpty(marketId)) return "Chợ";
+        String id = marketId.trim();
+        if (!TextUtils.isEmpty(MarketRepository.currentMarketId)
+                && id.equals(MarketRepository.currentMarketId.trim())
+                && !TextUtils.isEmpty(MarketRepository.currentMarketName)) {
+            return MarketRepository.currentMarketName.trim();
+        }
+        return id;
     }
 
-    private void capNhatBaoCao() {
-        if (tvTieuDeBaoCao == null) return;
+    private static class FallbackState {
+        boolean marketsDone = false;
+        boolean stallsDone = false;
+        boolean ordersDone = false;
+        boolean revenueDone = false;
+
+        boolean marketsOk = false;
+        boolean stallsOk = false;
+        boolean ordersOk = false;
+        boolean revenueOk = false;
+
+        long sapHoatDong = 0L;
+        long sapNgung = 0L;
+        long tongDon = 0L;
+        long donHoanTat = 0L;
+        long donDaHuy = 0L;
+        long doanhThuTuDon = 0L;
+
+        final Map<String, String> marketNames = new LinkedHashMap<>();
+        final Map<String, Boolean> marketActive = new LinkedHashMap<>();
+        final Map<String, Long> revenueByMarketFromOrders = new LinkedHashMap<>();
+        final Map<String, Long> revenueByMarketFromReport = new LinkedHashMap<>();
+    }
+
+    private void apDungSummaryTuServer(@NonNull ApiModels.AdminReportSummary data,
+                                       @Nullable String selectedMarketId) {
+        coDuLieuHopLe = true;
+        dangDungFallback = false;
+        loiBaoCao = null;
+
+        tongDonApi = Math.max(0L, data.totalOrders);
+        donHoanTatApi = Math.max(0L, data.completedOrders);
+        donDaHuyApi = Math.max(0L, data.cancelledOrders);
+        donDangXuLyApi = Math.max(0L, tongDonApi - donHoanTatApi - donDaHuyApi);
+        doanhSoHoanTatApi = Math.max(0L, Math.round(data.completedRevenue));
+        soSapHoatDongApi = Math.max(0L, data.totalActiveStalls);
+        tyLeHuyApi = tongDonApi == 0L ? 0.0 : data.cancelRate;
+
+        long inactiveMarkets = 0L;
+        danhSachDoanhSoKhuVuc.clear();
+        if (data.markets != null) {
+            for (ApiModels.MarketStatItem m : data.markets) {
+                if (m == null) continue;
+                boolean isActive = TextUtils.isEmpty(m.marketStatus)
+                        || "active".equalsIgnoreCase(m.marketStatus.trim());
+                if (!isActive) inactiveMarkets++;
+                String baseName = !TextUtils.isEmpty(m.marketName) ? m.marketName.trim() : m.marketId;
+                String label = isActive ? baseName : (baseName + " (ngừng)");
+                danhSachDoanhSoKhuVuc.add(new DoanhSoKhuVuc(
+                        m.marketId != null ? m.marketId.trim() : "",
+                        label,
+                        isActive,
+                        Math.max(0L, Math.round(m.completedRevenue))
+                ));
+            }
+        }
+        soSapNgungApi = inactiveMarkets;
+
+        if (!TextUtils.isEmpty(selectedMarketId) && danhSachDoanhSoKhuVuc.isEmpty() && doanhSoHoanTatApi > 0L) {
+            String tenCho = !TextUtils.isEmpty(MarketRepository.currentMarketName)
+                    ? MarketRepository.currentMarketName.trim()
+                    : selectedMarketId;
+            danhSachDoanhSoKhuVuc.add(new DoanhSoKhuVuc(selectedMarketId, tenCho, true, doanhSoHoanTatApi));
+        }
+
+        capNhatGiaoDien();
+    }
+
+    private void hienToastLoi(String msg) {
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null) return;
+        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private String dinhDangNhanCapNhatTheoNgay() {
+        Date ref = lanCapNhatCuoi != null ? lanCapNhatCuoi : new Date();
+        SimpleDateFormat fmt = new SimpleDateFormat("dd/MM/yyyy · HH:mm", Locale.getDefault());
+        fmt.setTimeZone(TimeZone.getTimeZone(TIMEZONE_VN));
+        return "Cập nhật " + fmt.format(ref);
+    }
+
+    private void capNhatGiaoDien() {
+        if (!isAdded() || tvTieuDeBaoCao == null) return;
 
         String currentMarketId = MarketRepository.currentMarketId;
         String tenCho = TextUtils.isEmpty(MarketRepository.currentMarketName)
@@ -374,100 +634,58 @@ public class BaoCaoFragment extends Fragment {
             tvTieuDeBieuDoTron.setText("Trạng thái đơn hàng");
         }
 
-        SimpleDateFormat sdf = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault());
-        tvTongQuanBaoCao.setText("Cập nhật lúc: " + sdf.format(new Date()));
+        float chartAlpha = dangTaiBaoCao ? 0.5f : 1.0f;
+        if (containerBieuDoTron != null) containerBieuDoTron.setAlpha(chartAlpha);
+        if (containerBieuDoKhuVuc != null) containerBieuDoKhuVuc.setAlpha(chartAlpha);
 
-        int soGianHangHoatDong = soGianHangHoatDongApi;
-        int soGianHangNgung = soGianHangNgungApi;
-        if (soGianHangHoatDong == 0 && soGianHangNgung == 0 && !danhSachGianHang.isEmpty()) {
-            for (GianHangThongKe gh : danhSachGianHang) {
-                if (thuocChoHienTai(gh.marketId, currentMarketId)) {
-                    if ("DA_DUYET".equals(gh.trangThaiDuyet)) {
-                        soGianHangHoatDong++;
-                    } else if ("LOCKED".equals(gh.trangThaiDuyet) || "SUSPENDED".equals(gh.trangThaiDuyet)) {
-                        soGianHangNgung++;
-                    }
-                }
+        if (tvTongQuanBaoCao != null) {
+            if (dangTaiBaoCao) {
+                tvTongQuanBaoCao.setText("Đang tải thống kê...");
+            } else if (coDuLieuHopLe || dangDungFallback) {
+                tvTongQuanBaoCao.setText(dinhDangNhanCapNhatTheoNgay());
+            } else if (!TextUtils.isEmpty(loiBaoCao)) {
+                tvTongQuanBaoCao.setText(loiBaoCao);
+            } else {
+                tvTongQuanBaoCao.setText(dinhDangNhanCapNhatTheoNgay());
             }
         }
 
-        tvBcGianHangHoatDong.setText(String.valueOf(soGianHangHoatDong));
-        if (tvBcGianHangNgung != null) {
-            tvBcGianHangNgung.setText(String.valueOf(soGianHangNgung));
-        }
-        if (tvHoatDongSoLuong != null) {
-            tvHoatDongSoLuong.setText(soGianHangHoatDong + " sạp hàng");
-        }
-        if (tvTamNgungSoLuong != null) {
-            tvTamNgungSoLuong.setText(soGianHangNgung + " sạp hàng");
-        }
+        if (tvBcGianHangHoatDong != null) tvBcGianHangHoatDong.setText(String.valueOf(soSapHoatDongApi));
+        if (tvBcGianHangNgung != null) tvBcGianHangNgung.setText(String.valueOf(soSapNgungApi));
+        if (tvHoatDongSoLuong != null) tvHoatDongSoLuong.setText(soSapHoatDongApi + " sạp hàng");
+        if (tvTamNgungSoLuong != null) tvTamNgungSoLuong.setText(soSapNgungApi + " sạp hàng");
 
-        long tongDon = tongDonApi;
-        long hoanTat = soDonHoanTatApi;
-        long dangXuLy = soDonDangXuLyApi;
-        long soDonHuy = soDonHuyApi;
-        long doanhSoChoFallback = doanhSoChoHienTaiApi;
+        if (tvBcTongDonHang != null) tvBcTongDonHang.setText(String.valueOf(tongDonApi));
 
-        if (tongDon == 0 && !DonDiChoFragment.tatCaDonDiCho.isEmpty()) {
-            doanhSoChoFallback = 0L;
-            hoanTat = 0L;
-            dangXuLy = 0L;
-            soDonHuy = 0L;
-            for (DonDiChoFragment.DonDiCho don : DonDiChoFragment.tatCaDonDiCho) {
-                if (thuocChoHienTai(don.marketId, currentMarketId)) {
-                    tongDon++;
-                    if ("completed".equals(don.trangThai)) {
-                        hoanTat++;
-                        doanhSoChoFallback += don.tongTien;
-                    } else if ("cancelled".equals(don.trangThai)) {
-                        soDonHuy++;
-                    } else {
-                        dangXuLy++;
-                        doanhSoChoFallback += don.tongTien;
-                    }
-                }
-            }
-        }
+        double ptHoanTat = tongDonApi == 0L ? 0.0 : (donHoanTatApi * 100.0) / tongDonApi;
+        double ptDangXuLy = tongDonApi == 0L ? 0.0 : (donDangXuLyApi * 100.0) / tongDonApi;
+        double ptHuy = tongDonApi == 0L ? 0.0 : tyLeHuyApi;
 
-        if (tvBcTongDonHang != null) {
-            tvBcTongDonHang.setText(String.valueOf(tongDon));
-        }
-
-        double tyLeHuy = tongDon == 0 ? 0.0 : (soDonHuy * 100.0) / tongDon;
-        double ptHoanTat = tongDon == 0 ? 0.0 : (hoanTat * 100.0) / tongDon;
-        double ptDangXuLy = tongDon == 0 ? 0.0 : (dangXuLy * 100.0) / tongDon;
-
-        tvBcTyLeDonHuy.setText(String.format(Locale.US, "%.1f%%", tyLeHuy));
-
-        if (tvDonHoanTat != null) {
-            tvDonHoanTat.setText(String.format(Locale.US, "%d đơn (%.1f%%)", hoanTat, ptHoanTat));
-        }
-        if (tvDonDangXuLy != null) {
-            tvDonDangXuLy.setText(String.format(Locale.US, "%d đơn (%.1f%%)", dangXuLy, ptDangXuLy));
-        }
-        if (tvDonDaHuy != null) {
-            tvDonDaHuy.setText(String.format(Locale.US, "%d đơn (%.1f%%)", soDonHuy, tyLeHuy));
+        if (tvBcTyLeDonHuy != null) tvBcTyLeDonHuy.setText(String.format(Locale.US, "%.1f%%", ptHuy));
+        if (tvDonHoanTat != null) tvDonHoanTat.setText(String.format(Locale.US, "%d đơn (%.1f%%)", donHoanTatApi, ptHoanTat));
+        if (tvDonDangXuLy != null) tvDonDangXuLy.setText(String.format(Locale.US, "%d đơn (%.1f%%)", donDangXuLyApi, ptDangXuLy));
+        if (tvDonDaHuy != null) tvDonDaHuy.setText(String.format(Locale.US, "%d đơn (%.1f%%)", donDaHuyApi, ptHuy));
+        if (tvChiTietTrangThaiDon != null) {
+            tvChiTietTrangThaiDon.setText("Hoàn tất: " + donHoanTatApi
+                    + " · Đang xử lý: " + donDangXuLyApi
+                    + " · Đã hủy: " + donDaHuyApi);
         }
 
         if (bieuDoTronView != null) {
-            bieuDoTronView.setData(hoanTat, dangXuLy, soDonHuy);
+            bieuDoTronView.setData(donHoanTatApi, donDangXuLyApi, donDaHuyApi);
         }
 
         Map<String, BarItem> mapBars = new LinkedHashMap<>();
         for (DoanhSoKhuVuc item : danhSachDoanhSoKhuVuc) {
+            if (item == null) continue;
             String kv = TextUtils.isEmpty(item.tenKhuVuc) ? "Chợ" : item.tenKhuVuc;
             boolean isSelected = !TextUtils.isEmpty(currentMarketId) && currentMarketId.equals(item.marketId);
             mapBars.put(kv, new BarItem(kv, item.doanhSo, isSelected));
         }
 
-        if (mapBars.isEmpty() && doanhSoChoFallback > 0) {
-            mapBars.put(tenCho, new BarItem(tenCho, doanhSoChoFallback, true));
-        }
-
         List<BarItem> bars = new ArrayList<>(mapBars.values());
-        StringBuilder sb = new StringBuilder();
         NumberFormat nf = NumberFormat.getInstance(new Locale("vi", "VN"));
-
+        StringBuilder sb = new StringBuilder();
         for (BarItem bar : bars) {
             if (sb.length() > 0) sb.append("\n");
             sb.append(bar.selected ? "▶ " : "• ")
@@ -477,21 +695,19 @@ public class BaoCaoFragment extends Fragment {
                     .append(" đ");
         }
 
-        if (sb.length() == 0) {
-            tvChiTietDoanhSoKhuVuc.setText("Chưa có dữ liệu doanh số");
-        } else {
-            tvChiTietDoanhSoKhuVuc.setText(sb.toString());
+        if (tvChiTietDoanhSoKhuVuc != null) {
+            if (sb.length() == 0) {
+                tvChiTietDoanhSoKhuVuc.setText(coDuLieuHopLe
+                        ? "Chưa có dữ liệu doanh số trong kỳ này"
+                        : "Chưa có dữ liệu doanh số");
+            } else {
+                tvChiTietDoanhSoKhuVuc.setText(sb.toString());
+            }
         }
 
         if (bieuDoView != null) {
             bieuDoView.setData(bars);
         }
-    }
-
-    private static boolean thuocChoHienTai(String itemMarketId, String currentMarketId) {
-        return TextUtils.isEmpty(currentMarketId)
-                || TextUtils.isEmpty(itemMarketId)
-                || currentMarketId.equals(itemMarketId);
     }
 
     private static class BarItem {
@@ -564,7 +780,6 @@ public class BaoCaoFragment extends Fragment {
             }
 
             float startAngle = -90f;
-
             if (hoanTat > 0) {
                 float sweep = (hoanTat * 360f) / tong;
                 arcPaint.setColor(Color.parseColor("#16A34A"));

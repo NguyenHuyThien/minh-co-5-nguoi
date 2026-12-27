@@ -98,9 +98,10 @@ public interface ApiService {
 
     @GET("complaints")
     Call<ApiModels.ListResponse<ApiModels.Complaint>> getComplaints(
-            @Query("customer_id") String customerId,
-            @Query("order_id") String orderId,
-            @Query("status") String status
+            @Query("status") String status,
+            @Query("orderId") String orderId,
+            @Query("customerId") String customerId,
+            @Query("marketId") String marketId
     );
 
     @GET("complaints/{id}")
@@ -112,10 +113,21 @@ public interface ApiService {
             @Body ApiModels.UpdateComplaintStatusRequest body
     );
 
+    @GET("users")
+    Call<ApiModels.ListResponse<ApiModels.User>> getUsersByRole(
+            @Query("role") String role,
+            @Query("market_id") String marketId
+    );
+
+    @GET("shoppers")
+    Call<ApiModels.ListResponse<ApiModels.User>> getShoppers(@Query("market_id") String marketId);
+
     @GET("reports/orders")
     Call<ApiModels.OrderReport> getOrderReport(
             @Query("from") String from,
-            @Query("to") String to
+            @Query("to") String to,
+            @Query("marketId") String marketId,
+            @Query("timezone") String timezone
     );
 
     @GET("reports/markets")
@@ -124,11 +136,18 @@ public interface ApiService {
             @Query("to") String to
     );
 
-    @GET("users")
-    Call<ApiModels.ListResponse<ApiModels.User>> getUsersByRole(
-            @Query("role") String role,
-            @Query("market_id") String marketId
+    @GET("reports/markets")
+    Call<List<ApiModels.MarketRevenueReport>> getMarketRevenueReport(
+            @Query("from") String from,
+            @Query("to") String to,
+            @Query("timezone") String timezone
     );
-    @GET("shoppers")
-    Call<ApiModels.ListResponse<ApiModels.User>> getShoppers(@Query("market_id") String marketId);
+
+    @GET("reports/admin-summary")
+    Call<ApiModels.ItemResponse<ApiModels.AdminReportSummary>> getAdminReportSummary(
+            @Query("from") String from,
+            @Query("to") String to,
+            @Query("marketId") String marketId,
+            @Query("timezone") String timezone
+    );
 }

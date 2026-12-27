@@ -62,25 +62,28 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
     public void onBindViewHolder(@NonNull TieuThuongViewHolder holder, int position) {
         TieuThuong tt = listTieuThuong.get(position);
 
-        List<SapHang> dsSapSoHuu = sapTheoTieuThuong.containsKey(tt.maTT)
-                ? sapTheoTieuThuong.get(tt.maTT)
-                : MarketRepository.laySapCuaTieuThuong(tt.maTT);
+        List<SapHang> dsSapSoHuu = laySapTheoKey(tt.maTT);
+        if (dsSapSoHuu == null) {
+            dsSapSoHuu = MarketRepository.laySapCuaTieuThuong(tt.maTT);
+        }
         if (dsSapSoHuu == null) {
             dsSapSoHuu = Collections.emptyList();
         }
 
-        List<String> dsViPham = lichSuViPhamTheoTT.containsKey(tt.maTT)
-                ? lichSuViPhamTheoTT.get(tt.maTT)
-                : (tt.lichSuViPham != null ? tt.lichSuViPham : Collections.emptyList());
+        List<String> dsViPham = layViPhamTheoKey(tt.maTT);
+        if (dsViPham == null) {
+            dsViPham = (tt.lichSuViPham != null ? tt.lichSuViPham : Collections.emptyList());
+        }
 
         int tongSap = dsSapSoHuu.size();
-        int soDuocDuyet = 0;
+        int soHoatDong = 0;
         int soBiKhoa = 0;
         StringBuilder lyDoKhoa = new StringBuilder();
 
         for (SapHang s : dsSapSoHuu) {
-            if (s.trangThai == 1) {
-                soDuocDuyet++;
+            if (s == null) continue;
+            if (s.trangThai == 2) {
+                soHoatDong++;
             } else if (s.trangThai == -2) {
                 soBiKhoa++;
                 if (lyDoKhoa.length() > 0) lyDoKhoa.append("; ");
@@ -94,7 +97,7 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
         String tieuDe = (tt.hoTen == null || tt.hoTen.trim().isEmpty())
                 ? "Chưa gán chủ sạp" : tt.hoTen.trim();
         holder.tvMaTT.setText(tieuDe);
-        holder.tvHoTenTT.setText("Đang sở hữu: " + soDuocDuyet + " sạp hàng");
+        holder.tvHoTenTT.setText("Đang sở hữu: " + tongSap + " sạp hàng");
 
         String sdtHienThi = (tt.soDienThoai == null || tt.soDienThoai.trim().isEmpty())
                 ? "Chưa có" : tt.soDienThoai.trim();
@@ -120,13 +123,47 @@ public class TieuThuongAdapter extends RecyclerView.Adapter<TieuThuongAdapter.Ti
             holder.tvTrangThaiTT.setText("Khóa " + soBiKhoa + "/" + tongSap);
             holder.tvTrangThaiTT.setTextColor(Color.parseColor("#B45309"));
             holder.tvTrangThaiTT.setBackgroundColor(Color.parseColor("#FEF3C7"));
-        } else {
+        } else if (soHoatDong > 0) {
             holder.tvTrangThaiTT.setText("Hoạt động");
             holder.tvTrangThaiTT.setTextColor(Color.parseColor("#15803D"));
             holder.tvTrangThaiTT.setBackgroundColor(Color.parseColor("#DCFCE7"));
+        } else {
+            holder.tvTrangThaiTT.setText("Chờ duyệt");
+            holder.tvTrangThaiTT.setTextColor(Color.parseColor("#B45309"));
+            holder.tvTrangThaiTT.setBackgroundColor(Color.parseColor("#FEF3C7"));
         }
 
-        holder.itemView.setOnClickListener(v -> listener.onTieuThuongClick(tt));
+        holder.itemView.setOnClickListener(v -> {
+            if (listener != null) listener.onTieuThuongClick(tt);
+        });
+    }
+
+    private List<SapHang> laySapTheoKey(String maTT) {
+        if (sapTheoTieuThuong == null || maTT == null) return null;
+        if (sapTheoTieuThuong.containsKey(maTT)) {
+            return sapTheoTieuThuong.get(maTT);
+        }
+        String target = maTT.trim();
+        for (Map.Entry<String, List<SapHang>> entry : sapTheoTieuThuong.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().trim().equalsIgnoreCase(target)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private List<String> layViPhamTheoKey(String maTT) {
+        if (lichSuViPhamTheoTT == null || maTT == null) return null;
+        if (lichSuViPhamTheoTT.containsKey(maTT)) {
+            return lichSuViPhamTheoTT.get(maTT);
+        }
+        String target = maTT.trim();
+        for (Map.Entry<String, List<String>> entry : lichSuViPhamTheoTT.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().trim().equalsIgnoreCase(target)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     @Override

@@ -20,6 +20,8 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
+import java.util.Locale;
+
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
@@ -104,9 +106,8 @@ public class LoginActivity extends AppCompatActivity {
             @Override
             public void onResponse(Call<ApiModels.LoginResponse> call,
                                    Response<ApiModels.LoginResponse> response) {
-                setLoading(false);
-
                 if (!response.isSuccessful() || response.body() == null) {
+                    setLoading(false);
                     if (response.code() == 401) {
                         tilPassword.setError("Sai email hoặc mật khẩu!");
                         Toast.makeText(LoginActivity.this, "Sai email hoặc mật khẩu!", Toast.LENGTH_LONG).show();
@@ -120,21 +121,25 @@ public class LoginActivity extends AppCompatActivity {
 
                 ApiModels.LoginResponse res = response.body();
                 if (TextUtils.isEmpty(res.token)) {
+                    setLoading(false);
                     Toast.makeText(LoginActivity.this, "Phản hồi thiếu token đăng nhập.", Toast.LENGTH_LONG).show();
                     return;
                 }
 
-                // TODO: bật lại khi có tài khoản admin
-                /*
-                if (res.user != null && res.user.role != null
-                        && !"admin".equalsIgnoreCase(res.user.role)) {
+                String role = (res.user != null && res.user.role != null)
+                        ? res.user.role.trim().toLowerCase(Locale.ROOT)
+                        : "";
+                if (!"admin".equals(role)) {
+                    TokenStore.xoaToken(LoginActivity.this);
+                    xoaThongTinUser();
+                    setLoading(false);
                     Toast.makeText(LoginActivity.this, "Tài khoản này không có quyền Admin.", Toast.LENGTH_LONG).show();
                     return;
                 }
-                */
 
                 TokenStore.luuToken(LoginActivity.this, res.token);
                 luuThongTinUser(email, res.user);
+                setLoading(false);
 
                 Toast.makeText(LoginActivity.this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show();
 
@@ -150,6 +155,13 @@ public class LoginActivity extends AppCompatActivity {
                 Toast.makeText(LoginActivity.this, "Không kết nối được máy chủ: " + t.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    private void xoaThongTinUser() {
+        getSharedPreferences("auth_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply();
     }
 
     private void luuThongTinUser(String emailFallback, ApiModels.User user) {

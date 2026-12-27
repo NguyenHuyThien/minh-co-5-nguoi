@@ -1,5 +1,6 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -20,10 +21,13 @@ import com.google.android.material.card.MaterialCardView;
 import java.text.SimpleDateFormat;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -33,6 +37,9 @@ import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class TrangChuFragment extends Fragment {
+
+    private static final int PRODUCT_PAGE_SIZE = 100;
+    private static final String TIMEZONE_VN = "Asia/Ho_Chi_Minh";
 
     private TextView tvTenChoTrangChu;
     private TextView tvKpiSapHoatDong;
@@ -46,7 +53,12 @@ public class TrangChuFragment extends Fragment {
     private TextView tvBadgeDonDoiGan;
     private TextView tvBadgeKhieuNaiCanXuLy;
 
+    private final Set<String> activeMarketIds = new HashSet<>();
+    private final Map<String, String> orderMarketMapLocal = new HashMap<>();
     private int kpiRequestVersion = 0;
+
+    private final MarketRepository.OnMarketChangeListener marketListener =
+            (marketId, marketName) -> capNhatThongTinChoVaKpi();
 
     @Nullable
     @Override
@@ -58,15 +70,40 @@ public class TrangChuFragment extends Fragment {
         anhXaView(view);
         ganSuKienDieuHuong(view);
         ganToggleXemThem();
-        capNhatThongTinChoVaKpi();
+        capNhatTenChoHienThi();
 
         return view;
     }
 
     @Override
-    public void onResume() {
-        super.onResume();
+    public void onStart() {
+        super.onStart();
+        MarketRepository.addMarketChangeListener(marketListener);
         capNhatThongTinChoVaKpi();
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        kpiRequestVersion++;
+        MarketRepository.removeMarketChangeListener(marketListener);
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        kpiRequestVersion++;
+        orderMarketMapLocal.clear();
+        tvTenChoTrangChu = null;
+        tvKpiSapHoatDong = null;
+        tvKpiDoanhThuHomNay = null;
+        tvThongKeNhanhCho = null;
+        btnXemThemDichVu = null;
+        layoutDichVuMoRong = null;
+        tvBadgeHoSoChoDuyet = null;
+        tvBadgeMatHangChoDuyet = null;
+        tvBadgeDonDoiGan = null;
+        tvBadgeKhieuNaiCanXuLy = null;
     }
 
     public void reloadTuServer() {
@@ -145,8 +182,49 @@ public class TrangChuFragment extends Fragment {
         });
     }
 
+    private boolean laChoDangHoatDong(@Nullable String marketId) {
+        if (TextUtils.isEmpty(marketId)) return false;
+        return activeMarketIds.contains(marketId.trim());
+    }
+
+    private static String layNgayHomNayVN() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+        sdf.setTimeZone(TimeZone.getTimeZone(TIMEZONE_VN));
+        return sdf.format(new Date());
+    }
+
+    private static boolean laThoiGianHomNayVN(@Nullable String rawIso, String homNayVN) {
+        if (TextUtils.isEmpty(rawIso)) return false;
+        String s = rawIso.trim();
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd HH:mm:ss",
+                "yyyy-MM-dd"
+        };
+        for (String p : patterns) {
+            try {
+                SimpleDateFormat in = new SimpleDateFormat(p, Locale.US);
+                if (p.endsWith("'Z'")) {
+                    in.setTimeZone(TimeZone.getTimeZone("UTC"));
+                }
+                Date d = in.parse(s);
+                if (d != null) {
+                    SimpleDateFormat out = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+                    out.setTimeZone(TimeZone.getTimeZone(TIMEZONE_VN));
+                    return homNayVN.equals(out.format(d));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return s.startsWith(homNayVN);
+    }
+
     private void capNhatThongTinChoVaKpi() {
-        if (!isAdded() || getContext() == null) return;
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
 
         capNhatTenChoHienThi();
 
@@ -154,12 +232,48 @@ public class TrangChuFragment extends Fragment {
         final String marketId = MarketRepository.currentMarketId;
 
         if (marketId == null || marketId.trim().isEmpty()) {
+            orderMarketMapLocal.clear();
             ganKpiMacDinh("--", "--");
             ganBadgeCanXuLy(-1, -1, -1, -1);
             return;
         }
 
-        ApiClient.get(requireContext()).getStalls(marketId, null, null)
+        final String targetMarketId = marketId.trim();
+
+        ApiClient.get(appCtx).getMarkets()
+                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Market>>() {
+                    @Override
+                    public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                                           @NonNull Response<ApiModels.ListResponse<ApiModels.Market>> response) {
+                        if (!isAdded() || version != kpiRequestVersion) return;
+                        activeMarketIds.clear();
+                        if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                            for (ApiModels.Market m : response.body().data) {
+                                if (m == null || TextUtils.isEmpty(m.id)) continue;
+                                String st = m.status != null ? m.status.trim().toLowerCase(Locale.ROOT) : "";
+                                if ("active".equals(st)) {
+                                    activeMarketIds.add(m.id.trim());
+                                }
+                            }
+                        }
+                        taiStallsTrangChu(appCtx, targetMarketId, version);
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Market>> call,
+                                          @NonNull Throwable t) {
+                        if (!isAdded() || version != kpiRequestVersion) return;
+                        taiStallsTrangChu(appCtx, targetMarketId, version);
+                    }
+                });
+
+        taiThongKeCanXuLyVaDoanhThu(appCtx, targetMarketId, version);
+    }
+
+    private void taiStallsTrangChu(Context appCtx, String marketId, int version) {
+        if (!isAdded()) return;
+
+        ApiClient.get(appCtx).getStalls(marketId, null, null)
                 .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
@@ -172,28 +286,36 @@ public class TrangChuFragment extends Fragment {
                         }
 
                         List<ApiModels.Stall> ds = response.body().data;
-                        int hoatDong = 0;
+                        int demApproved = 0;
                         int sapTrong = 0;
                         int choDuyet = 0;
 
                         for (ApiModels.Stall s : ds) {
+                            if (s == null) continue;
+                            String itemMarketId = s.marketId != null ? s.marketId.trim() : "";
+                            if (!itemMarketId.isEmpty() && !marketId.equals(itemMarketId)) continue;
+
                             String status = s.status != null ? s.status.trim().toLowerCase(Locale.ROOT) : "";
-                            if (status.contains("pending") || status.contains("cho_duyet")) {
+                            if ("approved".equals(status)) {
+                                demApproved++;
+                            } else if ("pending".equals(status) || status.contains("cho_duyet")) {
                                 choDuyet++;
-                            } else if (status.contains("empty") || status.contains("trong") || status.contains("available")) {
+                            } else if ("empty".equals(status) || status.contains("trong") || "available".equals(status)) {
                                 sapTrong++;
-                            } else {
-                                hoatDong++;
                             }
                         }
+
+                        boolean choActive = laChoDangHoatDong(marketId);
+                        int hoatDong = choActive ? demApproved : 0;
 
                         if (tvKpiSapHoatDong != null) {
                             tvKpiSapHoatDong.setText(String.valueOf(hoatDong));
                         }
                         if (tvThongKeNhanhCho != null) {
+                            String suffix = choActive ? "" : " (chợ ngừng)";
                             tvThongKeNhanhCho.setText("Hoạt động: " + hoatDong
                                     + " • Sạp trống: " + sapTrong
-                                    + " • Chờ duyệt: " + choDuyet);
+                                    + " • Chờ duyệt: " + choDuyet + suffix);
                         }
                         capNhatBadge(tvBadgeHoSoChoDuyet, choDuyet, "hồ sơ");
                     }
@@ -206,102 +328,190 @@ public class TrangChuFragment extends Fragment {
                         capNhatBadge(tvBadgeHoSoChoDuyet, -1, "hồ sơ");
                     }
                 });
-
-        taiThongKeCanXuLyVaDoanhThu(marketId, version);
     }
 
-    private void taiThongKeCanXuLyVaDoanhThu(String marketId, int version) {
-        if (getContext() == null) return;
+    private void taiThongKeCanXuLyVaDoanhThu(Context appCtx, String marketId, int version) {
+        if (!isAdded()) return;
 
-        ApiClient.get(requireContext()).getProducts(null, marketId, null, null, 1, 100)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Product>>() {
-                    @Override
-                    public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Product>> call,
-                                           @NonNull Response<ApiModels.ListResponse<ApiModels.Product>> response) {
-                        if (!isAdded() || version != kpiRequestVersion) return;
-                        if (!response.isSuccessful() || response.body() == null || response.body().data == null) {
-                            capNhatBadge(tvBadgeMatHangChoDuyet, -1, "mặt hàng");
-                            return;
-                        }
-                        int choDuyet = 0;
-                        for (ApiModels.Product p : response.body().data) {
-                            String itemMarketId = p.marketId != null ? p.marketId.trim() : "";
-                            if (!itemMarketId.isEmpty() && !marketId.equals(itemMarketId)) continue;
-                            String st = p.status != null ? p.status.trim().toLowerCase(Locale.ROOT) : "";
-                            if ("pending".equals(st)) choDuyet++;
-                        }
-                        capNhatBadge(tvBadgeMatHangChoDuyet, choDuyet, "mặt hàng");
-                    }
+        taiMatHangChoDuyetTrang(appCtx, marketId, version, 1, 0);
 
-                    @Override
-                    public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Product>> call,
-                                          @NonNull Throwable t) {
-                        if (!isAdded() || version != kpiRequestVersion) return;
-                        capNhatBadge(tvBadgeMatHangChoDuyet, -1, "mặt hàng");
-                    }
-                });
-
-        ApiClient.get(requireContext()).getOrders(null, null, null, marketId)
+        ApiClient.get(appCtx).getOrders(null, null, null, marketId)
                 .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Order>>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Order>> response) {
                         if (!isAdded() || version != kpiRequestVersion) return;
                         Set<String> orderIdsCuaCho = new HashSet<>();
+                        Map<String, String> mapChoCuaVersion = new HashMap<>();
                         int doiGan = 0;
                         double doanhThuHomNay = 0;
-                        String homNayPrefix = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
-                                .format(new Date());
+                        double doanhThuTongCho = 0;
+                        String homNayVN = layNgayHomNayVN();
 
                         boolean ok = response.isSuccessful() && response.body() != null && response.body().data != null;
                         if (ok) {
                             for (ApiModels.Order o : response.body().data) {
                                 if (o == null) continue;
+                                String itemMarketId = o.marketId != null ? o.marketId.trim() : "";
+                                if (!itemMarketId.isEmpty() && !marketId.equals(itemMarketId)) continue;
+
                                 if (!TextUtils.isEmpty(o.id)) {
                                     String oid = o.id.trim();
                                     orderIdsCuaCho.add(oid);
-                                    KhieuNaiFragment.orderMarketMap.put(oid, marketId);
+                                    mapChoCuaVersion.put(oid, marketId);
                                 }
                                 String st = o.status != null ? o.status.trim().toLowerCase(Locale.ROOT) : "";
                                 if ("pending".equals(st) && TextUtils.isEmpty(o.shopperId)) {
                                     doiGan++;
                                 }
 
-                                boolean laHomNay = o.createdAt != null && o.createdAt.startsWith(homNayPrefix);
-                                boolean hopLe = !"cancelled".equals(st)
-                                        && !"canceled".equals(st)
-                                        && !"rejected".equals(st);
-                                if (laHomNay && hopLe) {
-                                    doanhThuHomNay += o.totalAmount;
+                                boolean isDone = "completed".equals(st) || "delivered".equals(st);
+                                if (isDone) {
+                                    doanhThuTongCho += Math.max(0.0, o.totalAmount);
+                                    if (laThoiGianHomNayVN(o.createdAt, homNayVN)) {
+                                        doanhThuHomNay += Math.max(0.0, o.totalAmount);
+                                    }
                                 }
                             }
+                            orderMarketMapLocal.clear();
+                            orderMarketMapLocal.putAll(mapChoCuaVersion);
+
                             capNhatBadge(tvBadgeDonDoiGan, doiGan, "đơn");
-                            if (tvKpiDoanhThuHomNay != null) {
-                                tvKpiDoanhThuHomNay.setText(formatTienNgan(doanhThuHomNay));
+                            if (doanhThuHomNay > 0 || doanhThuTongCho > 0) {
+                                double hienThi = doanhThuHomNay > 0 ? doanhThuHomNay : doanhThuTongCho;
+                                if (tvKpiDoanhThuHomNay != null) {
+                                    tvKpiDoanhThuHomNay.setText(formatTienNgan(hienThi));
+                                }
+                            } else {
+                                taiFallbackDoanhThuCho(appCtx, marketId, version, true);
                             }
                         } else {
+                            orderMarketMapLocal.clear();
                             capNhatBadge(tvBadgeDonDoiGan, -1, "đơn");
-                            if (tvKpiDoanhThuHomNay != null) tvKpiDoanhThuHomNay.setText("--");
+                            taiFallbackDoanhThuCho(appCtx, marketId, version, false);
                         }
 
-                        taiKhiieuNaiCanXuLy(marketId, orderIdsCuaCho, version);
+                        taiKhieuNaiCanXuLy(appCtx, marketId, orderIdsCuaCho, version);
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Order>> call,
                                           @NonNull Throwable t) {
                         if (!isAdded() || version != kpiRequestVersion) return;
+                        orderMarketMapLocal.clear();
                         capNhatBadge(tvBadgeDonDoiGan, -1, "đơn");
-                        if (tvKpiDoanhThuHomNay != null) tvKpiDoanhThuHomNay.setText("--");
-                        taiKhiieuNaiCanXuLy(marketId, Collections.emptySet(), version);
+                        taiFallbackDoanhThuCho(appCtx, marketId, version, false);
+                        taiKhieuNaiCanXuLy(appCtx, marketId, Collections.emptySet(), version);
                     }
                 });
     }
 
-    private void taiKhiieuNaiCanXuLy(String marketId, Set<String> orderIdsCuaCho, int version) {
-        if (getContext() == null) return;
+    private void taiFallbackDoanhThuCho(Context appCtx,
+                                        String marketId,
+                                        int version,
+                                        boolean ordersOkWithZero) {
+        String homNayVN = layNgayHomNayVN();
+        ApiClient.get(appCtx).getMarketRevenueReport(homNayVN, homNayVN)
+                .enqueue(new Callback<List<ApiModels.MarketRevenueReport>>() {
+                    @Override
+                    public void onResponse(@NonNull Call<List<ApiModels.MarketRevenueReport>> call,
+                                           @NonNull Response<List<ApiModels.MarketRevenueReport>> response) {
+                        if (!isAdded() || version != kpiRequestVersion || tvKpiDoanhThuHomNay == null) return;
+                        if (response.isSuccessful() && response.body() != null) {
+                            double rev = 0;
+                            for (ApiModels.MarketRevenueReport r : response.body()) {
+                                if (r == null) continue;
+                                if (marketId.equals(r.marketId != null ? r.marketId.trim() : "")) {
+                                    rev += Math.max(0.0, r.totalRevenue);
+                                }
+                            }
+                            if (rev > 0 || ordersOkWithZero) {
+                                tvKpiDoanhThuHomNay.setText(formatTienNgan(rev));
+                                return;
+                            }
+                        }
 
-        ApiClient.get(requireContext()).getComplaints(null, null, null)
+                        for (BaoCaoFragment.DoanhSoKhuVuc item : BaoCaoFragment.danhSachDoanhSoKhuVuc) {
+                            if (item != null && marketId.equals(item.marketId)) {
+                                tvKpiDoanhThuHomNay.setText(formatTienNgan(item.doanhSo));
+                                return;
+                            }
+                        }
+                        tvKpiDoanhThuHomNay.setText(ordersOkWithZero ? "0đ" : "--");
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<List<ApiModels.MarketRevenueReport>> call,
+                                          @NonNull Throwable t) {
+                        if (!isAdded() || version != kpiRequestVersion || tvKpiDoanhThuHomNay == null) return;
+                        for (BaoCaoFragment.DoanhSoKhuVuc item : BaoCaoFragment.danhSachDoanhSoKhuVuc) {
+                            if (item != null && marketId.equals(item.marketId)) {
+                                tvKpiDoanhThuHomNay.setText(formatTienNgan(item.doanhSo));
+                                return;
+                            }
+                        }
+                        tvKpiDoanhThuHomNay.setText(ordersOkWithZero ? "0đ" : "--");
+                    }
+                });
+    }
+
+    private void taiMatHangChoDuyetTrang(Context appCtx,
+                                         String marketId,
+                                         int version,
+                                         int page,
+                                         int accumulatedPending) {
+        if (!isAdded()) return;
+
+        ApiClient.get(appCtx).getProducts(null, marketId, null, null, page, PRODUCT_PAGE_SIZE)
+                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Product>>() {
+                    @Override
+                    public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Product>> call,
+                                           @NonNull Response<ApiModels.ListResponse<ApiModels.Product>> response) {
+                        if (!isAdded() || version != kpiRequestVersion) return;
+                        if (!response.isSuccessful() || response.body() == null || response.body().data == null) {
+                            capNhatBadge(tvBadgeMatHangChoDuyet, page == 1 ? -1 : accumulatedPending, "mặt hàng");
+                            return;
+                        }
+
+                        List<ApiModels.Product> items = response.body().data;
+                        int pagePending = 0;
+                        for (ApiModels.Product p : items) {
+                            if (p == null) continue;
+                            String itemMarketId = p.marketId != null ? p.marketId.trim() : "";
+                            if (!itemMarketId.isEmpty() && !marketId.equals(itemMarketId)) continue;
+                            String st = p.status != null ? p.status.trim().toLowerCase(Locale.ROOT) : "";
+                            if ("pending".equals(st)) pagePending++;
+                        }
+
+                        int totalPending = accumulatedPending + pagePending;
+                        ApiModels.Pagination pagination = response.body().pagination;
+                        boolean hasNextPage;
+                        if (pagination != null && pagination.totalPages > 0) {
+                            hasNextPage = page < pagination.totalPages && page < 20;
+                        } else {
+                            hasNextPage = items.size() >= PRODUCT_PAGE_SIZE && page < 20;
+                        }
+
+                        if (hasNextPage) {
+                            taiMatHangChoDuyetTrang(appCtx, marketId, version, page + 1, totalPending);
+                        } else {
+                            capNhatBadge(tvBadgeMatHangChoDuyet, totalPending, "mặt hàng");
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Product>> call,
+                                          @NonNull Throwable t) {
+                        if (!isAdded() || version != kpiRequestVersion) return;
+                        capNhatBadge(tvBadgeMatHangChoDuyet, page == 1 ? -1 : accumulatedPending, "mặt hàng");
+                    }
+                });
+    }
+
+    private void taiKhieuNaiCanXuLy(Context appCtx, String marketId, Set<String> orderIdsCuaCho, int version) {
+        if (!isAdded()) return;
+
+        ApiClient.get(appCtx).getComplaints(null, null, null, marketId)
                 .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Complaint>>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Complaint>> call,
@@ -319,8 +529,15 @@ public class TrangChuFragment extends Fragment {
 
                             String oid = c.orderId != null ? c.orderId.trim() : "";
                             String mappedMarket = !TextUtils.isEmpty(oid)
-                                    ? KhieuNaiFragment.orderMarketMap.get(oid) : null;
-                            if (orderIdsCuaCho.contains(oid) || marketId.equals(mappedMarket)) {
+                                    ? orderMarketMapLocal.get(oid) : null;
+                            if (TextUtils.isEmpty(mappedMarket) && !TextUtils.isEmpty(oid)) {
+                                mappedMarket = KhieuNaiFragment.orderMarketMap.get(oid);
+                            }
+                            boolean thuocCho = TextUtils.isEmpty(oid)
+                                    || orderIdsCuaCho.contains(oid)
+                                    || marketId.equals(mappedMarket)
+                                    || mappedMarket == null;
+                            if (thuocCho) {
                                 canXuLy++;
                             }
                         }
@@ -362,7 +579,7 @@ public class TrangChuFragment extends Fragment {
     }
 
     private void capNhatBadge(TextView badge, int count, String donVi) {
-        if (badge == null) return;
+        if (badge == null || !isAdded()) return;
 
         boolean coViec = count > 0;
         badge.setText(count >= 0 ? String.valueOf(count) : "--");

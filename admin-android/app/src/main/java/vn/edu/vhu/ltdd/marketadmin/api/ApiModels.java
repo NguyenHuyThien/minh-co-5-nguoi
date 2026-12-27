@@ -285,4 +285,39 @@ public class ApiModels {
         public String message;
         public Complaint complaint;
     }
+    public static class AdminReportSummary {
+        @SerializedName("timezone")
+        public String timezone;
+        @SerializedName("total_orders")
+        public long totalOrders;
+        @SerializedName("completed_orders")
+        public long completedOrders;
+        @SerializedName("cancelled_orders")
+        public long cancelledOrders;
+        @SerializedName("cancel_rate")
+        public double cancelRate;
+        @SerializedName("completed_revenue")
+        public double completedRevenue;
+        @SerializedName("total_active_stalls")
+        public long totalActiveStalls;
+        @SerializedName("markets")
+        public List<MarketStatItem> markets;
+    }
+
+    public static class MarketStatItem {
+        @SerializedName("market_id")
+        public String marketId;
+        @SerializedName("market_name")
+        public String marketName;
+        @SerializedName("market_status")
+        public String marketStatus;
+        @SerializedName("active_stalls")
+        public long activeStalls;
+        @SerializedName("completed_revenue")
+        public double completedRevenue;
+        @SerializedName("total_orders")
+        public long totalOrders;
+        @SerializedName("cancelled_orders")
+        public long cancelledOrders;
+    }
 }

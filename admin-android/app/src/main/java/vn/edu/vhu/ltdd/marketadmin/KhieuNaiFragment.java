@@ -1,6 +1,8 @@
 package vn.edu.vhu.ltdd.marketadmin;
 
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -24,14 +26,19 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+
 import java.text.Normalizer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.regex.Pattern;
 
@@ -44,23 +51,60 @@ import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
 public class KhieuNaiFragment extends Fragment {
 
+    private static final String ARG_INITIAL_FILTER = "INITIAL_FILTER";
+
     private RecyclerView rvKhieuNai;
     private TextView tvThongKeKhieuNai;
     private TextView tvTrongKhieuNai;
     private EditText edtTimKiemKhieuNai;
-    private Button btnLocKnAll, btnLocKnPending, btnLocKnResolved;
+
+    @Nullable
+    private MaterialButton btnLocKnAll;
+    @Nullable
+    private MaterialCardView cardLocKnPending;
+    @Nullable
+    private TextView btnLocKnPending;
+    @Nullable
+    private MaterialButton btnLocKnResolved;
+
+    @Nullable
+    private MaterialCardView cardTagCanXuLy;
+    @Nullable
+    private TextView tvTagCanXuLy;
 
     public static final List<KhieuNai> tatCaKhieuNai = new ArrayList<>();
     public static final Map<String, String> orderMarketMap = new HashMap<>();
 
     private final List<KhieuNai> danhSachHienThi = new ArrayList<>();
+    private final Set<String> dangCapNhatIds = new HashSet<>();
     private KhieuNaiAdapter adapter;
 
-    private String trangThaiLoc = "all";
+    private String trangThaiLoc = "open";
     private String tuKhoa = "";
 
+    private boolean dangTaiKn = false;
+    @Nullable
+    private String loiTaiKn = null;
+    private int requestVersion = 0;
+
     private final MarketRepository.OnMarketChangeListener marketListener =
-            (marketId, marketName) -> apDungBoLoc();
+            (marketId, marketName) -> taiKhieuNai();
+
+    public static KhieuNaiFragment newInstance(@Nullable String initialFilter) {
+        KhieuNaiFragment fragment = new KhieuNaiFragment();
+        Bundle args = new Bundle();
+        args.putString(ARG_INITIAL_FILTER, chuanHoaBoLoc(initialFilter));
+        fragment.setArguments(args);
+        return fragment;
+    }
+
+    private static String chuanHoaBoLoc(@Nullable String raw) {
+        if (TextUtils.isEmpty(raw)) return "open";
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if ("all".equals(s) || "tat_ca".equals(s)) return "all";
+        if ("closed".equals(s) || "resolved".equals(s) || "rejected".equals(s)) return "closed";
+        return "open";
+    }
 
     public static class KhieuNai {
         public final String id;
@@ -139,11 +183,35 @@ public class KhieuNaiFragment extends Fragment {
     }
 
     @Nullable
+    private TextView timTextViewTheoTen(View root, String name) {
+        if (root == null || getContext() == null) return null;
+        int id = getContext().getResources().getIdentifier(name, "id", getContext().getPackageName());
+        if (id == 0) return null;
+        View v = root.findViewById(id);
+        return (v instanceof TextView) ? (TextView) v : null;
+    }
+
+    @Nullable
+    private MaterialCardView timCardTheoTen(View root, String name) {
+        if (root == null || getContext() == null) return null;
+        int id = getContext().getResources().getIdentifier(name, "id", getContext().getPackageName());
+        if (id == 0) return null;
+        View v = root.findViewById(id);
+        return (v instanceof MaterialCardView) ? (MaterialCardView) v : null;
+    }
+
+    @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater,
                              @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_khieu_nai, container, false);
+
+        if (getArguments() != null) {
+            trangThaiLoc = chuanHoaBoLoc(getArguments().getString(ARG_INITIAL_FILTER));
+        } else {
+            trangThaiLoc = "open";
+        }
 
         rvKhieuNai = view.findViewById(R.id.rvKhieuNai);
         tvThongKeKhieuNai = view.findViewById(R.id.tvThongKeKhieuNai);
@@ -151,14 +219,19 @@ public class KhieuNaiFragment extends Fragment {
         edtTimKiemKhieuNai = view.findViewById(R.id.edtTimKiemKhieuNai);
 
         btnLocKnAll = view.findViewById(R.id.btnLocKnAll);
+        cardLocKnPending = timCardTheoTen(view, "cardLocKnPending");
         btnLocKnPending = view.findViewById(R.id.btnLocKnPending);
         btnLocKnResolved = view.findViewById(R.id.btnLocKnResolved);
+
+        cardTagCanXuLy = timCardTheoTen(view, "cardTagCanXuLy");
+        tvTagCanXuLy = timTextViewTheoTen(view, "tvTagCanXuLy");
 
         if (btnLocKnPending != null) btnLocKnPending.setText("Cần xử lý");
         if (btnLocKnResolved != null) btnLocKnResolved.setText("Đã đóng");
 
         thietLapBoLocVaTimKiem();
         thietLapRecyclerView();
+        capNhatTagCanXuLy(demCanXuLyHienTai(), false);
         apDungBoLoc();
 
         return view;
@@ -174,41 +247,112 @@ public class KhieuNaiFragment extends Fragment {
     @Override
     public void onStop() {
         super.onStop();
+        requestVersion++;
+        dangTaiKn = false;
+        dangCapNhatIds.clear();
         MarketRepository.removeMarketChangeListener(marketListener);
     }
 
-    private void taiKhieuNai() {
-        if (getContext() == null) return;
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        rvKhieuNai = null;
+        tvThongKeKhieuNai = null;
+        tvTrongKhieuNai = null;
+        edtTimKiemKhieuNai = null;
+        btnLocKnAll = null;
+        cardLocKnPending = null;
+        btnLocKnPending = null;
+        btnLocKnResolved = null;
+        cardTagCanXuLy = null;
+        tvTagCanXuLy = null;
+        adapter = null;
+    }
 
-        ApiClient.get(getContext()).getComplaints(null, null, null)
+    private int demCanXuLyHienTai() {
+        String currentMarketId = !TextUtils.isEmpty(MarketRepository.currentMarketId)
+                ? MarketRepository.currentMarketId.trim()
+                : null;
+        int count = 0;
+        for (KhieuNai kn : tatCaKhieuNai) {
+            if (kn == null) continue;
+            String mappedMarketId = !TextUtils.isEmpty(kn.marketId)
+                    ? kn.marketId.trim()
+                    : (!TextUtils.isEmpty(kn.donId) ? orderMarketMap.get(kn.donId) : null);
+            boolean hopCho = TextUtils.isEmpty(currentMarketId)
+                    || (!TextUtils.isEmpty(mappedMarketId) && currentMarketId.equals(mappedMarketId));
+            if (!hopCho) continue;
+            boolean daDong = "resolved".equals(kn.trangThai) || "rejected".equals(kn.trangThai);
+            if (!daDong) count++;
+        }
+        return count;
+    }
+
+    private void capNhatTagCanXuLy(int soCanXuLy, boolean isLoading) {
+        int count = Math.max(soCanXuLy, 0);
+        if (btnLocKnPending != null) {
+            btnLocKnPending.setText("Cần xử lý");
+        }
+        if (tvTagCanXuLy != null && isAdded()) {
+            tvTagCanXuLy.setText(isLoading ? "..." : String.valueOf(count));
+            boolean coViec = !isLoading && count > 0;
+            if (cardTagCanXuLy != null) {
+                cardTagCanXuLy.setCardBackgroundColor(Color.parseColor(coViec ? "#DC2626" : "#F1F5F9"));
+                cardTagCanXuLy.setStrokeColor(Color.parseColor(coViec ? "#DC2626" : "#CBD5E1"));
+                cardTagCanXuLy.setStrokeWidth((int) (1 * getResources().getDisplayMetrics().density));
+            }
+            tvTagCanXuLy.setTextColor(Color.parseColor(coViec ? "#FFFFFF" : "#475569"));
+        }
+    }
+
+    private void taiKhieuNai() {
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final int currentVersion = ++requestVersion;
+
+        dangTaiKn = true;
+        loiTaiKn = null;
+        apDungBoLoc();
+
+        final String targetMarketId = !TextUtils.isEmpty(MarketRepository.currentMarketId)
+                ? MarketRepository.currentMarketId.trim()
+                : null;
+        final String currentMarketName = !TextUtils.isEmpty(MarketRepository.currentMarketName)
+                ? MarketRepository.currentMarketName.trim()
+                : "Chợ";
+
+        ApiClient.get(appCtx).getComplaints(null, null, null, targetMarketId)
                 .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Complaint>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Complaint>> response) {
-                        if (!isAdded()) return;
+                        if (!isAdded() || currentVersion != requestVersion) return;
+                        dangTaiKn = false;
 
                         if (response.isSuccessful() && response.body() != null) {
                             List<ApiModels.Complaint> items = response.body().data;
-                            tatCaKhieuNai.clear();
+                            List<KhieuNai> dsMoi = new ArrayList<>();
 
                             if (items != null && !items.isEmpty()) {
-                                String currentMarketName = !TextUtils.isEmpty(MarketRepository.currentMarketName)
-                                        ? MarketRepository.currentMarketName : "Chợ";
-                                String currentMarketId = MarketRepository.currentMarketId != null
-                                        ? MarketRepository.currentMarketId : "";
-
                                 int idx = 1;
                                 for (ApiModels.Complaint c : items) {
+                                    if (c == null) continue;
                                     String orderId = c.orderId != null ? c.orderId.trim() : "";
                                     DonDiChoFragment.DonDiCho donKhop = timDonTheoId(orderId);
 
-                                    String mappedMarketId = donKhop != null && !TextUtils.isEmpty(donKhop.marketId)
-                                            ? donKhop.marketId
-                                            : (!TextUtils.isEmpty(orderId) ? orderMarketMap.get(orderId) : null);
-                                    String marketIdItem = !TextUtils.isEmpty(mappedMarketId)
-                                            ? mappedMarketId : currentMarketId;
+                                    String mappedMarketId = !TextUtils.isEmpty(targetMarketId)
+                                            ? targetMarketId
+                                            : (donKhop != null && !TextUtils.isEmpty(donKhop.marketId)
+                                               ? donKhop.marketId
+                                               : (!TextUtils.isEmpty(orderId) ? orderMarketMap.get(orderId) : null));
+                                    String marketIdItem = mappedMarketId != null ? mappedMarketId : "";
                                     String tenChoItem = donKhop != null && !TextUtils.isEmpty(donKhop.tenCho)
                                             ? donKhop.tenCho : currentMarketName;
+
+                                    if (!TextUtils.isEmpty(orderId) && !TextUtils.isEmpty(marketIdItem)) {
+                                        orderMarketMap.put(orderId, marketIdItem);
+                                    }
 
                                     String maKn = (c.id != null && c.id.length() > 8)
                                             ? "KN-" + c.id.substring(0, 6).toUpperCase(Locale.ROOT)
@@ -227,7 +371,7 @@ public class KhieuNaiFragment extends Fragment {
                                             && c.images.get(0).imageUrl != null)
                                             ? c.images.get(0).imageUrl : "";
 
-                                    tatCaKhieuNai.add(new KhieuNai(
+                                    dsMoi.add(new KhieuNai(
                                             c.id != null ? c.id : "",
                                             maKn,
                                             orderId,
@@ -247,14 +391,12 @@ public class KhieuNaiFragment extends Fragment {
                                     ));
                                 }
                             }
-                        } else if (response.isSuccessful()) {
-                            Toast.makeText(getContext(),
-                                    "Dữ liệu khiếu nại rỗng hoặc lệch cấu trúc JSON",
-                                    Toast.LENGTH_SHORT).show();
+
+                            tatCaKhieuNai.clear();
+                            tatCaKhieuNai.addAll(dsMoi);
                         } else {
-                            Toast.makeText(getContext(),
-                                    "Không tải được danh sách khiếu nại (" + response.code() + ")",
-                                    Toast.LENGTH_SHORT).show();
+                            loiTaiKn = "Không tải được danh sách khiếu nại (mã " + response.code() + ")";
+                            Toast.makeText(appCtx, loiTaiKn, Toast.LENGTH_SHORT).show();
                         }
                         apDungBoLoc();
                     }
@@ -262,15 +404,16 @@ public class KhieuNaiFragment extends Fragment {
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Complaint>> call,
                                           @NonNull Throwable t) {
-                        if (!isAdded()) return;
-                        Toast.makeText(getContext(),
-                                "Lỗi kết nối khi tải danh sách khiếu nại",
-                                Toast.LENGTH_SHORT).show();
+                        if (!isAdded() || currentVersion != requestVersion) return;
+                        dangTaiKn = false;
+                        loiTaiKn = "Lỗi kết nối khi tải danh sách khiếu nại";
+                        Toast.makeText(appCtx, loiTaiKn, Toast.LENGTH_SHORT).show();
                         apDungBoLoc();
                     }
                 });
     }
 
+    @Nullable
     private DonDiChoFragment.DonDiCho timDonTheoId(String orderId) {
         if (TextUtils.isEmpty(orderId)) return null;
         for (DonDiChoFragment.DonDiCho don : DonDiChoFragment.tatCaDonDiCho) {
@@ -280,15 +423,22 @@ public class KhieuNaiFragment extends Fragment {
     }
 
     private void capNhatKhieuNaiQuaApi(KhieuNai kn, String trangThaiMoi, String adminResponse) {
-        if (getContext() == null || TextUtils.isEmpty(kn.id)) return;
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null || TextUtils.isEmpty(kn.id)) return;
+        if (dangCapNhatIds.contains(kn.id)) return;
 
-        ApiClient.get(getContext())
+        final Context appCtx = ctx.getApplicationContext();
+        dangCapNhatIds.add(kn.id);
+        if (adapter != null) adapter.notifyDataSetChanged();
+
+        ApiClient.get(appCtx)
                 .updateComplaintStatus(kn.id,
                         new ApiModels.UpdateComplaintStatusRequest(trangThaiMoi, adminResponse))
                 .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ComplaintActionResponse> call,
                                            @NonNull Response<ApiModels.ComplaintActionResponse> response) {
+                        dangCapNhatIds.remove(kn.id);
                         if (!isAdded()) return;
                         if (response.isSuccessful()) {
                             kn.trangThai = trangThaiMoi;
@@ -299,11 +449,12 @@ public class KhieuNaiFragment extends Fragment {
                                 kn.xuLyBoi = "Ban quản lý chợ";
                             }
                             apDungBoLoc();
-                            Toast.makeText(getContext(),
+                            Toast.makeText(appCtx,
                                     kn.maKhieuNai + " -> " + layNhanTrangThaiKn(trangThaiMoi),
                                     Toast.LENGTH_SHORT).show();
                         } else {
-                            Toast.makeText(getContext(),
+                            if (adapter != null) adapter.notifyDataSetChanged();
+                            Toast.makeText(appCtx,
                                     "Cập nhật khiếu nại thất bại (" + response.code() + ")",
                                     Toast.LENGTH_SHORT).show();
                         }
@@ -312,8 +463,10 @@ public class KhieuNaiFragment extends Fragment {
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ComplaintActionResponse> call,
                                           @NonNull Throwable t) {
+                        dangCapNhatIds.remove(kn.id);
                         if (!isAdded()) return;
-                        Toast.makeText(getContext(),
+                        if (adapter != null) adapter.notifyDataSetChanged();
+                        Toast.makeText(appCtx,
                                 "Lỗi kết nối khi cập nhật khiếu nại",
                                 Toast.LENGTH_SHORT).show();
                     }
@@ -321,9 +474,11 @@ public class KhieuNaiFragment extends Fragment {
     }
 
     private void thietLapBoLocVaTimKiem() {
-        btnLocKnAll.setOnClickListener(v -> chonTrangThai("all"));
-        btnLocKnPending.setOnClickListener(v -> chonTrangThai("open"));
-        btnLocKnResolved.setOnClickListener(v -> chonTrangThai("closed"));
+        if (btnLocKnAll != null) btnLocKnAll.setOnClickListener(v -> chonTrangThai("all"));
+        View.OnClickListener openClick = v -> chonTrangThai("open");
+        if (cardLocKnPending != null) cardLocKnPending.setOnClickListener(openClick);
+        if (btnLocKnPending != null) btnLocKnPending.setOnClickListener(openClick);
+        if (btnLocKnResolved != null) btnLocKnResolved.setOnClickListener(v -> chonTrangThai("closed"));
 
         edtTimKiemKhieuNai.addTextChangedListener(new TextWatcher() {
             @Override
@@ -347,17 +502,38 @@ public class KhieuNaiFragment extends Fragment {
     }
 
     private void capNhatMauNut() {
-        Button[] buttons = {btnLocKnAll, btnLocKnPending, btnLocKnResolved};
-        String[] keys = {"all", "open", "closed"};
-        for (int i = 0; i < buttons.length; i++) {
-            boolean active = keys[i].equals(trangThaiLoc);
-            buttons[i].setBackgroundColor(Color.parseColor(active ? "#15803D" : "#E2E8F0"));
-            buttons[i].setTextColor(Color.parseColor(active ? "#FFFFFF" : "#1E293B"));
+        boolean allActive = "all".equals(trangThaiLoc);
+        boolean openActive = "open".equals(trangThaiLoc);
+        boolean closedActive = "closed".equals(trangThaiLoc);
+
+        int activeBg = Color.parseColor("#15803D");
+        int inactiveBg = Color.parseColor("#FFFFFF");
+        int inactiveStroke = Color.parseColor("#CBD5E1");
+        int inactiveText = Color.parseColor("#334155");
+
+        if (btnLocKnAll != null) {
+            btnLocKnAll.setBackgroundTintList(ColorStateList.valueOf(allActive ? activeBg : inactiveBg));
+            btnLocKnAll.setTextColor(allActive ? Color.WHITE : inactiveText);
+            btnLocKnAll.setStrokeColor(ColorStateList.valueOf(allActive ? activeBg : inactiveStroke));
+        }
+
+        if (cardLocKnPending != null) {
+            cardLocKnPending.setCardBackgroundColor(openActive ? activeBg : inactiveBg);
+            cardLocKnPending.setStrokeColor(openActive ? activeBg : inactiveStroke);
+        }
+        if (btnLocKnPending != null) {
+            btnLocKnPending.setTextColor(openActive ? Color.WHITE : inactiveText);
+        }
+
+        if (btnLocKnResolved != null) {
+            btnLocKnResolved.setBackgroundTintList(ColorStateList.valueOf(closedActive ? activeBg : inactiveBg));
+            btnLocKnResolved.setTextColor(closedActive ? Color.WHITE : inactiveText);
+            btnLocKnResolved.setStrokeColor(ColorStateList.valueOf(closedActive ? activeBg : inactiveStroke));
         }
     }
 
     private void thietLapRecyclerView() {
-        adapter = new KhieuNaiAdapter(danhSachHienThi, new KhieuNaiAdapter.OnKhieuNaiActionListener() {
+        adapter = new KhieuNaiAdapter(danhSachHienThi, dangCapNhatIds, new KhieuNaiAdapter.OnKhieuNaiActionListener() {
             @Override
             public void onXemChiTiet(KhieuNai kn) {
                 hienDialogChiTiet(kn);
@@ -365,7 +541,7 @@ public class KhieuNaiFragment extends Fragment {
 
             @Override
             public void onXuLyHoacXemKetQua(KhieuNai kn) {
-                if ("resolved".equals(kn.trangThai)) {
+                if ("resolved".equals(kn.trangThai) || "rejected".equals(kn.trangThai)) {
                     hienDialogChiTiet(kn);
                 } else {
                     hienDialogCapNhatXuLy(kn);
@@ -378,13 +554,28 @@ public class KhieuNaiFragment extends Fragment {
     }
 
     private void apDungBoLoc() {
-        int tong = tatCaKhieuNai.size();
+        if (!isAdded() || rvKhieuNai == null || adapter == null) return;
+
+        String currentMarketId = !TextUtils.isEmpty(MarketRepository.currentMarketId)
+                ? MarketRepository.currentMarketId.trim()
+                : null;
+        int tong = 0;
         int choXuLy = 0;
         int daGiaiQuyet = 0;
         int tuChoi = 0;
 
         danhSachHienThi.clear();
         for (KhieuNai kn : tatCaKhieuNai) {
+            if (kn == null) continue;
+
+            String mappedMarketId = !TextUtils.isEmpty(kn.marketId)
+                    ? kn.marketId.trim()
+                    : (!TextUtils.isEmpty(kn.donId) ? orderMarketMap.get(kn.donId) : null);
+            boolean hopCho = TextUtils.isEmpty(currentMarketId)
+                    || (!TextUtils.isEmpty(mappedMarketId) && currentMarketId.equals(mappedMarketId));
+            if (!hopCho) continue;
+
+            tong++;
             boolean isResolved = "resolved".equals(kn.trangThai);
             boolean isRejected = "rejected".equals(kn.trangThai);
             boolean daDong = isResolved || isRejected;
@@ -409,13 +600,36 @@ public class KhieuNaiFragment extends Fragment {
             }
         }
 
-        tvThongKeKhieuNai.setText("Tổng: " + tong
-                + " • Cần xử lý: " + choXuLy
-                + " • Đã giải quyết: " + daGiaiQuyet
-                + " • Từ chối: " + tuChoi);
+        capNhatTagCanXuLy(choXuLy, dangTaiKn && tong == 0);
+
+        if (tvThongKeKhieuNai != null) {
+            if (dangTaiKn && tong == 0) {
+                tvThongKeKhieuNai.setText("Đang tải danh sách khiếu nại...");
+            } else {
+                tvThongKeKhieuNai.setText("Tổng: " + tong
+                        + " • Cần xử lý: " + choXuLy
+                        + " • Đã giải quyết: " + daGiaiQuyet
+                        + " • Từ chối: " + tuChoi);
+            }
+        }
 
         adapter.notifyDataSetChanged();
-        tvTrongKhieuNai.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
+        rvKhieuNai.setAlpha(dangTaiKn ? 0.5f : 1.0f);
+
+        if (tvTrongKhieuNai != null) {
+            if (dangTaiKn && danhSachHienThi.isEmpty()) {
+                tvTrongKhieuNai.setText("Đang tải khiếu nại...");
+                tvTrongKhieuNai.setVisibility(View.VISIBLE);
+            } else if (!TextUtils.isEmpty(loiTaiKn) && danhSachHienThi.isEmpty()) {
+                tvTrongKhieuNai.setText(loiTaiKn);
+                tvTrongKhieuNai.setVisibility(View.VISIBLE);
+            } else {
+                tvTrongKhieuNai.setText(tong == 0
+                        ? "Chưa có khiếu nại nào cho chợ này"
+                        : "Không có khiếu nại phù hợp bộ lọc");
+                tvTrongKhieuNai.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
+            }
+        }
         rvKhieuNai.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
@@ -807,10 +1021,14 @@ public class KhieuNaiFragment extends Fragment {
         }
 
         private final List<KhieuNai> danhSach;
+        private final Set<String> dangCapNhatIds;
         private final OnKhieuNaiActionListener listener;
 
-        KhieuNaiAdapter(List<KhieuNai> danhSach, OnKhieuNaiActionListener listener) {
+        KhieuNaiAdapter(List<KhieuNai> danhSach,
+                        Set<String> dangCapNhatIds,
+                        OnKhieuNaiActionListener listener) {
             this.danhSach = danhSach;
+            this.dangCapNhatIds = dangCapNhatIds;
             this.listener = listener;
         }
 
@@ -828,6 +1046,8 @@ public class KhieuNaiFragment extends Fragment {
             boolean isResolved = "resolved".equals(kn.trangThai);
             boolean isRejected = "rejected".equals(kn.trangThai);
             boolean isProcessing = "processing".equals(kn.trangThai);
+            boolean isClosed = isResolved || isRejected;
+            boolean isUpdating = !TextUtils.isEmpty(kn.id) && dangCapNhatIds.contains(kn.id);
 
             holder.tvTieuDeKhieuNai.setText(kn.maKhieuNai
                     + (TextUtils.isEmpty(kn.maDon) ? "" : " - Đơn " + kn.maDon));
@@ -863,7 +1083,10 @@ public class KhieuNaiFragment extends Fragment {
                 holder.layoutKetQuaKn.setVisibility(View.GONE);
             }
 
-            holder.btnXuLyKn.setText(isResolved ? "Xem kết quả" : "Cập nhật xử lý");
+            holder.btnXuLyKn.setEnabled(!isUpdating);
+            holder.btnXuLyKn.setText(isUpdating
+                    ? "Đang cập nhật..."
+                    : (isClosed ? "Xem kết quả" : "Cập nhật xử lý"));
 
             holder.btnChiTietKn.setOnClickListener(v -> listener.onXemChiTiet(kn));
             holder.btnXuLyKn.setOnClickListener(v -> listener.onXuLyHoacXemKetQua(kn));

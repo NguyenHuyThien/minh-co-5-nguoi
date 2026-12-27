@@ -24,10 +24,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,10 +42,12 @@ import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
+import vn.edu.vhu.ltdd.marketadmin.model.TieuThuong;
 
 public class SoDoChoFragment extends Fragment {
 
     private static final Pattern MA_SAP_PATTERN = Pattern.compile("^([A-Za-z]+)[-\\s]*(\\d+)");
+    private static final int TRANG_THAI_O_TRONG = -999;
 
     private RecyclerView rvSoDoSap;
     private SapHangAdapter adapter;
@@ -53,8 +57,20 @@ public class SoDoChoFragment extends Fragment {
     private TextView tvChuThichCotC;
     private TextView tvChuThichCotD;
 
+    private final Set<String> dangCapNhatStallIds = new HashSet<>();
+
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuSapTheoCho(marketId);
+
+    private final MarketRepository.OnStallStatusChangeListener stallStatusListener =
+            (stallId, trangThaiMoi, lyDo) -> {
+                if (!isAdded() || getActivity() == null) return;
+                getActivity().runOnUiThread(() -> {
+                    if (!isAdded()) return;
+                    capNhatChuThichCot();
+                    locVaHienThiDanhSach();
+                });
+            };
 
     @Nullable
     @Override
@@ -76,7 +92,10 @@ public class SoDoChoFragment extends Fragment {
         rvSoDoSap.setLayoutManager(new GridLayoutManager(getContext(), 4));
         adapter = new SapHangAdapter(
                 new ArrayList<>(),
-                this::hienDialogChiTietSap,
+                sap -> {
+                    if (sap == null || sap.trangThai == TRANG_THAI_O_TRONG) return;
+                    hienDialogChiTietSap(sap);
+                },
                 SapHangAdapter.MODE_GRID
         );
         rvSoDoSap.setAdapter(adapter);
@@ -101,13 +120,16 @@ public class SoDoChoFragment extends Fragment {
     public void onStart() {
         super.onStart();
         MarketRepository.addMarketChangeListener(marketListener);
+        MarketRepository.addStallStatusChangeListener(stallStatusListener);
         taiDuLieuSapTheoCho(MarketRepository.currentMarketId);
     }
 
     @Override
     public void onStop() {
         super.onStop();
+        dangCapNhatStallIds.clear();
         MarketRepository.removeMarketChangeListener(marketListener);
+        MarketRepository.removeStallStatusChangeListener(stallStatusListener);
     }
 
     @Override
@@ -115,6 +137,19 @@ public class SoDoChoFragment extends Fragment {
         super.onResume();
         capNhatChuThichCot();
         locVaHienThiDanhSach();
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        if (rvSoDoSap != null) rvSoDoSap.setAdapter(null);
+        adapter = null;
+        rvSoDoSap = null;
+        tvBadgeKiemDuyetCho = null;
+        tvChuThichCotA = null;
+        tvChuThichCotB = null;
+        tvChuThichCotC = null;
+        tvChuThichCotD = null;
     }
 
     private void capNhatChuThichCot() {
@@ -140,6 +175,7 @@ public class SoDoChoFragment extends Fragment {
     }
 
     private void locVaHienThiDanhSach() {
+        if (adapter == null) return;
         List<SapHang> ketQua = new ArrayList<>();
         int demChoDuyet = 0;
 
@@ -215,11 +251,18 @@ public class SoDoChoFragment extends Fragment {
                 if (ds != null && r < ds.size()) {
                     ketQua.add(ds.get(r));
                 } else {
-                    ketQua.add(new SapHang("", "", "", "", "", "", "", "", "", "", -999, ""));
+                    ketQua.add(taoPlaceholderOTrong());
                 }
             }
         }
         return ketQua;
+    }
+
+    private SapHang taoPlaceholderOTrong() {
+        return new SapHang(
+                "", "", "", "", "", "", "", "", "", "",
+                TRANG_THAI_O_TRONG, ""
+        );
     }
 
     private String layTienToDay(SapHang s) {
@@ -325,7 +368,10 @@ public class SoDoChoFragment extends Fragment {
         boolean coChuSap = sap.trangThai == 2 || sap.trangThai == 1 || sap.trangThai == -1
                 || (sap.trangThai == -2 && !TextUtils.isEmpty(sap.tenTieuThuong));
         boolean coToaDo = !TextUtils.isEmpty(sap.toaDoX) || !TextUtils.isEmpty(sap.toaDoY);
-        boolean coLyDo = !TextUtils.isEmpty(sap.lyDo);
+        String lyDoHienThi = !TextUtils.isEmpty(sap.lyDo)
+                ? sap.lyDo.trim()
+                : (sap.trangThai == -2 ? MarketRepository.layLyDoKhoaCache(sap.stallId) : "");
+        boolean coLyDo = !TextUtils.isEmpty(lyDoHienThi);
 
         if (coToaDo) {
             String viTri = "X: " + (!TextUtils.isEmpty(sap.toaDoX) ? sap.toaDoX : "-")
@@ -345,7 +391,7 @@ public class SoDoChoFragment extends Fragment {
         }
 
         if (coLyDo) {
-            themDongThongTin(infoBox, "Lý do", sap.lyDo, d, false);
+            themDongThongTin(infoBox, "Lý do", lyDoHienThi, d, false);
         }
 
         root.addView(infoBox);
@@ -378,6 +424,9 @@ public class SoDoChoFragment extends Fragment {
         btnDong.setLayoutParams(dongLp);
         actionRow.addView(btnDong);
 
+        String stallKey = layKhoaStall(sap);
+        boolean dangXuLy = !TextUtils.isEmpty(stallKey) && dangCapNhatStallIds.contains(stallKey);
+
         TextView btnPhai = null;
         if (coNutPhai) {
             btnPhai = new TextView(getContext());
@@ -389,7 +438,11 @@ public class SoDoChoFragment extends Fragment {
             GradientDrawable bgPhai = new GradientDrawable();
             bgPhai.setCornerRadius(999f * d);
 
-            if (sap.trangThai == 1) {
+            if (dangXuLy) {
+                btnPhai.setText("Đang cập nhật...");
+                bgPhai.setColor(Color.parseColor("#94A3B8"));
+                btnPhai.setEnabled(false);
+            } else if (sap.trangThai == 1) {
                 btnPhai.setText("Mở kiểm duyệt");
                 bgPhai.setColor(Color.parseColor("#15803D"));
             } else if (sap.trangThai == -2) {
@@ -418,6 +471,7 @@ public class SoDoChoFragment extends Fragment {
         btnDong.setOnClickListener(v -> dialog.dismiss());
         if (btnPhai != null) {
             btnPhai.setOnClickListener(v -> {
+                if (dangXuLy) return;
                 dialog.dismiss();
                 if (sap.trangThai == 1) {
                     if (getActivity() instanceof MainActivity) {
@@ -598,27 +652,38 @@ public class SoDoChoFragment extends Fragment {
         }
     }
 
+    private String layKhoaStall(SapHang sap) {
+        if (sap == null) return "";
+        if (!TextUtils.isEmpty(sap.stallId)) return sap.stallId.trim();
+        return sap.maSap != null ? sap.maSap.trim() : "";
+    }
+
     private void capNhatTrangThaiSapQuaApi(SapHang sap, String trangThaiMoi, String lyDo) {
         if (getContext() == null) return;
-        String stallId = !TextUtils.isEmpty(sap.stallId) ? sap.stallId.trim() : sap.maSap;
+        String stallId = layKhoaStall(sap);
         if (TextUtils.isEmpty(stallId)) {
             Toast.makeText(getContext(), "Thiếu mã định danh sạp", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (dangCapNhatStallIds.contains(stallId)) return;
+
+        dangCapNhatStallIds.add(stallId);
 
         Map<String, String> body = new HashMap<>();
         body.put("status", trangThaiMoi);
-        if (!TextUtils.isEmpty(lyDo)) {
-            body.put("rejection_reason", lyDo);
-        }
 
         ApiClient.get(getContext()).updateStallStatus(stallId, body)
                 .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ItemResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ItemResponse<ApiModels.Stall>> response) {
+                        dangCapNhatStallIds.remove(stallId);
                         if (!isAdded()) return;
                         if (response.isSuccessful()) {
+                            int trangThaiSoMoi = "locked".equals(trangThaiMoi) ? -2 : 2;
+                            String lyDoMoi = "locked".equals(trangThaiMoi) && lyDo != null ? lyDo.trim() : "";
+                            MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, trangThaiSoMoi, lyDoMoi);
+
                             String thongBao = "locked".equals(trangThaiMoi)
                                     ? "Đã khóa sạp " + sap.maSap
                                     : "Đã mở khóa sạp " + sap.maSap;
@@ -635,6 +700,7 @@ public class SoDoChoFragment extends Fragment {
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ItemResponse<ApiModels.Stall>> call,
                                           @NonNull Throwable t) {
+                        dangCapNhatStallIds.remove(stallId);
                         if (!isAdded()) return;
                         Toast.makeText(getContext(),
                                 "Lỗi kết nối khi cập nhật trạng thái sạp",
@@ -685,6 +751,13 @@ public class SoDoChoFragment extends Fragment {
 
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
                             List<SapHang> danhSachMoi = new ArrayList<>();
+                            Set<String> seenOwnerIds = new HashSet<>();
+                            for (TieuThuong tt : MarketRepository.dsTieuThuong) {
+                                if (tt != null && !TextUtils.isEmpty(tt.maTT)) {
+                                    seenOwnerIds.add(tt.maTT.trim());
+                                }
+                            }
+
                             for (ApiModels.Stall st : response.body().data) {
                                 String itemMarketId = st.marketId != null ? st.marketId.trim() : "";
                                 if (!targetMarketId.equals(itemMarketId)) continue;
@@ -702,9 +775,21 @@ public class SoDoChoFragment extends Fragment {
                                 String mapY = (st.mapY == 0.0) ? "" : String.valueOf(st.mapY);
 
                                 if (!ownerId.isEmpty() && !ownerName.isEmpty()
+                                        && !seenOwnerIds.contains(ownerId)
                                         && MarketRepository.timTieuThuongTheoMa(ownerId) == null) {
-                                    MarketRepository.dsTieuThuong.add(
-                                            new vn.edu.vhu.ltdd.marketadmin.model.TieuThuong(ownerId, ownerName, phone));
+                                    seenOwnerIds.add(ownerId);
+                                    MarketRepository.dsTieuThuong.add(new TieuThuong(ownerId, ownerName, phone));
+                                }
+
+                                String lyDoServer = st.rejectionReason != null ? st.rejectionReason.trim() : "";
+                                String lyDoFinal = (trangThaiSo == -2 && lyDoServer.isEmpty())
+                                        ? MarketRepository.layLyDoKhoaCache(stallId)
+                                        : lyDoServer;
+
+                                if (trangThaiSo == 2) {
+                                    MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, 2, "");
+                                } else if (trangThaiSo == -2 && !lyDoFinal.isEmpty()) {
+                                    MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, -2, lyDoFinal);
                                 }
 
                                 danhSachMoi.add(new SapHang(
@@ -719,7 +804,7 @@ public class SoDoChoFragment extends Fragment {
                                         mapX,
                                         mapY,
                                         trangThaiSo,
-                                        st.rejectionReason != null ? st.rejectionReason : ""
+                                        lyDoFinal
                                 ));
                             }
                             MarketRepository.dsSap.clear();

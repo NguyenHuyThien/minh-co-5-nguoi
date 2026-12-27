@@ -25,6 +25,7 @@
 
     <!-- Bộ chọn chợ (giữ đúng ID spMainChonCho của MainActivity) -->
     <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardChonChoMain"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="12dp"
