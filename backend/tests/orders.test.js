@@ -187,8 +187,8 @@ describe('Đơn hàng khách hàng: POST /api/orders, GET /api/orders/mine, GET 
     assert.equal(order.status, 'pending');
     assert.equal(order.payment_status, 'pending');
     assert.equal(order.subtotal, '330001.00');
-    assert.equal(order.delivery_fee, '0.00');
-    assert.equal(order.total_amount, '330001.00');
+    assert.equal(order.delivery_fee, '15000.00');
+    assert.equal(order.total_amount, '345001.00');
     assert.equal(order.items.length, 2);
     assert.equal(order.status_history.length, 1);
     assert.equal(order.status_history[0].old_status, null);
@@ -396,7 +396,8 @@ describe('Đơn hàng khách hàng: POST /api/orders, GET /api/orders/mine, GET 
     assert.equal(myDetail.json.data.items[0].stall_id, c1.stall.id);
     assert.equal(myDetail.json.data.items[0].stall_name, c1.stall.name);
     assert.equal(myDetail.json.data.items[0].unit_price, '10000.00');
-    assert.equal(myDetail.json.data.total_amount, '20000.00');
+    assert.equal(myDetail.json.data.delivery_fee, '15000.00');
+    assert.equal(myDetail.json.data.total_amount, '35000.00');
 
     // Khách 1 KHÔNG xem được đơn của Khách 2 -> 403
     const forbiddenDetail = await app.call('GET', `/api/orders/mine/${create2.json.data.id}`, {

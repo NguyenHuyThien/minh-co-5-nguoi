@@ -297,14 +297,17 @@ async function findOrderForUpdate(orderId, db = pool) {
   return rows[0] || null;
 }
 
-// Ghi nhận shopper được phân công cho đơn hàng (chỉ dùng các cột có trong schema.sql)
+// Ghi nhận shopper được phân công cho đơn hàng (chỉ dùng các cột có trong schema.sql).
+// Chỉ chuyển trạng thái pending -> preparing; đơn đã qua pending giữ nguyên status, không lùi trạng thái.
 async function assignShopperToOrder(orderId, shopperId, adminId, db = pool) {
   const query = `
     UPDATE orders
     SET shopper_id = $2,
         assigned_by = $3,
+        status = CASE WHEN status = 'pending' THEN 'preparing' ELSE status END,
         updated_at = NOW()
     WHERE id = $1
+      AND status NOT IN ('completed', 'delivered', 'cancelled')
     RETURNING *
   `;
   const { rows } = await db.query(query, [orderId, shopperId, adminId]);

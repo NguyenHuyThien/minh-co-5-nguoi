@@ -34,6 +34,11 @@ const orders = {
   [ORDER_2]: { id: ORDER_2, market_id: MARKET_2, customer_id: users.customer.id, shopper_id: null, status: 'pending' },
 };
 
+const orderHistory = {
+  [ORDER_1]: [],
+  [ORDER_2]: [],
+};
+
 // Tìm người dùng theo id trong tập dữ liệu mô phỏng
 function findUserById(id) {
   return Object.values(users).find((user) => user.id === id) || null;
@@ -63,15 +68,35 @@ const fakeShopperRepository = {
 // Mô phỏng repository đơn hàng để kiểm tra phân công có khóa dòng và transaction
 const fakeOrderRepository = {
   withTransaction: async (callback) => callback({}),
-  findOrderForUpdate: async (orderId) => orders[orderId] || null,
+  findOrderForUpdate: async (orderId) => (orders[orderId] ? { ...orders[orderId] } : null),
   assignShopperToOrder: async (orderId, shopperId, adminId) => {
-    orders[orderId].shopper_id = shopperId;
-    orders[orderId].assigned_by = adminId;
-    return orders[orderId];
+    const order = orders[orderId];
+    if (!order || ['completed', 'delivered', 'cancelled'].includes(order.status)) {
+      return null;
+    }
+    order.shopper_id = shopperId;
+    order.assigned_by = adminId;
+    if (order.status === 'pending') {
+      order.status = 'preparing';
+    }
+    return { ...order };
   },
-  findOrderHeaderById: async (orderId) => orders[orderId] || null,
+  createOrderStatusHistory: async ({ orderId, oldStatus, newStatus, changedBy, note }) => {
+    const entry = {
+      id: `h-${orderHistory[orderId].length + 1}`,
+      order_id: orderId,
+      old_status: oldStatus,
+      new_status: newStatus,
+      changed_by: changedBy,
+      note,
+      created_at: new Date().toISOString(),
+    };
+    orderHistory[orderId].push(entry);
+    return entry;
+  },
+  findOrderHeaderById: async (orderId) => (orders[orderId] ? { ...orders[orderId] } : null),
   findOrderItemsByOrderId: async () => [],
-  findOrderStatusHistoryByOrderId: async () => [],
+  findOrderStatusHistoryByOrderId: async (orderId) => [...(orderHistory[orderId] || [])],
 };
 
 // Gắn repository mô phỏng trước khi nạp app Express thật
@@ -157,8 +182,11 @@ describe('API GET /api/shoppers và PATCH /api/orders/:id/assign (mock repositor
     );
   });
 
-  it('admin phân công thành công shopper cùng chợ cho đơn hàng', async () => {
+  it('admin phân công thành công shopper cùng chợ cho đơn hàng pending -> preparing và ghi lịch sử 1 lần', async () => {
     orders[ORDER_1].shopper_id = null;
+    orders[ORDER_1].assigned_by = null;
+    orders[ORDER_1].status = 'pending';
+    orderHistory[ORDER_1] = [];
     const res = await app.call('PATCH', `/api/orders/${ORDER_1}/assign`, {
       token: tokenFor('admin'),
       body: { shopperId: SHOPPER_A_ID },
@@ -166,10 +194,18 @@ describe('API GET /api/shoppers và PATCH /api/orders/:id/assign (mock repositor
     assert.equal(res.status, 200);
     assert.equal(res.json.data.shopper_id, SHOPPER_A_ID);
     assert.equal(res.json.data.assigned_by, ADMIN_ID);
+    assert.equal(res.json.data.status, 'preparing');
+    assert.equal(res.json.data.status_history.length, 1);
+    assert.equal(res.json.data.status_history[0].old_status, 'pending');
+    assert.equal(res.json.data.status_history[0].new_status, 'preparing');
+    assert.equal(res.json.data.status_history[0].changed_by, ADMIN_ID);
   });
 
   it('chặn phân công shopper thuộc chợ khác, shopper bị khóa hoặc sai role', async () => {
     orders[ORDER_1].shopper_id = null;
+    orders[ORDER_1].assigned_by = null;
+    orders[ORDER_1].status = 'pending';
+    orderHistory[ORDER_1] = [];
     const cases = [
       ['shopper khác chợ', SHOPPER_B_ID],
       ['shopper bị khóa', SHOPPER_LOCKED_ID],
@@ -184,6 +220,8 @@ describe('API GET /api/shoppers và PATCH /api/orders/:id/assign (mock repositor
       assert.match(res.json.error, /active and belong to the order market/i);
     }
     assert.equal(orders[ORDER_1].shopper_id, null);
+    assert.equal(orders[ORDER_1].status, 'pending');
+    assert.equal(orderHistory[ORDER_1].length, 0);
   });
 
   it('chặn phân công khi không phải admin hoặc payload không hợp lệ', async () => {
