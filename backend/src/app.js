@@ -17,6 +17,7 @@ const stallApplicationRoutes = require('./routes/stall-application.routes');
 const orderRoutes = require('./routes/order.routes');
 const shopperRoutes = require('./routes/shopper.routes');
 const adminStatisticsRoutes = require('./routes/admin-statistics.routes');
+const complaintRoutes = require('./routes/complaint.routes');
 const adminList = require('./routes/admin-list.routes');
 const errorMiddleware = require('./middleware/error.middleware');
 const notFoundMiddleware = require('./middleware/not-found.middleware');
@@ -48,6 +49,7 @@ app.use('/api/merchants', adminList('merchantList', [['marketId', 'market_id']])
 app.use('/api/shoppers', shopperRoutes);
 app.use('/api/admin/statistics', adminStatisticsRoutes);
 app.use('/api/complaints', adminList('complaints', [['marketId', 'market_id'], ['orderId', 'order_id'], ['customerId', 'customer_id']]));
+app.use('/api/complaints', complaintRoutes);
 
 // Endpoint gốc - thông tin API
 app.get('/', (req, res) => {

@@ -962,6 +962,128 @@ Thống kê tình trạng đơn hàng theo đầy đủ 9 trạng thái (giữ r
 
 ---
 
+## 10. COMPLAINTS – Khiếu nại và hình ảnh khiếu nại
+
+Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
+
+**Lưu ý kiến trúc dữ liệu:** Theo `database/schema.sql`, bảng `complaints` không có cột `image_url`; ảnh khiếu nại được lưu trong bảng `complaint_images (id, complaint_id, image_url, created_at)` gắn khóa ngoại `complaint_id -> complaints(id)`. Do đó không cần tạo migration mới.
+
+**Quy trình chuẩn trên Client:**
+1. Gọi `POST /api/complaints` với JSON `{ orderId, title, content }` → nhận về `complaintId` (HTTP `201`).
+2. Nếu khách hàng có đính kèm ảnh, gọi `PUT /api/complaints/:complaintId/image` bằng `multipart/form-data` (kèm 1 file ảnh trường `image` hoặc `file`) để tải ảnh lên Supabase Storage và gắn vào đúng khiếu nại đó (HTTP `200`). Gọi lại endpoint này trên cùng `complaintId` sẽ **thay thế ảnh cũ** (xóa ảnh cũ trên Storage sau khi DB commit), không tạo khiếu nại mới.
+3. Gọi `GET /api/complaints/:id` để xem chi tiết khiếu nại (kèm `image_url`, `images` và thông tin tóm tắt đơn hàng).
+
+### GET /api/complaints
+Admin xem danh sách toàn bộ khiếu nại (giữ nguyên route `adminList` hiện có).
+- **Quyền:** `admin` (`active`)
+- **Query Parameters:** `marketId` (hoặc `market_id`), `orderId` (hoặc `order_id`), `customerId` (hoặc `customer_id`), `status` (`pending|processing|resolved|rejected|all`), `page` (mặc định `1`), `limit` (mặc định `100`, tối đa `100`).
+- **Response (200):** `{ "data": [...], "pagination": { "page": 1, "limit": 100, "total": ..., "totalPages": ... } }`.
+
+### POST /api/complaints
+Khách hàng tạo khiếu nại mới cho đơn hàng thuộc quyền sở hữu của mình.
+- **Quyền:** `customer` (`active`)
+- **Content-Type:** `application/json`
+- **Request Body:**
+```json
+{
+  "orderId": "uuid",
+  "title": "Hàng bị dập khi giao",
+  "content": "Bó rau muống bị dập nát, nhờ chợ hỗ trợ kiểm tra giúp."
+}
+```
+- **Trường bắt buộc:** `orderId` (hoặc `order_id`, UUID hợp lệ), `title` (không rỗng, tối đa 200 ký tự), `content` (không rỗng, tối đa 5000 ký tự).
+- **Bảo mật:** `customer_id` luôn lấy từ JWT và trạng thái khởi tạo luôn là `pending`. Từ chối (`400`) nếu client gửi `customer_id`/`customerId`/`user_id`/`userId`, `status`, `handled_by`, `processed_at`, `resolved_at`, `admin_response`, `resolution_method`, `id`, `image_url` hoặc trường không hợp lệ.
+- **Response (201):**
+```json
+{
+  "complaintId": "uuid",
+  "data": {
+    "id": "uuid",
+    "complaintId": "uuid",
+    "order_id": "uuid",
+    "customer_id": "uuid",
+    "title": "Hàng bị dập khi giao",
+    "content": "Bó rau muống bị dập nát, nhờ chợ hỗ trợ kiểm tra giúp.",
+    "status": "pending",
+    "image_url": null,
+    "images": [],
+    "admin_response": null,
+    "handled_by": null,
+    "resolution_method": null,
+    "created_at": "2026-12-26T12:00:00.000Z",
+    "processed_at": null,
+    "resolved_at": null
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (thiếu trường, sai định dạng, vượt độ dài, gửi trường bị cấm), `401` (thiếu/sai JWT), `403` (không phải `customer`, tài khoản bị khóa, hoặc đơn hàng thuộc khách hàng khác), `404` (không tìm thấy đơn hàng), `500`.
+
+### PUT /api/complaints/:complaintId/image
+Chủ sở hữu khiếu nại tải lên lần đầu hoặc thay thế ảnh minh chứng của khiếu nại.
+- **Quyền:** `customer` (`active`, là chủ sở hữu khiếu nại)
+- **Content-Type:** `multipart/form-data`
+- **File field:** 1 file ảnh duy nhất (tên trường khuyến nghị `image` hoặc `file`).
+- **Ràng buộc tệp:** chỉ chấp nhận `image/jpeg`, `image/png`, `image/webp`; kiểm tra **magic bytes** thực tế khớp MIME type; dung lượng tối đa **5MB** (`5242880` bytes). Lưu trên Supabase Storage theo đường dẫn `complaints/{complaintId}/{uuid}.{ext}` (cùng bucket `STORAGE_BUCKET`, mặc định `product-images`).
+- **Quy tắc trạng thái & nhất quán:**
+  - Không cho phép cập nhật ảnh khi khiếu nại đã ở trạng thái `resolved` hoặc `rejected` (`409`).
+  - Không tạo bản ghi `complaints` mới khi upload ảnh.
+  - Nếu upload Storage thành công nhưng cập nhật database thất bại (hoặc kiểm tra lại `FOR UPDATE` thất bại), file mới tải lên sẽ bị xóa khỏi Storage để tránh file mồ côi.
+  - Nếu thay thế ảnh thành công, ảnh cũ trên Storage (thuộc tiền tố `complaints/{complaintId}/`) sẽ được dọn sau khi transaction DB commit.
+- **Response (200):**
+```json
+{
+  "message": "Tải ảnh khiếu nại thành công",
+  "complaintId": "uuid",
+  "image_url": "https://<project>.supabase.co/storage/v1/object/public/product-images/complaints/<complaintId>/<uuid>.png"
+}
+```
+- **Mã lỗi HTTP:** `400` (sai `complaintId`, thiếu file, gửi nhiều hơn 1 file, file rỗng, nội dung tệp không khớp chữ ký ảnh, boundary sai), `401` (thiếu/sai JWT), `403` (không phải `customer`, tài khoản bị khóa, hoặc khiếu nại thuộc người khác), `404` (không tìm thấy khiếu nại), `409` (khiếu nại đã `resolved` hoặc `rejected`), `413` (vượt quá 5MB), `415` (không phải `multipart/form-data` hoặc MIME không phải JPG/PNG/WEBP), `502` (lỗi Supabase Storage), `500`.
+
+### GET /api/complaints/:id
+Xem chi tiết một khiếu nại kèm ảnh (`image_url`, `images`) và tóm tắt đơn hàng liên quan.
+- **Quyền:** `admin` (`active`) xem được mọi khiếu nại; `customer` (`active`) chỉ xem được khiếu nại của chính mình.
+- **Response (200):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "complaintId": "uuid",
+    "order_id": "uuid",
+    "customer_id": "uuid",
+    "title": "Hàng bị dập khi giao",
+    "content": "Bó rau muống bị dập nát, nhờ chợ hỗ trợ kiểm tra giúp.",
+    "status": "pending",
+    "image_url": "https://.../complaints/<complaintId>/<uuid>.png",
+    "images": [
+      {
+        "id": "uuid",
+        "image_url": "https://.../complaints/<complaintId>/<uuid>.png",
+        "created_at": "2026-12-26T12:01:00.000Z"
+      }
+    ],
+    "admin_response": null,
+    "handled_by": null,
+    "resolution_method": null,
+    "created_at": "2026-12-26T12:00:00.000Z",
+    "processed_at": null,
+    "resolved_at": null,
+    "order": {
+      "id": "uuid",
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "status": "completed",
+      "payment_status": "paid",
+      "total_amount": "150000.00",
+      "delivery_address": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+      "created_at": "2026-12-25T10:00:00.000Z"
+    }
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (ID không phải UUID), `401` (thiếu/sai JWT), `403` (role không hợp lệ, tài khoản bị khóa, hoặc khách hàng xem khiếu nại của người khác), `404` (không tìm thấy khiếu nại), `500`.
+
+---
+
 ## Quy tắc chung
 - Dữ liệu trao đổi sử dụng JSON.
 - API cần xác thực JWT (trừ các endpoint công khai đọc dữ liệu).
