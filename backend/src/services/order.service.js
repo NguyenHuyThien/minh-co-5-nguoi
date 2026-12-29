@@ -9,6 +9,11 @@ const { NON_ASSIGNABLE_ORDER_STATUSES } = require('../constants/order-statuses')
 const { parsePositiveQuantity } = require('../validators/order.validator');
 
 const MAX_MONEY_CENTS = 999999999999n;
+// Phí giao hàng cố định cho đơn tạo mới: 15.000 VND = 1.500.000 cents (NUMERIC(12,2) -> '15000.00')
+const FIXED_DELIVERY_FEE_VND = 15000n;
+const FIXED_DELIVERY_FEE_CENTS = FIXED_DELIVERY_FEE_VND * 100n;
+// Trạng thái enum hiện có (schema.sql, 003_orders.sql, 004, Admin & Flutter đều map -> "Đang chuẩn bị")
+const ASSIGN_SHOPPER_NEXT_STATUS = 'preparing';
 
 // Tạo đối tượng lỗi HTTP kèm mã trạng thái và mã nghiệp vụ
 function createError(message, status, code) {
@@ -283,8 +288,8 @@ async function createOrder(customerId, payload) {
       };
     });
 
-    // Quy tắc phí giao hàng chưa được chốt trong tài liệu/schema, tạm giữ theo DEFAULT 0 của schema
-    const deliveryFeeCents = 0n;
+    // Phí giao hàng cố định 15.000 VND/đơn cho đơn mới (không ảnh hưởng đơn cũ đã lưu trong DB)
+    const deliveryFeeCents = FIXED_DELIVERY_FEE_CENTS;
     const totalAmountCents = subtotalCents + deliveryFeeCents;
 
     if (totalAmountCents > MAX_MONEY_CENTS) {
@@ -416,13 +421,39 @@ async function assignShopper(adminId, orderId, shopperId) {
       );
     }
 
-    await orderRepository.assignShopperToOrder(orderId, shopperId, adminId, client);
+    const previousStatus = order.status;
+    const updatedOrder = await orderRepository.assignShopperToOrder(
+      orderId,
+      shopperId,
+      adminId,
+      client
+    );
+    if (!updatedOrder) {
+      throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
+    }
+
+    // Chỉ chuyển pending -> preparing và ghi lịch sử đúng một lần trong cùng transaction (đã khóa FOR UPDATE)
+    if (previousStatus === 'pending' && updatedOrder.status === ASSIGN_SHOPPER_NEXT_STATUS) {
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId,
+          oldStatus: 'pending',
+          newStatus: ASSIGN_SHOPPER_NEXT_STATUS,
+          changedBy: adminId,
+          note: 'Admin phân công người đi chợ',
+        },
+        client
+      );
+    }
   });
 
   return getOrderDetailById(orderId);
 }
 
 module.exports = {
+  FIXED_DELIVERY_FEE_VND,
+  FIXED_DELIVERY_FEE_CENTS,
+  ASSIGN_SHOPPER_NEXT_STATUS,
   parseMoneyToCents,
   formatCentsToDecimal,
   createOrder,
