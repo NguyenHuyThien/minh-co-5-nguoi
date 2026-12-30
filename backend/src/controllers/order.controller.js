@@ -52,9 +52,74 @@ async function assignShopper(req, res, next) {
   }
 }
 
+// Xử lý request shopper xem danh sách đơn hàng được phân công cho mình
+async function getAssignedOrders(req, res, next) {
+  try {
+    const {
+      marketId,
+      market_id: marketIdSnake,
+      status,
+      date,
+      keyword,
+      q,
+      page,
+      limit,
+    } = req.query;
+    const result = await orderService.getAssignedOrders(req.user.id, {
+      marketId: marketId !== undefined ? marketId : marketIdSnake,
+      status,
+      date,
+      keyword: keyword !== undefined ? keyword : q,
+      page,
+      limit,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request admin, khách hàng sở hữu hoặc shopper được giao xem chi tiết đơn hàng
+async function getOrderById(req, res, next) {
+  try {
+    const order = await orderService.getOrderById(req.user.id, req.params.id);
+    res.json({ data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request cập nhật trạng thái đơn hàng theo quy trình chuẩn
+async function updateOrderStatus(req, res, next) {
+  try {
+    const payload = req.validatedStatusPayload || req.body;
+    const order = await orderService.updateOrderStatus(req.user.id, req.params.id, payload);
+    res.json({ data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request admin hoặc khách hàng sở hữu hủy đơn hàng kèm lý do
+async function cancelOrder(req, res, next) {
+  try {
+    const reason =
+      req.validatedCancelReason ||
+      (req.body && (req.body.cancelReason || req.body.cancel_reason || req.body.reason));
+    const order = await orderService.cancelOrder(req.user.id, req.params.id, reason);
+    res.json({ data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   createOrder,
   getMyOrders,
   getMyOrderById,
+  getAssignedOrders,
+  getOrderById,
   assignShopper,
+  updateOrderStatus,
+  cancelOrder,
 };

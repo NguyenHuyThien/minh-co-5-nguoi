@@ -713,7 +713,7 @@ Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một ch
 ### GET /api/orders/mine
 Khách hàng xem danh sách đơn hàng của chính mình.
 - **Quyền:** `customer` (`active`)
-- **Query Parameters:** `status` (`pending|confirmed|preparing|ready|shopping|delivering|delivered|completed|cancelled`), `paymentStatus` (`pending|paid|failed|refunded`), `marketId` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+- **Query Parameters:** `status` (`all|pending|confirmed|preparing|ready|shopping|delivering|delivered|completed|cancelled`), `paymentStatus` (`pending|paid|failed|refunded`), `marketId` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
 - **Response (200):**
 ```json
 {
@@ -750,6 +750,51 @@ Admin gán hoặc đổi shopper phân công cho đơn hàng. **Chốt chặn b�
 - **Request Body:** `{ "shopperId": "uuid" }` (chấp nhận `shopper_id`, không nhận thêm trường khác)
 - **Response (200):** `{ "data": { "id": "uuid", "shopper_id": "uuid", "assigned_by": "uuid", "status": "...", "items": [...], "status_history": [...] } }`
 - **Mã lỗi HTTP:** `400` (ID đơn hoặc `shopperId` sai định dạng/thừa trường), `401` (thiếu/sai JWT), `403` (không phải `admin` hoặc tài khoản admin bị khóa), `404` (không tìm thấy đơn), `409` (shopper không đúng role `shopper`, không `active`, thuộc chợ khác với đơn hàng, hoặc đơn đã kết thúc), `500`.
+
+### GET /api/orders/assigned
+Người đi chợ hộ (`shopper`) xem danh sách đơn hàng được phân công cho mình (đã hợp nhất bộ lọc từ `orders.routes.js` cũ, giữ nguyên `GET /api/orders` dành riêng cho `admin`).
+- **Quyền:** `shopper` (`active`)
+- **Query Parameters:**
+  - `market_id` hoặc `marketId` (UUID, tùy chọn; không được xung đột)
+  - `status` (`all|pending|confirmed|preparing|ready|shopping|delivering|delivered|completed|cancelled`, lọc chính xác từng trạng thái)
+  - `date` (`YYYY-MM-DD`, lọc theo ngày tạo đơn theo múi giờ `UTC+7`)
+  - `keyword` hoặc `q` (tìm theo mã đơn, tên chợ, tên/SĐT khách hàng, địa chỉ, lý do hủy, tên sản phẩm, tên/mã sạp; tối đa 200 ký tự)
+  - `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`)
+- **Response (200):** `{ "data": [{ "...", "market_name": "...", "customer_name": "...", "customer_phone": "...", "item_count": 2, "complaint_count": 0 }], "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 } }`
+- **Mã lỗi HTTP:** `400` (tham số không hợp lệ hoặc xung đột), `401`, `403` (không phải `shopper` hoặc tài khoản bị khóa), `500`.
+
+### GET /api/orders/:id
+Xem chi tiết một đơn hàng (kèm thông tin chợ, khách hàng, shopper, `complaint_count`, `items` và `status_history`). Không trả `password_hash` hay thông tin nhạy cảm.
+- **Quyền:** `admin` (`active`) xem mọi đơn; `customer` (`active`) chỉ xem đơn của mình; `shopper` (`active`) chỉ xem đơn được giao cho mình.
+- **Response (200):** `{ "data": { "id": "uuid", "market_name": "...", "customer_name": "...", "shopper_name": "...", "complaint_count": 0, "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (ID không phải UUID), `401`, `403` (không có quyền xem đơn hàng này), `404` (không tìm thấy đơn hàng), `500`.
+
+### PATCH /api/orders/:id/status
+Cập nhật trạng thái đơn hàng theo quy trình chuẩn 9 trạng thái trong `constants/order-statuses.js` (giữ riêng `delivered` và `completed`, **không** tự gộp `completed` thành `delivered`). Mọi thay đổi đều chạy trong transaction (`FOR UPDATE`) và ghi vào `order_status_history`.
+- **Quyền:**
+  - Chuyển trạng thái xử lý: `admin` (`active`) hoặc `shopper` (`active`, được phân công cho đơn). `customer` bị từ chối `403`.
+  - Chuyển sang `cancelled`: `admin` (`active`) hoặc `customer` (`active`, là chủ đơn). `shopper` bị từ chối `403`.
+- **Luồng chuyển hợp lệ:**
+  - `pending → confirmed | cancelled`
+  - `confirmed → preparing | cancelled`
+  - `preparing → ready | cancelled`
+  - `ready → shopping | delivering | cancelled` (cần đã phân công `shopper_id` khi sang `shopping`)
+  - `shopping → delivering | cancelled`
+  - `delivering → delivered | cancelled` (chuyển sang `delivered` tự đặt `payment_status = 'paid'` nếu đang là `pending`/`unpaid`)
+  - `delivered → completed` (không được hủy sau khi đã giao)
+  - `completed`, `cancelled`: trạng thái kết thúc, không được chuyển sang trạng thái khác.
+- **Request Body:** `{ "status": "confirmed", "note": "tùy chọn" }` (nếu `status = "cancelled"`, bắt buộc gửi `cancelReason` / `cancel_reason` / `reason`).
+- **Response (200):** `{ "data": { "id": "uuid", "status": "...", "payment_status": "...", "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (thiếu/sai `status`, thiếu lý do khi hủy, trường lạ), `401`, `403` (sai vai trò hoặc không sở hữu/không được phân công), `404` (không tìm thấy đơn), `409` (sai thứ tự trạng thái, đơn đã kết thúc, chưa gán shopper cho `shopping`), `500`.
+
+### PATCH /api/orders/:id/cancel
+Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm (khóa sản phẩm theo thứ tự ID tăng dần để tránh deadlock) và ghi lịch sử `order_status_history` trong cùng một PostgreSQL transaction.
+- **Quyền:** `admin` (`active`) hoặc `customer` (`active`, là chủ đơn). `shopper` bị từ chối `403`.
+- **Request Body:** `{ "cancelReason": "Đổi lịch nhận hàng" }` (chấp nhận `cancel_reason` hoặc `reason`, bắt buộc không rỗng, tối đa 2000 ký tự).
+- **Response (200):** `{ "data": { "id": "uuid", "status": "cancelled", "cancellation_reason": "Đổi lịch nhận hàng", "items": [...], "status_history": [...] } }`
+- **Mã lỗi HTTP:** `400` (thiếu/sai lý do, trường lạ, xung đột alias), `401`, `403` (không có quyền hủy đơn), `404` (không tìm thấy đơn), `409` (đơn đã `delivered`, `completed` hoặc `cancelled`), `500`.
+
+> **Ghi chú tương thích schema:** Các endpoint trong `order.routes.js` chỉ đọc/ghi các cột có sẵn trong `database/schema.sql` (`status`, `payment_status`, `cancellation_reason`, `updated_at`, `shopper_id`, `assigned_by`). Các cột mở rộng từ `database/migrations/003_orders.sql` (`assigned_at`, `delivered_at`, `cancelled_at`, `stock_reserved`, `payment_method`) chưa có trong `schema.sql` nên chưa ghi trực tiếp vào DB. Router cũ `backend/src/routes/orders.routes.js` không được mount trong `app.js`.
 
 ---
 

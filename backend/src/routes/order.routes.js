@@ -1,5 +1,5 @@
 // order.routes.js
-// Router xử lý các endpoint đặt hàng và xem đơn hàng dành cho khách hàng (customer)
+// Router chính xử lý toàn bộ endpoint đơn hàng cho khách hàng, người đi chợ hộ và quản trị viên
 
 const express = require('express');
 const orderController = require('../controllers/order.controller');
@@ -14,7 +14,10 @@ const {
 const {
   validateCreateOrder,
   validateMyOrdersQuery,
+  validateAssignedOrdersQuery,
   validateAssignShopper,
+  validateUpdateOrderStatus,
+  validateCancelOrder,
 } = require('../validators/order.validator');
 
 const router = express.Router();
@@ -48,6 +51,25 @@ router.get(
   orderController.getMyOrderById
 );
 
+// GET /api/orders/assigned - Shopper xem danh sách đơn hàng được phân công cho mình
+router.get(
+  '/assigned',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.SHOPPER]),
+  validateAssignedOrdersQuery,
+  validatePagination,
+  orderController.getAssignedOrders
+);
+
+// GET /api/orders/:id - Admin, khách hàng sở hữu hoặc shopper được giao xem chi tiết đơn hàng
+router.get(
+  '/:id',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN, USER_ROLES.CUSTOMER, USER_ROLES.SHOPPER]),
+  validateIdParam,
+  orderController.getOrderById
+);
+
 // PATCH /api/orders/:id/assign - Admin phân công shopper cùng chợ cho đơn hàng
 router.patch(
   '/:id/assign',
@@ -56,6 +78,26 @@ router.patch(
   validateIdParam,
   validateAssignShopper,
   orderController.assignShopper
+);
+
+// PATCH /api/orders/:id/status - Admin hoặc shopper được giao cập nhật trạng thái; admin hoặc khách sở hữu hủy đơn
+router.patch(
+  '/:id/status',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN, USER_ROLES.CUSTOMER, USER_ROLES.SHOPPER]),
+  validateIdParam,
+  validateUpdateOrderStatus,
+  orderController.updateOrderStatus
+);
+
+// PATCH /api/orders/:id/cancel - Admin hoặc khách hàng sở hữu hủy đơn hàng kèm lý do và hoàn tồn kho
+router.patch(
+  '/:id/cancel',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN, USER_ROLES.CUSTOMER]),
+  validateIdParam,
+  validateCancelOrder,
+  orderController.cancelOrder
 );
 
 module.exports = router;
