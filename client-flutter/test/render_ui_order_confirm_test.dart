@@ -363,8 +363,8 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       final submitBtn = find.byKey(const ValueKey('submit_api_order'));
-      expect(find.text('Phí giao hàng dự kiến: 0 ₫'), findsOneWidget);
-      expect(find.text('Tổng dự kiến: 22.000 ₫'), findsOneWidget);
+      expect(find.text('Phí giao hàng dự kiến: 15.000 ₫'), findsOneWidget);
+      expect(find.text('Tổng dự kiến: 37.000 ₫'), findsOneWidget);
       expect(tester.widget<FilledButton>(submitBtn).onPressed, isNull);
       expect(orderPosts, 0);
     },
@@ -427,14 +427,14 @@ void main() {
         note: 'Chọn non',
       );
 
-      // Bỏ trống địa chỉ bị chặn ngay ở form; kiểm tra phí giao hàng dự kiến 0 ₫.
+      // Bỏ trống địa chỉ bị chặn ngay ở form; kiểm tra phí giao hàng dự kiến 15.000 ₫ và tổng dự kiến 59.000 ₫.
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('confirm_estimated_delivery_fee')),
         220,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Phí giao hàng dự kiến: 0 ₫'), findsOneWidget);
-      expect(find.text('Tổng dự kiến: 44.000 ₫'), findsOneWidget);
+      expect(find.text('Phí giao hàng dự kiến: 15.000 ₫'), findsOneWidget);
+      expect(find.text('Tổng dự kiến: 59.000 ₫'), findsOneWidget);
       await tapKey(tester, 'submit_api_order');
       expect(find.text('Vui lòng nhập địa chỉ giao hàng.'), findsOneWidget);
       expect(postCount, 0);
@@ -564,22 +564,22 @@ void main() {
         note: 'Chọn non',
       );
 
-      // Trước khi đặt: hiển thị dự kiến theo giỏ (44.000 ₫ + phí dự kiến 0 ₫).
+      // Trước khi đặt: hiển thị dự kiến theo giỏ (44.000 ₫ + phí dự kiến 15.000 ₫ = 59.000 ₫).
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('confirm_estimated_delivery_fee')),
         220,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Phí giao hàng dự kiến: 0 ₫'), findsOneWidget);
+      expect(find.text('Phí giao hàng dự kiến: 15.000 ₫'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('confirm_estimated_total')),
         findsOneWidget,
       );
-      expect(find.text('Tổng dự kiến: 44.000 ₫'), findsOneWidget);
+      expect(find.text('Tổng dự kiến: 59.000 ₫'), findsOneWidget);
 
       await _fillAndSubmit(tester);
 
-      // Sau khi tạo: dùng đúng khoản tiền máy chủ trả (47.000 ₫ + 15.000 ₫ = 62.000 ₫), không dùng số dự kiến 44.000 ₫.
+      // Sau khi tạo: dùng đúng khoản tiền máy chủ trả (47.000 ₫ + 15.000 ₫ = 62.000 ₫), không dùng số dự kiến 59.000 ₫.
       expect(find.byType(CustomerOrderListPage), findsOneWidget);
       expect(
         find.byKey(const ValueKey('highlighted_order_found_banner')),
@@ -592,6 +592,7 @@ void main() {
       expect(find.textContaining('47.000 ₫'), findsWidgets);
       expect(find.textContaining('15.000 ₫'), findsWidgets);
       expect(find.textContaining('62.000 ₫'), findsWidgets);
+      expect(find.textContaining('59.000 ₫'), findsNothing);
       expect(find.textContaining('44.000 ₫'), findsNothing);
 
       // Mở đúng thẻ đơn theo ID trả về để kiểm tra chi tiết tiền server trả.
@@ -943,4 +944,92 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Phí dự kiến 15.000 ₫ hiển thị cả khi mở bàn phím hẹp, và đơn đã tạo vẫn giữ nguyên phí 0 ₫ do server trả',
+    (tester) async {
+      setSmallScreen(tester);
+      await _openConfirmScreen(tester, (r) {
+        if (r.method == 'POST' && r.url.path == '/api/orders') {
+          return jsonResponse(
+            _createdOrderDetailJson(
+              id: _createdOrderId,
+              subtotal: '44000.00',
+              deliveryFee: '0.00',
+              totalAmount: '44000.00',
+            ),
+            201,
+          );
+        }
+        if (r.method == 'GET' && r.url.path == '/api/orders/mine') {
+          return orderPageResponse([
+            orderSummaryJson(
+              id: _createdOrderId,
+              marketId: marketOne,
+              marketName: 'Chợ Bến Thành',
+              deliveryAddress: '42 Lê Lợi',
+              subtotal: '44000.00',
+              deliveryFee: '0.00',
+              totalAmount: '44000.00',
+              status: 'pending',
+              paymentStatus: 'pending',
+              itemCount: 1,
+            ),
+          ]);
+        }
+        if (r.method == 'GET' &&
+            r.url.path == '/api/orders/mine/$_createdOrderId') {
+          return jsonResponse(
+            _createdOrderDetailJson(
+              id: _createdOrderId,
+              subtotal: '44000.00',
+              deliveryFee: '0.00',
+              totalAmount: '44000.00',
+            ),
+          );
+        }
+        return _baseCatalog(r);
+      }, quantity: 2);
+
+      // Mở bàn phím khiến tightKeyboard == true -> hiển thị khối Tổng dự kiến nội tuyến (44.000 + 15.000 = 59.000 ₫).
+      tester.view.viewInsets = const FakeViewPadding(bottom: 390);
+      await tester.pumpAndSettle();
+      final scroll = find
+          .descendant(
+            of: find.byKey(const ValueKey('render_order_confirm_scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('confirm_estimated_total')),
+        180,
+        scrollable: scroll,
+      );
+      expect(find.text('Phí giao hàng dự kiến: 15.000 ₫'), findsOneWidget);
+      expect(find.text('Tổng dự kiến: 59.000 ₫'), findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+
+      await _fillAndSubmit(tester, address: '42 Lê Lợi');
+
+      // Đơn đã tạo từ server trả phí 0 ₫ và tổng 44.000 ₫: hiển thị đúng theo server, tuyệt đối không ghi đè thành 15.000 ₫ / 59.000 ₫.
+      expect(find.byType(CustomerOrderListPage), findsOneWidget);
+      expect(find.textContaining('Phí giao: 0 ₫'), findsOneWidget);
+      expect(find.textContaining('44.000 ₫'), findsWidgets);
+      expect(find.textContaining('59.000 ₫'), findsNothing);
+      expect(find.textContaining('15.000 ₫'), findsNothing);
+
+      await tapKey(tester, 'open_highlighted_order_detail');
+      expect(find.byType(CustomerOrderDetailPage), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('customer_order_money_card')),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('0 ₫'), findsOneWidget);
+      expect(find.text('44.000 ₫'), findsWidgets);
+      expect(find.text('59.000 ₫'), findsNothing);
+      expect(find.text('15.000 ₫'), findsNothing);
+    },
+  );
 }

@@ -24,6 +24,10 @@ import 'render_delivery_slot_page.dart';
 class RenderOrderConfirmPage extends StatefulWidget {
   const RenderOrderConfirmPage({super.key, required this.transport});
 
+  /// Phí giao hàng dự kiến cố định cho đơn mới (15.000 ₫/đơn).
+  /// Chỉ dùng hiển thị ước tính trước khi đặt; máy chủ vẫn quyết định phí thực thu và tổng cuối.
+  static const int estimatedDeliveryFeeVnd = 15000;
+
   final CatalogHttpClient transport;
 
   @override
@@ -456,6 +460,24 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
     );
   }
 
+  int _estimatedDeliveryFeeVnd(CartController cart) =>
+      cart.items.isEmpty ? 0 : RenderOrderConfirmPage.estimatedDeliveryFeeVnd;
+
+  String _formatEstimatedTotalVnd(CartController cart) {
+    final total =
+        BigInt.from(cart.totalVnd) +
+        BigInt.from(_estimatedDeliveryFeeVnd(cart));
+    final digits = total.toString();
+    final result = StringBuffer();
+    for (var index = 0; index < digits.length; index++) {
+      if (index > 0 && (digits.length - index) % 3 == 0) {
+        result.write('.');
+      }
+      result.write(digits[index]);
+    }
+    return '$result ₫';
+  }
+
   Widget _buildPinnedSubmitBar(
     BuildContext context, {
     required RenderOrderFlowScope flow,
@@ -487,7 +509,7 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Tổng dự kiến: ${formatVnd(cart.totalVnd)}',
+                      'Tổng dự kiến: ${_formatEstimatedTotalVnd(cart)}',
                       key: const ValueKey('confirm_estimated_total'),
                       style: theme.textTheme.titleMedium?.copyWith(
                         color: RenderDesignTokens.deepGreenDark,
@@ -1510,7 +1532,7 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Phí giao hàng dự kiến: 0 ₫',
+                                    'Phí giao hàng dự kiến: ${formatVnd(_estimatedDeliveryFeeVnd(cart))}',
                                     key: const ValueKey(
                                       'confirm_estimated_delivery_fee',
                                     ),
@@ -1554,7 +1576,7 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                           vertical: 10,
                                         ),
                                         child: Text(
-                                          'Tổng dự kiến: ${formatVnd(cart.totalVnd)}',
+                                          'Tổng dự kiến: ${_formatEstimatedTotalVnd(cart)}',
                                           key: const ValueKey(
                                             'confirm_estimated_total',
                                           ),

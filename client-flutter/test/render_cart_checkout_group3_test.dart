@@ -216,7 +216,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets(
-    'Nhóm 3 Render UI 320x568 chữ 145%: giỏ trống -> 2 sạp (nút ±/xóa ≥48dp, Hoàn tác) -> Xác nhận đơn (0đ, cờ tắt mặc định) -> Khung giờ Hôm nay/Ngày mai UTC+7 + dấu chọn',
+    'Nhóm 3 Render UI 320x568 chữ 145%: giỏ trống -> 2 sạp (nút ±/xóa ≥48dp, Hoàn tác) -> Xác nhận đơn (15.000đ dự kiến, cờ tắt mặc định) -> Khung giờ Hôm nay/Ngày mai UTC+7 + dấu chọn',
     (tester) async {
       setSmallScreen(tester);
       tester.platformDispatcher.textScaleFactorTestValue = 1.45;
@@ -298,7 +298,7 @@ void main() {
       );
       expect(find.text('Ghi chú: Chọn lá xanh'), findsOneWidget);
 
-      // 3. Mở RenderOrderConfirmPage từ thanh cố định dưới đáy: cờ tắt gửi mặc định, 0 đ phí dự kiến, 2 nhóm sạp.
+      // 3. Mở RenderOrderConfirmPage từ thanh cố định dưới đáy: cờ tắt gửi mặc định, phí dự kiến 15.000 ₫, 2 nhóm sạp.
       await tapKey(tester, 'open_api_order_confirm');
       expect(find.byType(RenderOrderConfirmPage), findsOneWidget);
       expect(
@@ -319,7 +319,8 @@ void main() {
         220,
         scrollable: confirmScroll,
       );
-      expect(find.text('Phí giao hàng dự kiến: 0 ₫'), findsOneWidget);
+      expect(find.text('Phí giao hàng dự kiến: 15.000 ₫'), findsOneWidget);
+      expect(find.text('Tổng dự kiến: 169.000 ₫'), findsOneWidget);
       expect(
         tester
             .widget<FilledButton>(

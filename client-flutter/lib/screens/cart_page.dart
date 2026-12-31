@@ -1083,7 +1083,7 @@ class _CartPageState extends State<CartPage> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        'Chức năng gửi đơn hiện tạm khóa; bạn vẫn có thể mở màn xác nhận với phí giao hàng dự kiến 0 ₫.',
+                                        'Chức năng gửi đơn hiện tạm khóa; bạn vẫn có thể mở màn xác nhận với phí giao hàng dự kiến 15.000 ₫.',
                                         key: const ValueKey(
                                           'api_cart_checkout_disabled_note',
                                         ),
