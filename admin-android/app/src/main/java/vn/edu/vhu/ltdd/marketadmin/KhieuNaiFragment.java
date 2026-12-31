@@ -3,6 +3,8 @@ package vn.edu.vhu.ltdd.marketadmin;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -16,7 +18,9 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,6 +33,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.Normalizer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -40,6 +48,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import retrofit2.Call;
@@ -78,6 +88,9 @@ public class KhieuNaiFragment extends Fragment {
     private final List<KhieuNai> danhSachHienThi = new ArrayList<>();
     private final Set<String> dangCapNhatIds = new HashSet<>();
     private KhieuNaiAdapter adapter;
+
+    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(3);
+    private final Map<String, Bitmap> imageCache = new HashMap<>();
 
     private String trangThaiLoc = "open";
     private String tuKhoa = "";
@@ -256,6 +269,7 @@ public class KhieuNaiFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        if (rvKhieuNai != null) rvKhieuNai.setAdapter(null);
         rvKhieuNai = null;
         tvThongKeKhieuNai = null;
         tvTrongKhieuNai = null;
@@ -267,6 +281,13 @@ public class KhieuNaiFragment extends Fragment {
         cardTagCanXuLy = null;
         tvTagCanXuLy = null;
         adapter = null;
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        imageExecutor.shutdownNow();
+        imageCache.clear();
     }
 
     private int demCanXuLyHienTai() {
@@ -540,6 +561,12 @@ public class KhieuNaiFragment extends Fragment {
             }
 
             @Override
+            public void onTiepNhan(KhieuNai kn) {
+                capNhatKhieuNaiQuaApi(kn, "processing",
+                        TextUtils.isEmpty(kn.huongXuLy) ? "BQL đã tiếp nhận và đang xác minh" : kn.huongXuLy);
+            }
+
+            @Override
             public void onXuLyHoacXemKetQua(KhieuNai kn) {
                 if ("resolved".equals(kn.trangThai) || "rejected".equals(kn.trangThai)) {
                     hienDialogChiTiet(kn);
@@ -633,8 +660,70 @@ public class KhieuNaiFragment extends Fragment {
         rvKhieuNai.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
+    private void taiAnhTuUrl(@Nullable String urlStr, @NonNull ImageView target) {
+        target.setTag(urlStr);
+        target.setImageResource(android.R.drawable.ic_menu_gallery);
+        if (TextUtils.isEmpty(urlStr)) return;
+
+        Bitmap cached = imageCache.get(urlStr);
+        if (cached != null) {
+            target.setImageBitmap(cached);
+            return;
+        }
+
+        imageExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setInstanceFollowRedirects(true);
+                conn.connect();
+                if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
+                    try (InputStream is = conn.getInputStream()) {
+                        Bitmap bmp = BitmapFactory.decodeStream(is);
+                        if (bmp != null) {
+                            imageCache.put(urlStr, bmp);
+                            target.post(() -> {
+                                if (urlStr.equals(target.getTag())) {
+                                    target.setImageBitmap(bmp);
+                                }
+                            });
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
     private void hienDialogChiTiet(KhieuNai kn) {
         if (getContext() == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(16 * d);
+
+        ScrollView scroll = new ScrollView(getContext());
+        LinearLayout container = new LinearLayout(getContext());
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad, pad, pad);
+        scroll.addView(container);
+
+        if (!TextUtils.isEmpty(kn.anhUrl)) {
+            ImageView imgPreview = new ImageView(getContext());
+            imgPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            imgPreview.setAdjustViewBounds(true);
+            imgPreview.setBackgroundColor(Color.parseColor("#F1F5F9"));
+            imgPreview.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Math.round(260 * d)
+            ));
+            container.addView(imgPreview);
+            taiAnhTuUrl(kn.anhUrl, imgPreview);
+        }
+
         String chiTiet = "Mã khiếu nại: " + kn.maKhieuNai
                 + "\nĐơn hàng: " + (TextUtils.isEmpty(kn.maDon) ? kn.donId : kn.maDon)
                 + "\nChợ: " + kn.tenCho
@@ -642,16 +731,22 @@ public class KhieuNaiFragment extends Fragment {
                 + "\nKhách hàng: " + rutGonKhachHang(kn.tenKhachHang)
                 + (TextUtils.isEmpty(kn.sdtKhachHang) ? "" : " (" + kn.sdtKhachHang + ")")
                 + (TextUtils.isEmpty(kn.thoiGianGui) ? "" : "\nNgày tạo: " + dinhDangThoiGian(kn.thoiGianGui))
-                + "\nTiêu đề: " + (TextUtils.isEmpty(kn.phanLoai) ? "Chưa có tiêu đề" : kn.phanLoai)
+                + "\nPhân loại / Tiêu đề: " + (TextUtils.isEmpty(kn.phanLoai) ? "Chưa phân loại" : kn.phanLoai)
                 + "\nNội dung khiếu nại:\n" + kn.noiDung
-                + (TextUtils.isEmpty(kn.anhUrl) ? "" : "\nẢnh minh chứng: " + kn.anhUrl)
                 + "\nTrạng thái: " + layNhanTrangThaiKn(kn.trangThai)
-                + (TextUtils.isEmpty(kn.huongXuLy) ? "" : "\nPhản hồi / Kết luận: " + kn.huongXuLy)
+                + (TextUtils.isEmpty(kn.huongXuLy) ? "" : "\nHướng xử lý / Kết luận: " + kn.huongXuLy)
                 + (TextUtils.isEmpty(kn.xuLyBoi) ? "" : "\nNgười xử lý: " + kn.xuLyBoi);
+
+        TextView tvInfo = new TextView(getContext());
+        tvInfo.setText(chiTiet);
+        tvInfo.setTextSize(13.5f);
+        tvInfo.setTextColor(Color.parseColor("#0F172A"));
+        tvInfo.setPadding(0, Math.round(12 * d), 0, 0);
+        container.addView(tvInfo);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(getContext())
                 .setTitle("Chi tiết khiếu nại " + kn.maKhieuNai)
-                .setMessage(chiTiet)
+                .setView(scroll)
                 .setPositiveButton("Đóng", null);
 
         if (!TextUtils.isEmpty(kn.donId)) {
@@ -1017,6 +1112,7 @@ public class KhieuNaiFragment extends Fragment {
 
         interface OnKhieuNaiActionListener {
             void onXemChiTiet(KhieuNai kn);
+            void onTiepNhan(KhieuNai kn);
             void onXuLyHoacXemKetQua(KhieuNai kn);
         }
 
@@ -1043,6 +1139,7 @@ public class KhieuNaiFragment extends Fragment {
         @Override
         public void onBindViewHolder(@NonNull KnViewHolder holder, int position) {
             KhieuNai kn = danhSach.get(position);
+            boolean isPending = TextUtils.isEmpty(kn.trangThai) || "pending".equals(kn.trangThai);
             boolean isResolved = "resolved".equals(kn.trangThai);
             boolean isRejected = "rejected".equals(kn.trangThai);
             boolean isProcessing = "processing".equals(kn.trangThai);
@@ -1090,6 +1187,13 @@ public class KhieuNaiFragment extends Fragment {
 
             holder.btnChiTietKn.setOnClickListener(v -> listener.onXemChiTiet(kn));
             holder.btnXuLyKn.setOnClickListener(v -> listener.onXuLyHoacXemKetQua(kn));
+
+            if (holder.btnTiepNhanKn != null) {
+                boolean showTiepNhan = isPending && !isClosed;
+                holder.btnTiepNhanKn.setVisibility(showTiepNhan ? View.VISIBLE : View.GONE);
+                holder.btnTiepNhanKn.setEnabled(!isUpdating);
+                holder.btnTiepNhanKn.setOnClickListener(v -> listener.onTiepNhan(kn));
+            }
         }
 
         private static void apDungNenBadge(TextView tv, String bgHex) {
@@ -1112,6 +1216,8 @@ public class KhieuNaiFragment extends Fragment {
                     tvThoiGianKn, tvNoiDungKn, tvKetQuaKn;
             View layoutKetQuaKn;
             Button btnChiTietKn, btnXuLyKn;
+            @Nullable
+            Button btnTiepNhanKn;
 
             KnViewHolder(@NonNull View itemView) {
                 super(itemView);
@@ -1124,6 +1230,12 @@ public class KhieuNaiFragment extends Fragment {
                 tvKetQuaKn = itemView.findViewById(R.id.tvKetQuaKn);
                 btnChiTietKn = itemView.findViewById(R.id.btnChiTietKn);
                 btnXuLyKn = itemView.findViewById(R.id.btnXuLyKn);
+                int tiepNhanId = itemView.getResources().getIdentifier(
+                        "btnTiepNhanKn", "id", itemView.getContext().getPackageName());
+                if (tiepNhanId != 0) {
+                    View v = itemView.findViewById(tiepNhanId);
+                    if (v instanceof Button) btnTiepNhanKn = (Button) v;
+                }
             }
         }
     }
