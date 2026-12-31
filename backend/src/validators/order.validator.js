@@ -1,23 +1,20 @@
 // order.validator.js
 // Validator kiểm tra dữ liệu đầu vào cho API đặt hàng và xem đơn hàng của khách hàng
 
+const { ORDER_STATUSES } = require('../constants/order-statuses');
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
+const DATE_ONLY_REGEX = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 
-const ALLOWED_ORDER_STATUSES = [
-  'pending',
-  'confirmed',
-  'preparing',
-  'ready',
-  'delivering',
-  'completed',
-  'cancelled',
-];
+const ALLOWED_ORDER_STATUSES = ORDER_STATUSES;
 
 const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded'];
 
 const MAX_ITEMS_PER_ORDER = 200;
 const MAX_QUANTITY = 2147483647;
+const MAX_REASON_LENGTH = 2000;
+const MAX_KEYWORD_LENGTH = 200;
 
 const FORBIDDEN_CUSTOMER_IDENTITY_FIELDS = ['customer_id', 'customerId', 'user_id', 'userId'];
 const FORBIDDEN_ORDER_SYSTEM_FIELDS = [
@@ -253,11 +250,52 @@ function validateCreateOrder(req, res, next) {
   return next();
 }
 
+// Kiểm tra chuỗi ngày YYYY-MM-DD có tồn tại thực tế trên lịch dương
+function isValidDateString(rawDate) {
+  if (typeof rawDate !== 'string' || !DATE_ONLY_REGEX.test(rawDate)) {
+    return false;
+  }
+  const timestamp = Date.parse(`${rawDate}T00:00:00.000Z`);
+  if (!Number.isFinite(timestamp)) {
+    return false;
+  }
+  return new Date(timestamp).toISOString().startsWith(rawDate);
+}
+
+// Chuẩn hóa và kiểm tra lý do hủy đơn từ các khóa alias (cancelReason, cancel_reason, reason)
+function resolveCancelReason(body, errors) {
+  checkConflictingPair(body, 'cancelReason', 'cancel_reason', errors);
+
+  const primary = body.cancelReason !== undefined ? body.cancelReason : body.cancel_reason;
+  if (primary !== undefined && body.reason !== undefined && primary !== body.reason) {
+    errors.push('Conflicting cancelReason and reason values');
+  }
+
+  const rawReason = primary !== undefined ? primary : body.reason;
+  if (typeof rawReason !== 'string' || rawReason.trim() === '') {
+    errors.push('cancelReason is required');
+    return null;
+  }
+
+  const trimmed = rawReason.trim();
+  if (trimmed.length > MAX_REASON_LENGTH) {
+    errors.push(`cancelReason must be at most ${MAX_REASON_LENGTH} characters`);
+    return null;
+  }
+
+  return trimmed;
+}
+
 // Kiểm tra bộ lọc trạng thái trong query danh sách đơn hàng của khách hàng
 function validateMyOrdersQuery(req, res, next) {
   const { status, paymentStatus, payment_status: snakePaymentStatus } = req.query;
 
-  if (status !== undefined && status !== '' && !ALLOWED_ORDER_STATUSES.includes(status)) {
+  if (
+    status !== undefined &&
+    status !== '' &&
+    status !== 'all' &&
+    !ALLOWED_ORDER_STATUSES.includes(status)
+  ) {
     return next(createValidationError(['Invalid status filter']));
   }
 
@@ -278,6 +316,121 @@ function validateMyOrdersQuery(req, res, next) {
     return next(createValidationError(['Invalid paymentStatus filter']));
   }
 
+  return next();
+}
+
+// Kiểm tra query lọc danh sách đơn hàng được phân công cho shopper (market_id, date, status, keyword)
+function validateAssignedOrdersQuery(req, res, next) {
+  const errors = [];
+  const q = req.query || {};
+
+  checkConflictingPair(q, 'marketId', 'market_id', errors);
+  const marketId = q.marketId !== undefined ? q.marketId : q.market_id;
+  if (marketId !== undefined && marketId !== '' && !UUID_REGEX.test(String(marketId))) {
+    errors.push('Invalid marketId format');
+  }
+
+  if (
+    q.status !== undefined &&
+    q.status !== '' &&
+    q.status !== 'all' &&
+    !ALLOWED_ORDER_STATUSES.includes(q.status)
+  ) {
+    errors.push('Invalid status filter');
+  }
+
+  if (q.date !== undefined && q.date !== '' && !isValidDateString(q.date)) {
+    errors.push('Invalid date format (expected YYYY-MM-DD)');
+  }
+
+  checkConflictingPair(q, 'keyword', 'q', errors);
+  const keyword = q.keyword !== undefined ? q.keyword : q.q;
+  if (keyword !== undefined && keyword !== '') {
+    if (typeof keyword !== 'string') {
+      errors.push('keyword must be a string');
+    } else if (keyword.trim().length > MAX_KEYWORD_LENGTH) {
+      errors.push(`keyword must be at most ${MAX_KEYWORD_LENGTH} characters`);
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  return next();
+}
+
+// Kiểm tra dữ liệu đầu vào khi cập nhật trạng thái đơn hàng
+function validateUpdateOrderStatus(req, res, next) {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['status', 'cancelReason', 'cancel_reason', 'reason', 'note']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+
+  const status = typeof body.status === 'string' ? body.status.trim() : '';
+  if (!ALLOWED_ORDER_STATUSES.includes(status)) {
+    errors.push('Invalid order status');
+  }
+
+  let reason = null;
+  if (status === 'cancelled') {
+    reason = resolveCancelReason(body, errors);
+  } else if (
+    body.cancelReason !== undefined ||
+    body.cancel_reason !== undefined ||
+    body.reason !== undefined
+  ) {
+    errors.push('cancelReason is only allowed when status is cancelled');
+  }
+
+  let note = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== 'string') {
+      errors.push('note must be a string or null');
+    } else if (body.note.trim().length > 1000) {
+      errors.push('note must be at most 1000 characters');
+    } else if (body.note.trim() !== '') {
+      note = body.note.trim();
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedStatusPayload = { status, reason, note };
+  return next();
+}
+
+// Kiểm tra dữ liệu đầu vào khi hủy đơn hàng
+function validateCancelOrder(req, res, next) {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['cancelReason', 'cancel_reason', 'reason']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+
+  const reason = resolveCancelReason(body, errors);
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedCancelReason = reason;
   return next();
 }
 
@@ -312,10 +465,14 @@ function validateAssignShopper(req, res, next) {
 
 module.exports = {
   validateAssignShopper,
+  validateAssignedOrdersQuery,
+  validateUpdateOrderStatus,
+  validateCancelOrder,
   ALLOWED_ORDER_STATUSES,
   ALLOWED_PAYMENT_STATUSES,
   parsePositiveQuantity,
   isValidDeliverySlot,
+  isValidDateString,
   validateCreateOrder,
   validateMyOrdersQuery,
 };

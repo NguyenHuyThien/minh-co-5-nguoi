@@ -192,7 +192,7 @@ async function findMine(
   const conditions = ['o.customer_id = $1'];
   const params = [customerId];
 
-  if (status) {
+  if (status && status !== 'all') {
     params.push(status);
     conditions.push(`o.status = $${params.length}`);
   }
@@ -238,14 +238,99 @@ async function findMine(
   return { rows, total };
 }
 
-// Lấy thông tin tổng quan một đơn hàng kèm thông tin chợ theo ID
+// Truy vấn danh sách đơn hàng được phân công cho shopper (lọc theo chợ, ngày UTC+7, trạng thái, từ khóa và phân trang)
+async function findAssignedToShopper(
+  { shopperId, marketId, status, date, keyword, page = 1, limit = 20 } = {},
+  db = pool
+) {
+  const conditions = ['o.shopper_id = $1'];
+  const params = [shopperId];
+
+  if (marketId) {
+    params.push(marketId);
+    conditions.push(`o.market_id = $${params.length}`);
+  }
+
+  if (status && status !== 'all') {
+    params.push(status);
+    conditions.push(`o.status = $${params.length}`);
+  }
+
+  if (date) {
+    params.push(`${date}T00:00:00+07:00`);
+    const startPlaceholder = `$${params.length}`;
+    conditions.push(
+      `o.created_at >= ${startPlaceholder}::timestamptz AND o.created_at < (${startPlaceholder}::timestamptz + INTERVAL '24 hours')`
+    );
+  }
+
+  if (keyword) {
+    params.push(keyword);
+    const keyPlaceholder = `$${params.length}`;
+    conditions.push(`(
+      STRPOS(LOWER(CONCAT_WS(' ', o.id::text, m.name, c.full_name, c.phone, o.delivery_address, o.cancellation_reason)), LOWER(${keyPlaceholder})) > 0
+      OR EXISTS (
+        SELECT 1
+        FROM order_items oi
+        JOIN stalls st ON st.id = oi.stall_id
+        WHERE oi.order_id = o.id
+          AND STRPOS(LOWER(CONCAT_WS(' ', oi.product_name, st.name, st.stall_code)), LOWER(${keyPlaceholder})) > 0
+      )
+    )`);
+  }
+
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+  const countQuery = `
+    SELECT COUNT(*)::int AS total
+    FROM orders o
+    JOIN markets m ON m.id = o.market_id
+    JOIN users c ON c.id = o.customer_id
+    ${whereClause}
+  `;
+  const countResult = await db.query(countQuery, params);
+  const total = countResult.rows[0].total;
+
+  const offset = (page - 1) * limit;
+  params.push(limit);
+  const limitPlaceholder = `$${params.length}`;
+  params.push(offset);
+  const offsetPlaceholder = `$${params.length}`;
+
+  const dataQuery = `
+    SELECT o.*,
+           m.name AS market_name,
+           c.full_name AS customer_name,
+           c.phone AS customer_phone,
+           (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+           (SELECT COUNT(*)::int FROM complaints cp WHERE cp.order_id = o.id) AS complaint_count
+    FROM orders o
+    JOIN markets m ON m.id = o.market_id
+    JOIN users c ON c.id = o.customer_id
+    ${whereClause}
+    ORDER BY o.created_at DESC, o.id DESC
+    LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder}
+  `;
+  const { rows } = await db.query(dataQuery, params);
+
+  return { rows, total };
+}
+
+// Lấy thông tin tổng quan một đơn hàng kèm thông tin chợ, khách hàng, shopper và số khiếu nại theo ID
 async function findOrderHeaderById(orderId, db = pool) {
   const query = `
     SELECT o.*,
            m.name AS market_name,
-           m.address AS market_address
+           m.address AS market_address,
+           c.full_name AS customer_name,
+           c.phone AS customer_phone,
+           s.full_name AS shopper_name,
+           s.phone AS shopper_phone,
+           (SELECT COUNT(*)::int FROM complaints cp WHERE cp.order_id = o.id) AS complaint_count
     FROM orders o
     JOIN markets m ON m.id = o.market_id
+    JOIN users c ON c.id = o.customer_id
+    LEFT JOIN users s ON s.id = o.shopper_id
     WHERE o.id = $1
   `;
   const { rows } = await db.query(query, [orderId]);
@@ -297,17 +382,79 @@ async function findOrderForUpdate(orderId, db = pool) {
   return rows[0] || null;
 }
 
-// Ghi nhận shopper được phân công cho đơn hàng (chỉ dùng các cột có trong schema.sql)
+// Ghi nhận shopper được phân công cho đơn hàng (chỉ dùng các cột có trong schema.sql).
+// Chỉ chuyển trạng thái pending -> preparing; đơn đã qua pending giữ nguyên status, không lùi trạng thái.
 async function assignShopperToOrder(orderId, shopperId, adminId, db = pool) {
   const query = `
     UPDATE orders
     SET shopper_id = $2,
         assigned_by = $3,
+        status = CASE WHEN status = 'pending' THEN 'preparing' ELSE status END,
         updated_at = NOW()
     WHERE id = $1
+      AND status NOT IN ('completed', 'delivered', 'cancelled')
     RETURNING *
   `;
   const { rows } = await db.query(query, [orderId, shopperId, adminId]);
+  return rows[0] || null;
+}
+
+// Lấy danh sách product_id và tổng số lượng cần hoàn tồn kho khi hủy đơn hàng
+async function findOrderItemsForRestock(orderId, db = pool) {
+  const query = `
+    SELECT product_id, SUM(quantity)::int AS quantity
+    FROM order_items
+    WHERE order_id = $1
+    GROUP BY product_id
+    ORDER BY product_id ASC
+  `;
+  const { rows } = await db.query(query, [orderId]);
+  return rows;
+}
+
+// Hoàn lại tồn kho sản phẩm khi hủy đơn hàng (trigger DB tự đồng bộ is_in_stock)
+async function restockProduct(productId, quantity, db) {
+  const query = `
+    UPDATE products
+    SET stock_quantity = stock_quantity + $1,
+        updated_at = NOW()
+    WHERE id = $2
+    RETURNING id, stock_quantity, is_in_stock
+  `;
+  const { rows } = await db.query(query, [quantity, productId]);
+  return rows[0] || null;
+}
+
+// Cập nhật trạng thái xử lý của đơn hàng và ghi nhận đã thu tiền mặt khi giao thành công (chỉ dùng cột schema.sql)
+async function updateOrderStatusRow(orderId, newStatus, expectedStatus, db = pool) {
+  const query = `
+    UPDATE orders
+    SET status = $2::varchar,
+        payment_status = CASE
+          WHEN $2 = 'delivered' AND payment_status IN ('pending', 'unpaid') THEN 'paid'
+          ELSE payment_status
+        END,
+        updated_at = NOW()
+    WHERE id = $1
+      AND status = $3
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId, newStatus, expectedStatus]);
+  return rows[0] || null;
+}
+
+// Chuyển đơn hàng sang trạng thái cancelled kèm lý do hủy (chỉ dùng cột schema.sql)
+async function cancelOrderRow(orderId, reason, db = pool) {
+  const query = `
+    UPDATE orders
+    SET status = 'cancelled',
+        cancellation_reason = $2,
+        updated_at = NOW()
+    WHERE id = $1
+      AND status NOT IN ('delivered', 'completed', 'cancelled')
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId, reason]);
   return rows[0] || null;
 }
 
@@ -319,13 +466,18 @@ module.exports = {
   lockStallsForShare,
   lockProductsForUpdate,
   deductProductStock,
+  restockProduct,
   createOrder,
   createOrderItems,
   createOrderStatusHistory,
   findMine,
+  findAssignedToShopper,
   findOrderHeaderById,
   findOrderItemsByOrderId,
+  findOrderItemsForRestock,
   findOrderStatusHistoryByOrderId,
   findOrderForUpdate,
   assignShopperToOrder,
+  updateOrderStatusRow,
+  cancelOrderRow,
 };

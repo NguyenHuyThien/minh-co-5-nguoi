@@ -5,9 +5,20 @@ const authRepository = require('../repositories/auth.repository');
 const orderRepository = require('../repositories/order.repository');
 const shopperRepository = require('../repositories/shopper.repository');
 const { USER_ROLES } = require('../constants/roles');
+const {
+  NON_ASSIGNABLE_ORDER_STATUSES,
+  TERMINAL_ORDER_STATUSES,
+  canTransitionOrderStatus,
+  ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS,
+} = require('../constants/order-statuses');
 const { parsePositiveQuantity } = require('../validators/order.validator');
 
 const MAX_MONEY_CENTS = 999999999999n;
+// Phí giao hàng cố định cho đơn tạo mới: 15.000 VND = 1.500.000 cents (NUMERIC(12,2) -> '15000.00')
+const FIXED_DELIVERY_FEE_VND = 15000n;
+const FIXED_DELIVERY_FEE_CENTS = FIXED_DELIVERY_FEE_VND * 100n;
+// Trạng thái enum hiện có (schema.sql, 003_orders.sql, 004, Admin & Flutter đều map -> "Đang chuẩn bị")
+const ASSIGN_SHOPPER_NEXT_STATUS = 'preparing';
 
 // Tạo đối tượng lỗi HTTP kèm mã trạng thái và mã nghiệp vụ
 function createError(message, status, code) {
@@ -31,6 +42,15 @@ async function requireActiveAdmin(adminId) {
   const user = await authRepository.findById(adminId);
   if (!user || user.status !== 'active' || user.role !== USER_ROLES.ADMIN) {
     throw createError('Admin access required', 403, 'FORBIDDEN');
+  }
+  return user;
+}
+
+// Kiểm tra tài khoản tồn tại, đang hoạt động và có role nằm trong danh sách được phép
+async function requireActiveUserWithRoles(userId, allowedRoles) {
+  const user = await authRepository.findById(userId);
+  if (!user || user.status !== 'active' || !allowedRoles.includes(user.role)) {
+    throw createError('User is not authorized for this action', 403, 'FORBIDDEN');
   }
   return user;
 }
@@ -282,8 +302,8 @@ async function createOrder(customerId, payload) {
       };
     });
 
-    // Quy tắc phí giao hàng chưa được chốt trong tài liệu/schema, tạm giữ theo DEFAULT 0 của schema
-    const deliveryFeeCents = 0n;
+    // Phí giao hàng cố định 15.000 VND/đơn cho đơn mới (không ảnh hưởng đơn cũ đã lưu trong DB)
+    const deliveryFeeCents = FIXED_DELIVERY_FEE_CENTS;
     const totalAmountCents = subtotalCents + deliveryFeeCents;
 
     if (totalAmountCents > MAX_MONEY_CENTS) {
@@ -387,6 +407,210 @@ async function getMyOrderById(customerId, orderId) {
   };
 }
 
+// Shopper xem danh sách đơn hàng được phân công cho mình (có lọc theo chợ, ngày UTC+7, trạng thái, từ khóa)
+async function getAssignedOrders(shopperId, filters = {}) {
+  await requireActiveUserWithRoles(shopperId, [USER_ROLES.SHOPPER]);
+
+  const parsedPage = Math.max(parseInt(filters.page, 10) || 1, 1);
+  const parsedLimit = Math.min(Math.max(parseInt(filters.limit, 10) || 20, 1), 100);
+  const marketId = filters.marketId || filters.market_id || undefined;
+  const keywordRaw = filters.keyword !== undefined ? filters.keyword : filters.q;
+  const keyword =
+    typeof keywordRaw === 'string' && keywordRaw.trim() !== '' ? keywordRaw.trim() : undefined;
+
+  const { rows, total } = await orderRepository.findAssignedToShopper({
+    shopperId,
+    marketId,
+    status: filters.status || undefined,
+    date: filters.date || undefined,
+    keyword,
+    page: parsedPage,
+    limit: parsedLimit,
+  });
+
+  return {
+    data: rows,
+    pagination: {
+      page: parsedPage,
+      limit: parsedLimit,
+      total,
+      totalPages: Math.ceil(total / parsedLimit),
+    },
+  };
+}
+
+// Admin, khách hàng sở hữu hoặc shopper được giao xem chi tiết một đơn hàng
+async function getOrderById(userId, orderId) {
+  const user = await requireActiveUserWithRoles(userId, [
+    USER_ROLES.ADMIN,
+    USER_ROLES.CUSTOMER,
+    USER_ROLES.SHOPPER,
+  ]);
+
+  const header = await orderRepository.findOrderHeaderById(orderId);
+  if (!header) {
+    throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+  }
+
+  const canView =
+    user.role === USER_ROLES.ADMIN ||
+    (user.role === USER_ROLES.CUSTOMER && header.customer_id === user.id) ||
+    (user.role === USER_ROLES.SHOPPER && header.shopper_id === user.id);
+  if (!canView) {
+    throw createError('You do not have permission to access this order', 403, 'FORBIDDEN');
+  }
+
+  const [items, statusHistory] = await Promise.all([
+    orderRepository.findOrderItemsByOrderId(orderId),
+    orderRepository.findOrderStatusHistoryByOrderId(orderId),
+  ]);
+
+  return {
+    ...header,
+    items,
+    status_history: statusHistory,
+  };
+}
+
+// Thực hiện hủy đơn hàng, hoàn tồn kho và ghi lịch sử trạng thái trong transaction đang mở
+async function cancelOrderInTransaction(user, orderId, reason, client) {
+  if (user.role === USER_ROLES.SHOPPER) {
+    throw createError('Shopper is not allowed to cancel orders', 403, 'FORBIDDEN');
+  }
+
+  const order = await orderRepository.findOrderForUpdate(orderId, client);
+  if (!order) {
+    throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+  }
+
+  if (user.role === USER_ROLES.CUSTOMER && order.customer_id !== user.id) {
+    throw createError('You do not have permission to cancel this order', 403, 'FORBIDDEN');
+  }
+
+  if (TERMINAL_ORDER_STATUSES.includes(order.status) || !canTransitionOrderStatus(order.status, 'cancelled')) {
+    throw createError('Order can no longer be cancelled', 409, 'ORDER_CANNOT_BE_CANCELLED');
+  }
+
+  // Khóa sản phẩm theo thứ tự ID tăng dần để hoàn tồn kho an toàn, tránh deadlock với createOrder
+  const restockItems = await orderRepository.findOrderItemsForRestock(orderId, client);
+  if (restockItems.length > 0) {
+    const productIdsSorted = restockItems.map((item) => item.product_id).sort();
+    await orderRepository.lockProductsForUpdate(productIdsSorted, client);
+    for (const item of restockItems) {
+      await orderRepository.restockProduct(item.product_id, item.quantity, client);
+    }
+  }
+
+  const cancelled = await orderRepository.cancelOrderRow(orderId, reason, client);
+  if (!cancelled) {
+    throw createError('Order can no longer be cancelled', 409, 'ORDER_CANNOT_BE_CANCELLED');
+  }
+
+  await orderRepository.createOrderStatusHistory(
+    {
+      orderId,
+      oldStatus: order.status,
+      newStatus: 'cancelled',
+      changedBy: user.id,
+      note: reason,
+    },
+    client
+  );
+}
+
+// Admin hoặc khách hàng sở hữu hủy đơn hàng kèm lý do và hoàn tồn kho
+async function cancelOrder(userId, orderId, reason) {
+  const user = await requireActiveUserWithRoles(userId, [USER_ROLES.ADMIN, USER_ROLES.CUSTOMER]);
+
+  await orderRepository.withTransaction(async (client) => {
+    await cancelOrderInTransaction(user, orderId, reason, client);
+  });
+
+  return getOrderDetailById(orderId);
+}
+
+// Cập nhật trạng thái đơn hàng theo quy trình chuẩn 9 trạng thái (giữ riêng delivered và completed)
+async function updateOrderStatus(userId, orderId, payload = {}) {
+  const user = await requireActiveUserWithRoles(userId, [
+    USER_ROLES.ADMIN,
+    USER_ROLES.CUSTOMER,
+    USER_ROLES.SHOPPER,
+  ]);
+
+  const targetStatus = payload.status;
+  if (targetStatus === 'cancelled') {
+    await orderRepository.withTransaction(async (client) => {
+      await cancelOrderInTransaction(user, orderId, payload.reason, client);
+    });
+    return getOrderDetailById(orderId);
+  }
+
+  if (user.role === USER_ROLES.CUSTOMER) {
+    throw createError('Customer is not allowed to update order status', 403, 'FORBIDDEN');
+  }
+
+  await orderRepository.withTransaction(async (client) => {
+    const order = await orderRepository.findOrderForUpdate(orderId, client);
+    if (!order) {
+      throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (user.role === USER_ROLES.SHOPPER && order.shopper_id !== user.id) {
+      throw createError('You do not have permission to update this order', 403, 'FORBIDDEN');
+    }
+
+    if (
+      user.role === USER_ROLES.SHOPPER &&
+      !(ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS[order.status] || []).includes(targetStatus)
+    ) {
+      throw createError(
+        'Shopper can only move the assigned order through shopping, delivering, and delivered',
+        409,
+        'INVALID_STATUS_TRANSITION'
+      );
+    }
+
+    if (TERMINAL_ORDER_STATUSES.includes(order.status)) {
+      throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
+    }
+
+    if (!canTransitionOrderStatus(order.status, targetStatus)) {
+      throw createError(
+        `Invalid status transition from ${order.status} to ${targetStatus}`,
+        409,
+        'INVALID_STATUS_TRANSITION'
+      );
+    }
+
+    if (targetStatus === 'shopping' && !order.shopper_id) {
+      throw createError('Shopper must be assigned before shopping', 409, 'SHOPPER_REQUIRED');
+    }
+
+    const updated = await orderRepository.updateOrderStatusRow(
+      orderId,
+      targetStatus,
+      order.status,
+      client
+    );
+    if (!updated) {
+      throw createError('Order status changed during processing, please retry', 409, 'CONCURRENCY_CONFLICT');
+    }
+
+    await orderRepository.createOrderStatusHistory(
+      {
+        orderId,
+        oldStatus: order.status,
+        newStatus: targetStatus,
+        changedBy: user.id,
+        note: payload.note || null,
+      },
+      client
+    );
+  });
+
+  return getOrderDetailById(orderId);
+}
+
 // Admin phân công shopper cho đơn hàng sau khi xác minh role, trạng thái và cùng chợ với đơn
 async function assignShopper(adminId, orderId, shopperId) {
   await requireActiveAdmin(adminId);
@@ -397,7 +621,7 @@ async function assignShopper(adminId, orderId, shopperId) {
       throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
     }
 
-    if (['completed', 'delivered', 'cancelled'].includes(order.status)) {
+    if (NON_ASSIGNABLE_ORDER_STATUSES.includes(order.status)) {
       throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
     }
 
@@ -415,17 +639,47 @@ async function assignShopper(adminId, orderId, shopperId) {
       );
     }
 
-    await orderRepository.assignShopperToOrder(orderId, shopperId, adminId, client);
+    const previousStatus = order.status;
+    const updatedOrder = await orderRepository.assignShopperToOrder(
+      orderId,
+      shopperId,
+      adminId,
+      client
+    );
+    if (!updatedOrder) {
+      throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
+    }
+
+    // Chỉ chuyển pending -> preparing và ghi lịch sử đúng một lần trong cùng transaction (đã khóa FOR UPDATE)
+    if (previousStatus === 'pending' && updatedOrder.status === ASSIGN_SHOPPER_NEXT_STATUS) {
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId,
+          oldStatus: 'pending',
+          newStatus: ASSIGN_SHOPPER_NEXT_STATUS,
+          changedBy: adminId,
+          note: 'Admin phân công người đi chợ',
+        },
+        client
+      );
+    }
   });
 
   return getOrderDetailById(orderId);
 }
 
 module.exports = {
+  FIXED_DELIVERY_FEE_VND,
+  FIXED_DELIVERY_FEE_CENTS,
+  ASSIGN_SHOPPER_NEXT_STATUS,
   parseMoneyToCents,
   formatCentsToDecimal,
   createOrder,
   getMyOrders,
   getMyOrderById,
+  getAssignedOrders,
+  getOrderById,
   assignShopper,
+  updateOrderStatus,
+  cancelOrder,
 };
