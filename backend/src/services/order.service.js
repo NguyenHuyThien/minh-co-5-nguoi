@@ -6,6 +6,13 @@ const orderRepository = require('../repositories/order.repository');
 const shopperRepository = require('../repositories/shopper.repository');
 const { USER_ROLES } = require('../constants/roles');
 const {
+  PAYMENT_METHODS,
+  getBankTransferConfig,
+  generatePaymentReference,
+  buildVietQrPayload,
+  buildBankTransferInfo,
+} = require('../utils/vietqr');
+const {
   NON_ASSIGNABLE_ORDER_STATUSES,
   TERMINAL_ORDER_STATUSES,
   canTransitionOrderStatus,
@@ -100,6 +107,13 @@ function normalizeCreateOrderPayload(payload) {
       ? new Date(String(rawSlot).trim()).toISOString()
       : null;
 
+  const rawPaymentMethod =
+    payload.paymentMethod !== undefined ? payload.paymentMethod : payload.payment_method;
+  const paymentMethod =
+    typeof rawPaymentMethod === 'string' && rawPaymentMethod.trim() !== ''
+      ? rawPaymentMethod.trim().toLowerCase()
+      : PAYMENT_METHODS.CASH;
+
   const items = payload.items.map((item) => {
     const productId = String(item.productId !== undefined ? item.productId : item.product_id).trim();
     const quantity = parsePositiveQuantity(item.quantity);
@@ -115,8 +129,32 @@ function normalizeCreateOrderPayload(payload) {
     deliveryAddress,
     deliveryNote,
     deliverySlot,
+    paymentMethod,
     items,
   };
+}
+
+// Chuẩn hóa trường thanh toán của bản ghi đơn hàng và đính kèm thông tin chuyển khoản QR khi phù hợp
+function enrichOrderHeader(header, { includeBankTransferInfo = true } = {}) {
+  const paymentMethod = header.payment_method || PAYMENT_METHODS.CASH;
+  const enriched = {
+    ...header,
+    payment_method: paymentMethod,
+    payment_reference: header.payment_reference ?? null,
+    payment_confirmed_by: header.payment_confirmed_by ?? null,
+    payment_confirmed_at: header.payment_confirmed_at ?? null,
+    payment_confirmation_note: header.payment_confirmation_note ?? null,
+  };
+
+  if (includeBankTransferInfo && paymentMethod === PAYMENT_METHODS.BANK_TRANSFER) {
+    enriched.bank_transfer_info = buildBankTransferInfo({
+      totalAmount: header.total_amount,
+      paymentReference: header.payment_reference,
+      bankConfig: getBankTransferConfig(),
+    });
+  }
+
+  return enriched;
 }
 
 // Lấy thông tin chi tiết đơn hàng kèm danh sách mặt hàng và lịch sử trạng thái
@@ -132,7 +170,7 @@ async function getOrderDetailById(orderId) {
   ]);
 
   return {
-    ...header,
+    ...enrichOrderHeader(header, { includeBankTransferInfo: true }),
     items,
     status_history: statusHistory,
   };
@@ -143,6 +181,17 @@ async function createOrder(customerId, payload) {
   await requireActiveCustomer(customerId);
 
   const normalized = normalizeCreateOrderPayload(payload);
+  let bankConfig = null;
+  if (normalized.paymentMethod === PAYMENT_METHODS.BANK_TRANSFER) {
+    bankConfig = getBankTransferConfig();
+    if (!bankConfig) {
+      throw createError(
+        'Bank transfer QR payment is currently not configured',
+        503,
+        'BANK_TRANSFER_NOT_CONFIGURED'
+      );
+    }
+  }
 
   // Gom tổng số lượng yêu cầu theo từng sản phẩm và sắp xếp ID để khóa đồng nhất tránh deadlock
   const totalQtyByProductId = new Map();
@@ -310,6 +359,24 @@ async function createOrder(customerId, payload) {
       throw createError('Order total exceeds maximum allowed amount', 400, 'VALIDATION_ERROR');
     }
 
+    let paymentReference = null;
+    if (normalized.paymentMethod === PAYMENT_METHODS.BANK_TRANSFER) {
+      if (totalAmountCents <= 0n || totalAmountCents % 100n !== 0n) {
+        throw createError(
+          'Bank transfer QR requires a positive whole VND order total',
+          400,
+          'INVALID_QR_AMOUNT'
+        );
+      }
+      paymentReference = generatePaymentReference();
+      buildVietQrPayload({
+        bankBin: bankConfig.bankBin,
+        accountNo: bankConfig.accountNo,
+        amountVnd: totalAmountCents / 100n,
+        reference: paymentReference,
+      });
+    }
+
     // Bước 7: tạo đơn hàng, chi tiết đơn hàng và ghi lịch sử trạng thái ban đầu trong cùng transaction
     const order = await orderRepository.createOrder(
       {
@@ -321,6 +388,8 @@ async function createOrder(customerId, payload) {
         subtotal: formatCentsToDecimal(subtotalCents),
         deliveryFee: formatCentsToDecimal(deliveryFeeCents),
         totalAmount: formatCentsToDecimal(totalAmountCents),
+        paymentMethod: normalized.paymentMethod,
+        paymentReference,
         paymentStatus: 'pending',
         status: 'pending',
       },
@@ -372,7 +441,7 @@ async function getMyOrders(customerId, filters = {}) {
   });
 
   return {
-    data: rows,
+    data: rows.map((row) => enrichOrderHeader(row, { includeBankTransferInfo: false })),
     pagination: {
       page: parsedPage,
       limit: parsedLimit,
@@ -401,7 +470,7 @@ async function getMyOrderById(customerId, orderId) {
   ]);
 
   return {
-    ...header,
+    ...enrichOrderHeader(header, { includeBankTransferInfo: true }),
     items,
     status_history: statusHistory,
   };
@@ -429,7 +498,7 @@ async function getAssignedOrders(shopperId, filters = {}) {
   });
 
   return {
-    data: rows,
+    data: rows.map((row) => enrichOrderHeader(row, { includeBankTransferInfo: false })),
     pagination: {
       page: parsedPage,
       limit: parsedLimit,
@@ -466,7 +535,7 @@ async function getOrderById(userId, orderId) {
   ]);
 
   return {
-    ...header,
+    ...enrichOrderHeader(header, { includeBankTransferInfo: true }),
     items,
     status_history: statusHistory,
   };
@@ -485,6 +554,18 @@ async function cancelOrderInTransaction(user, orderId, reason, client) {
 
   if (user.role === USER_ROLES.CUSTOMER && order.customer_id !== user.id) {
     throw createError('You do not have permission to cancel this order', 403, 'FORBIDDEN');
+  }
+
+  if (
+    user.role === USER_ROLES.CUSTOMER &&
+    (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+    order.payment_status === 'paid'
+  ) {
+    throw createError(
+      'Paid bank transfer orders cannot be cancelled directly by customer. Please contact market management for manual cancellation and refund.',
+      409,
+      'PAID_BANK_TRANSFER_CUSTOMER_CANCEL_FORBIDDEN'
+    );
   }
 
   if (TERMINAL_ORDER_STATUSES.includes(order.status) || !canTransitionOrderStatus(order.status, 'cancelled')) {
@@ -574,6 +655,17 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
       throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
     }
 
+    if (
+      (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+      order.payment_status !== 'paid'
+    ) {
+      throw createError(
+        'Bank transfer order must be confirmed as paid by admin before advancing order status',
+        409,
+        'PAYMENT_REQUIRED'
+      );
+    }
+
     if (!canTransitionOrderStatus(order.status, targetStatus)) {
       throw createError(
         `Invalid status transition from ${order.status} to ${targetStatus}`,
@@ -625,6 +717,18 @@ async function assignShopper(adminId, orderId, shopperId) {
       throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
     }
 
+    // Chốt chặn bắt buộc trong cùng transaction khóa dòng: đơn chuyển khoản QR phải được BQL xác nhận paid trước khi phân công
+    if (
+      (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+      order.payment_status !== 'paid'
+    ) {
+      throw createError(
+        'Bank transfer order must be confirmed as paid by admin before assigning a shopper',
+        409,
+        'PAYMENT_REQUIRED_BEFORE_ASSIGN'
+      );
+    }
+
     // Chốt chặn phía server: shopper phải active, đúng role shopper và market_id bằng order.market_id
     const shopper = await shopperRepository.findActiveShopperInMarket(
       shopperId,
@@ -668,6 +772,54 @@ async function assignShopper(adminId, orderId, shopperId) {
   return getOrderDetailById(orderId);
 }
 
+// BQL đang hoạt động xác nhận đã nhận tiền chuyển khoản QR thủ công (đa chợ, transaction khóa dòng, chống xác nhận lặp)
+async function confirmOrderPayment(adminId, orderId, payload = {}) {
+  await requireActiveAdmin(adminId);
+
+  const rawNote = payload && payload.note !== undefined ? payload.note : null;
+  const note =
+    typeof rawNote === 'string' && rawNote.trim() !== '' ? rawNote.trim() : null;
+
+  await orderRepository.withTransaction(async (client) => {
+    const order = await orderRepository.findOrderForUpdate(orderId, client);
+    if (!order) {
+      throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    const paymentMethod = order.payment_method || PAYMENT_METHODS.CASH;
+    if (paymentMethod !== PAYMENT_METHODS.BANK_TRANSFER) {
+      throw createError(
+        'Only bank transfer QR orders require manual payment confirmation',
+        409,
+        'PAYMENT_METHOD_NOT_BANK_TRANSFER'
+      );
+    }
+
+    if (order.status === 'cancelled') {
+      throw createError('Cannot confirm payment for a cancelled order', 409, 'ORDER_CANCELLED');
+    }
+
+    if (order.payment_status === 'paid') {
+      throw createError('Order payment has already been confirmed', 409, 'PAYMENT_ALREADY_CONFIRMED');
+    }
+
+    if (!['pending', 'unpaid'].includes(order.payment_status)) {
+      throw createError(
+        'Order payment cannot be confirmed in its current state',
+        409,
+        'INVALID_PAYMENT_STATUS'
+      );
+    }
+
+    const updated = await orderRepository.confirmOrderPaymentRow(orderId, adminId, note, client);
+    if (!updated) {
+      throw createError('Order payment has already been confirmed', 409, 'PAYMENT_ALREADY_CONFIRMED');
+    }
+  });
+
+  return getOrderDetailById(orderId);
+}
+
 module.exports = {
   FIXED_DELIVERY_FEE_VND,
   FIXED_DELIVERY_FEE_CENTS,
@@ -682,4 +834,5 @@ module.exports = {
   assignShopper,
   updateOrderStatus,
   cancelOrder,
+  confirmOrderPayment,
 };

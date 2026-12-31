@@ -507,8 +507,9 @@ describe('Câu SQL parameterized của các hàm order.repository.js mới', () 
     await realRepo.updateOrderStatusRow(ORDER_1, 'delivered', 'delivering', mockDb);
     await realRepo.cancelOrderRow(ORDER_1, 'Đổi ý', mockDb);
     assert.match(captured[0].sql, /payment_status = CASE/);
-    assert.doesNotMatch(captured[0].sql, /delivered_at|cancelled_at|stock_reserved|payment_method/);
+    assert.match(captured[0].sql, /COALESCE\(payment_method, 'cash'\) = 'cash'/);
+    assert.doesNotMatch(captured[0].sql, /delivered_at|cancelled_at|stock_reserved/);
     assert.match(captured[1].sql, /cancellation_reason = \$2/);
-    assert.doesNotMatch(captured[1].sql, /delivered_at|cancelled_at|stock_reserved|payment_method/);
+    assert.doesNotMatch(captured[1].sql, /delivered_at|cancelled_at|stock_reserved/);
   });
 });

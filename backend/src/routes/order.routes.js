@@ -18,6 +18,7 @@ const {
   validateAssignShopper,
   validateUpdateOrderStatus,
   validateCancelOrder,
+  validateConfirmOrderPayment,
 } = require('../validators/order.validator');
 
 const router = express.Router();
@@ -98,6 +99,16 @@ router.patch(
   validateIdParam,
   validateCancelOrder,
   orderController.cancelOrder
+);
+
+// PATCH /api/orders/:id/payment/confirm - BQL đối soát và xác nhận đã nhận tiền chuyển khoản QR thủ công
+router.patch(
+  '/:id/payment/confirm',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateConfirmOrderPayment,
+  orderController.confirmOrderPayment
 );
 
 module.exports = router;

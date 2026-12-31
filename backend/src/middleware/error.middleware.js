@@ -1,6 +1,9 @@
 // error.middleware.js
 // Middleware xử lý lỗi tập trung
 
+// Chỉ công khai đúng mã lỗi cấu hình nghiệp vụ an toàn cho phản hồi 503, tuyệt đối không lộ mã hệ thống/SQL
+const PUBLIC_503_ERROR_CODES = new Set(['BANK_TRANSFER_NOT_CONFIGURED']);
+
 // Che chuỗi kết nối database (có thể chứa mật khẩu) trước khi ghi log
 function redact(message) {
   return String(message).replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted connection string]');
@@ -29,6 +32,10 @@ module.exports = (err, req, res, next) => {
   const response = {
     error: message,
   };
+
+  if (status === 503 && typeof err.code === 'string' && PUBLIC_503_ERROR_CODES.has(err.code)) {
+    response.code = err.code;
+  }
 
   // Không trả stack trace khi chạy production
   if (!isProduction && err.stack) {

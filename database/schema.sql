@@ -447,3 +447,31 @@ END $$;
 DROP TRIGGER IF EXISTS trg_apply_position ON stalls;
 CREATE TRIGGER trg_apply_position BEFORE UPDATE OF status ON stalls
  FOR EACH ROW EXECUTE FUNCTION review_position();
+
+-- Bổ sung thanh toán chuyển khoản QR ngân hàng (đồng bộ migration 007_bank_transfer_qr.sql).
+ALTER TABLE orders
+    ADD COLUMN IF NOT EXISTS payment_method VARCHAR(30) NOT NULL DEFAULT 'cash',
+    ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS payment_confirmed_by UUID REFERENCES users(id),
+    ADD COLUMN IF NOT EXISTS payment_confirmed_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS payment_confirmation_note TEXT;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check
+    CHECK (payment_method IN ('cash', 'bank_transfer'));
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_status_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_status_check
+    CHECK (payment_status IN ('pending', 'unpaid', 'paid', 'failed', 'refunded'));
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS ck_orders_payment_reference_format;
+ALTER TABLE orders ADD CONSTRAINT ck_orders_payment_reference_format
+    CHECK (payment_reference IS NULL OR payment_reference ~ '^[A-Z0-9]{6,32}$');
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS ck_orders_bank_transfer_requires_reference;
+ALTER TABLE orders ADD CONSTRAINT ck_orders_bank_transfer_requires_reference
+    CHECK (payment_method <> 'bank_transfer' OR payment_reference IS NOT NULL);
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS ck_orders_payment_confirmation_audit;
+ALTER TABLE orders ADD CONSTRAINT ck_orders_payment_confirmation_audit
+    CHECK (payment_confirmed_at IS NULL OR payment_confirmed_by IS NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_payment_reference
+    ON orders (payment_reference)
+    WHERE payment_reference IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_orders_market_payment_method_status
+    ON orders (market_id, payment_method, payment_status);

@@ -2,6 +2,7 @@
 // Validator kiểm tra dữ liệu đầu vào cho API đặt hàng và xem đơn hàng của khách hàng
 
 const { ORDER_STATUSES } = require('../constants/order-statuses');
+const { ALLOWED_PAYMENT_METHODS } = require('../utils/vietqr');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
@@ -9,7 +10,7 @@ const DATE_ONLY_REGEX = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 
 const ALLOWED_ORDER_STATUSES = ORDER_STATUSES;
 
-const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded'];
+const ALLOWED_PAYMENT_STATUSES = ['pending', 'unpaid', 'paid', 'failed', 'refunded'];
 
 const MAX_ITEMS_PER_ORDER = 200;
 const MAX_QUANTITY = 2147483647;
@@ -22,6 +23,16 @@ const FORBIDDEN_ORDER_SYSTEM_FIELDS = [
   'status',
   'payment_status',
   'paymentStatus',
+  'payment_reference',
+  'paymentReference',
+  'payment_confirmed_by',
+  'paymentConfirmedBy',
+  'payment_confirmed_at',
+  'paymentConfirmedAt',
+  'payment_confirmation_note',
+  'paymentConfirmationNote',
+  'bank_transfer_info',
+  'bankTransferInfo',
   'subtotal',
   'delivery_fee',
   'deliveryFee',
@@ -175,6 +186,8 @@ function validateCreateOrder(req, res, next) {
     'delivery_note',
     'deliverySlot',
     'delivery_slot',
+    'paymentMethod',
+    'payment_method',
     'items',
   ]);
 
@@ -205,6 +218,7 @@ function validateCreateOrder(req, res, next) {
   checkConflictingPair(body, 'deliveryAddress', 'delivery_address', errors);
   checkConflictingPair(body, 'deliveryNote', 'delivery_note', errors);
   checkConflictingPair(body, 'deliverySlot', 'delivery_slot', errors);
+  checkConflictingPair(body, 'paymentMethod', 'payment_method', errors);
 
   const rawMarketId = body.marketId !== undefined ? body.marketId : body.market_id;
   if (rawMarketId !== undefined && rawMarketId !== null && rawMarketId !== '') {
@@ -233,6 +247,19 @@ function validateCreateOrder(req, res, next) {
   const rawSlot = body.deliverySlot !== undefined ? body.deliverySlot : body.delivery_slot;
   if (!isValidDeliverySlot(rawSlot)) {
     errors.push('deliverySlot must be a valid ISO timestamp or null');
+  }
+
+  const rawPaymentMethod =
+    body.paymentMethod !== undefined ? body.paymentMethod : body.payment_method;
+  if (rawPaymentMethod !== undefined && rawPaymentMethod !== null && rawPaymentMethod !== '') {
+    if (typeof rawPaymentMethod !== 'string') {
+      errors.push('paymentMethod must be a valid string');
+    } else {
+      const normalizedMethod = rawPaymentMethod.trim().toLowerCase();
+      if (normalizedMethod !== '' && !ALLOWED_PAYMENT_METHODS.includes(normalizedMethod)) {
+        errors.push(`paymentMethod must be one of: ${ALLOWED_PAYMENT_METHODS.join(', ')}`);
+      }
+    }
   }
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
@@ -463,12 +490,48 @@ function validateAssignShopper(req, res, next) {
   return next();
 }
 
+// Kiểm tra dữ liệu đầu vào khi BQL xác nhận đã nhận tiền chuyển khoản thủ công cho đơn QR
+function validateConfirmOrderPayment(req, res, next) {
+  const body = req.body === undefined ? {} : req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['note']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+
+  let note = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== 'string') {
+      errors.push('note must be a string or null');
+    } else if (body.note.trim().length > 1000) {
+      errors.push('note must be at most 1000 characters');
+    } else if (body.note.trim() !== '') {
+      note = body.note.trim();
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedPaymentConfirmPayload = { note };
+  return next();
+}
+
 module.exports = {
   validateAssignShopper,
   validateAssignedOrdersQuery,
   validateUpdateOrderStatus,
   validateCancelOrder,
+  validateConfirmOrderPayment,
   ALLOWED_ORDER_STATUSES,
+  ALLOWED_PAYMENT_METHODS,
   ALLOWED_PAYMENT_STATUSES,
   parsePositiveQuantity,
   isValidDeliverySlot,

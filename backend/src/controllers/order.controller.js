@@ -113,6 +113,17 @@ async function cancelOrder(req, res, next) {
   }
 }
 
+// Xử lý request BQL xác nhận đã nhận tiền chuyển khoản QR thủ công
+async function confirmOrderPayment(req, res, next) {
+  try {
+    const payload = req.validatedPaymentConfirmPayload || req.body || {};
+    const order = await orderService.confirmOrderPayment(req.user.id, req.params.id, payload);
+    res.json({ data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   createOrder,
   getMyOrders,
@@ -122,4 +133,5 @@ module.exports = {
   assignShopper,
   updateOrderStatus,
   cancelOrder,
+  confirmOrderPayment,
 };
