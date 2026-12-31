@@ -822,6 +822,37 @@ void main() {
     },
   );
 
+  testWidgets('Bộ chọn giải thích khi khung cuối hôm nay hết hạn', (
+    tester,
+  ) async {
+    var currentNow = DateTime.utc(2026, 12, 26, 6, 30);
+    final lastSlotToday = find.byKey(
+      const ValueKey('slot_option_2026-12-26T14:00+07:00'),
+    );
+    final notice = find.textContaining('Hôm nay đã hết khung giờ có thể đặt');
+    await _openConfirm(tester, now: () => currentNow, handler: _catalog);
+
+    await tapKey(tester, 'open_delivery_slot_picker');
+    expect(lastSlotToday, findsOneWidget);
+    expect(notice, findsNothing);
+
+    currentNow = DateTime.utc(2026, 12, 26, 6, 31);
+    await tapKey(tester, 'slot_option_2026-12-26T14:00+07:00');
+    expect(find.byType(RenderDeliverySlotPage), findsOneWidget);
+    expect(find.textContaining('vừa hết hạn chọn'), findsOneWidget);
+    expect(lastSlotToday, findsNothing);
+    expect(notice, findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'open_delivery_slot_picker');
+    expect(notice, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('slot_option_2026-12-27T08:00+07:00')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'Lúc xác nhận còn ít hơn 30 phút (07:30:00.001): chặn gửi 0 POST, bắt chọn lại rồi gửi được khung mới',
     (tester) async {

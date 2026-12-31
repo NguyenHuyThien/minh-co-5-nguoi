@@ -264,6 +264,16 @@ class _RenderDeliverySlotPageState extends State<RenderDeliverySlotPage> {
                       const SizedBox(height: RenderDesignTokens.spaceMd),
                     ],
                     if (tomorrowSlots.isNotEmpty) ...[
+                      if (todaySlots.isEmpty) ...[
+                        const RenderInfoBanner(
+                          icon: Icons.event_busy_outlined,
+                          message:
+                              'Hôm nay đã hết khung giờ có thể đặt. '
+                              'Mỗi khung cần được đặt trước ít nhất 30 phút. '
+                              'Bạn có thể chọn khung giờ ngày mai.',
+                        ),
+                        const SizedBox(height: RenderDesignTokens.spaceMd),
+                      ],
                       RenderSectionHeader(
                         title:
                             'Ngày mai · ${_dayDateLabel(tomorrowSlots.first)}',
