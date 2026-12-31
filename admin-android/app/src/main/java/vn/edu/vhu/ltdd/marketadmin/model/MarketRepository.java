@@ -13,6 +13,7 @@ public class MarketRepository {
     public static final List<TieuThuong> dsTieuThuong = new ArrayList<>();
     private static final Map<String, String> areaNameMap = new HashMap<>();
     private static final Map<String, String> stallLockReasonMap = new HashMap<>();
+    private static final Map<String, String> stallRejectReasonMap = new HashMap<>();
     private static final Map<String, Long> stallLockUpdatedAtMap = new HashMap<>();
     private static boolean daKhoiTao = false;
 
@@ -32,8 +33,8 @@ public class MarketRepository {
         stallListeners.remove(listener);
     }
 
-    private static String chuanHoaKey(String stallId) {
-        return stallId != null ? stallId.trim().toLowerCase(Locale.ROOT) : "";
+    private static String chuanHoaKey(String value) {
+        return value != null ? value.trim().toLowerCase(Locale.ROOT) : "";
     }
 
     public static boolean vuaCapNhatKhoaGanDay(String stallId, long windowMs) {
@@ -44,27 +45,60 @@ public class MarketRepository {
     }
 
     public static void capNhatTrangThaiSapVaThongBao(String stallId, int trangThaiMoi, String lyDo) {
-        String rawKey = stallId != null ? stallId.trim() : "";
-        String normKey = chuanHoaKey(rawKey);
+        capNhatTrangThaiSapVaThongBao(stallId, "", trangThaiMoi, lyDo);
+    }
+
+    public static void capNhatTrangThaiSapVaThongBao(String stallId,
+                                                     String maSap,
+                                                     int trangThaiMoi,
+                                                     String lyDo) {
+        String rawId = stallId != null ? stallId.trim() : "";
+        String normId = chuanHoaKey(rawId);
+        String normCode = chuanHoaKey(maSap);
         String reason = lyDo != null ? lyDo.trim() : "";
 
-        if (!normKey.isEmpty()) {
+        if (!normId.isEmpty()) {
             if (trangThaiMoi == -2) {
                 if (!reason.isEmpty()) {
-                    stallLockReasonMap.put(normKey, reason);
+                    stallLockReasonMap.put(normId, reason);
                 }
-                stallLockUpdatedAtMap.put(normKey, System.currentTimeMillis());
+                stallLockUpdatedAtMap.put(normId, System.currentTimeMillis());
+            } else if (trangThaiMoi == -1) {
+                if (!reason.isEmpty()) {
+                    stallRejectReasonMap.put(normId, reason);
+                }
             } else if (trangThaiMoi == 2 || trangThaiMoi == 0) {
-                stallLockReasonMap.remove(normKey);
-                stallLockUpdatedAtMap.remove(normKey);
+                stallLockReasonMap.remove(normId);
+                stallLockUpdatedAtMap.remove(normId);
+            }
+        }
+
+        if (!normCode.isEmpty()) {
+            if (trangThaiMoi == -2) {
+                if (!reason.isEmpty()) {
+                    stallLockReasonMap.put(normCode, reason);
+                }
+                stallLockUpdatedAtMap.put(normCode, System.currentTimeMillis());
+            } else if (trangThaiMoi == -1) {
+                if (!reason.isEmpty()) {
+                    stallRejectReasonMap.put(normCode, reason);
+                }
+            } else if (trangThaiMoi == 2 || trangThaiMoi == 0) {
+                stallLockReasonMap.remove(normCode);
+                stallLockUpdatedAtMap.remove(normCode);
             }
         }
 
         for (SapHang sap : dsSap) {
-            if (sap != null && !normKey.isEmpty() && normKey.equals(chuanHoaKey(sap.stallId))) {
+            if (sap == null) continue;
+            boolean matchId = !normId.isEmpty() && normId.equals(chuanHoaKey(sap.stallId));
+            boolean matchCode = !matchId && !normCode.isEmpty() && normCode.equals(chuanHoaKey(sap.maSap));
+            if (matchId || matchCode) {
                 sap.trangThai = trangThaiMoi;
-                if (trangThaiMoi == -2) {
-                    if (!reason.isEmpty()) sap.lyDo = reason;
+                if (trangThaiMoi == -2 || trangThaiMoi == -1) {
+                    if (!reason.isEmpty()) {
+                        sap.lyDo = reason;
+                    }
                 } else {
                     sap.lyDo = "";
                 }
@@ -73,7 +107,7 @@ public class MarketRepository {
 
         for (OnStallStatusChangeListener l : new ArrayList<>(stallListeners)) {
             if (l != null) {
-                l.onStallStatusChanged(rawKey, trangThaiMoi, reason);
+                l.onStallStatusChanged(rawId, trangThaiMoi, reason);
             }
         }
     }
@@ -82,6 +116,13 @@ public class MarketRepository {
         String key = chuanHoaKey(stallId);
         if (key.isEmpty()) return "";
         String v = stallLockReasonMap.get(key);
+        return v != null ? v : "";
+    }
+
+    public static String layLyDoTuChoiCache(String stallId) {
+        String key = chuanHoaKey(stallId);
+        if (key.isEmpty()) return "";
+        String v = stallRejectReasonMap.get(key);
         return v != null ? v : "";
     }
 
@@ -118,7 +159,8 @@ public class MarketRepository {
         khoiTaoDuLieu();
         List<SapHang> ketQua = new ArrayList<>();
         for (SapHang sap : dsSap) {
-            if (sap.maTT != null && sap.maTT.equalsIgnoreCase(maTT) && (sap.trangThai == 2 || sap.trangThai == -2)) {
+            if (sap.maTT != null && sap.maTT.equalsIgnoreCase(maTT)
+                    && (sap.trangThai == 2 || sap.trangThai == -2)) {
                 ketQua.add(sap);
             }
         }
@@ -148,6 +190,15 @@ public class MarketRepository {
     public static void tuChoiHoSoSap(SapHang sap, String lyDo) {
         sap.trangThai = -1;
         sap.lyDo = lyDo;
+        String reason = lyDo != null ? lyDo.trim() : "";
+        if (!reason.isEmpty()) {
+            String key = !chuanHoaKey(sap.stallId).isEmpty()
+                    ? chuanHoaKey(sap.stallId)
+                    : chuanHoaKey(sap.maSap);
+            if (!key.isEmpty()) {
+                stallRejectReasonMap.put(key, reason);
+            }
+        }
     }
 
     public static void traSapVeTrong(SapHang sap) {
@@ -163,8 +214,10 @@ public class MarketRepository {
     public static void khoaSap(SapHang sap, String lyDo) {
         sap.trangThai = -2;
         sap.lyDo = lyDo;
-        if (sap.stallId != null && !sap.stallId.trim().isEmpty()) {
-            String key = chuanHoaKey(sap.stallId);
+        String key = !chuanHoaKey(sap.stallId).isEmpty()
+                ? chuanHoaKey(sap.stallId)
+                : chuanHoaKey(sap.maSap);
+        if (!key.isEmpty()) {
             if (lyDo != null && !lyDo.trim().isEmpty()) {
                 stallLockReasonMap.put(key, lyDo.trim());
             }
@@ -175,8 +228,10 @@ public class MarketRepository {
     public static void moKhoaSap(SapHang sap) {
         sap.trangThai = (sap.maTT != null && !sap.maTT.isEmpty()) ? 2 : 0;
         sap.lyDo = "";
-        if (sap.stallId != null && !sap.stallId.trim().isEmpty()) {
-            String key = chuanHoaKey(sap.stallId);
+        String key = !chuanHoaKey(sap.stallId).isEmpty()
+                ? chuanHoaKey(sap.stallId)
+                : chuanHoaKey(sap.maSap);
+        if (!key.isEmpty()) {
             stallLockReasonMap.remove(key);
             stallLockUpdatedAtMap.remove(key);
         }

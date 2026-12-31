@@ -103,6 +103,8 @@ public class ApiModels {
         public String updatedAt;
         @SerializedName("rejection_reason")
         public String rejectionReason;
+        @SerializedName("lock_reason")
+        public String lockReason;
     }
 
     public static class Product {

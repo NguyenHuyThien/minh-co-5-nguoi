@@ -287,6 +287,15 @@ public class SoDoChoFragment extends Fragment {
         return Integer.MAX_VALUE;
     }
 
+    private String layLyDoKhoaAnToan(SapHang sap) {
+        if (sap == null) return "";
+        String cacheById = MarketRepository.layLyDoKhoaCache(sap.stallId);
+        if (!TextUtils.isEmpty(cacheById)) return cacheById.trim();
+        String cacheByCode = MarketRepository.layLyDoKhoaCache(sap.maSap);
+        if (!TextUtils.isEmpty(cacheByCode)) return cacheByCode.trim();
+        return sap.lyDo != null ? sap.lyDo.trim() : "";
+    }
+
     private void hienDialogChiTietSap(SapHang sap) {
         if (getContext() == null) return;
 
@@ -368,9 +377,15 @@ public class SoDoChoFragment extends Fragment {
         boolean coChuSap = sap.trangThai == 2 || sap.trangThai == 1 || sap.trangThai == -1
                 || (sap.trangThai == -2 && !TextUtils.isEmpty(sap.tenTieuThuong));
         boolean coToaDo = !TextUtils.isEmpty(sap.toaDoX) || !TextUtils.isEmpty(sap.toaDoY);
-        String lyDoHienThi = !TextUtils.isEmpty(sap.lyDo)
-                ? sap.lyDo.trim()
-                : (sap.trangThai == -2 ? MarketRepository.layLyDoKhoaCache(sap.stallId) : "");
+
+        String lyDoHienThi = "";
+        if (sap.trangThai == -2) {
+            lyDoHienThi = layLyDoKhoaAnToan(sap);
+        } else if (sap.trangThai == -1) {
+            lyDoHienThi = !TextUtils.isEmpty(sap.lyDo)
+                    ? sap.lyDo.trim()
+                    : MarketRepository.layLyDoTuChoiCache(sap.stallId);
+        }
         boolean coLyDo = !TextUtils.isEmpty(lyDoHienThi);
 
         if (coToaDo) {
@@ -682,7 +697,12 @@ public class SoDoChoFragment extends Fragment {
                         if (response.isSuccessful()) {
                             int trangThaiSoMoi = "locked".equals(trangThaiMoi) ? -2 : 2;
                             String lyDoMoi = "locked".equals(trangThaiMoi) && lyDo != null ? lyDo.trim() : "";
-                            MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, trangThaiSoMoi, lyDoMoi);
+                            MarketRepository.capNhatTrangThaiSapVaThongBao(
+                                    stallId,
+                                    sap.maSap,
+                                    trangThaiSoMoi,
+                                    lyDoMoi
+                            );
 
                             String thongBao = "locked".equals(trangThaiMoi)
                                     ? "Đã khóa sạp " + sap.maSap
@@ -781,15 +801,26 @@ public class SoDoChoFragment extends Fragment {
                                     MarketRepository.dsTieuThuong.add(new TieuThuong(ownerId, ownerName, phone));
                                 }
 
-                                String lyDoServer = st.rejectionReason != null ? st.rejectionReason.trim() : "";
-                                String lyDoFinal = (trangThaiSo == -2 && lyDoServer.isEmpty())
-                                        ? MarketRepository.layLyDoKhoaCache(stallId)
-                                        : lyDoServer;
+                                String lyDoFinal = "";
+                                if (trangThaiSo == -2) {
+                                    lyDoFinal = MarketRepository.layLyDoKhoaCache(stallId);
+                                    if (lyDoFinal.isEmpty()) {
+                                        lyDoFinal = MarketRepository.layLyDoKhoaCache(maSap);
+                                    }
+                                    if (lyDoFinal.isEmpty() && st.rejectionReason != null) {
+                                        lyDoFinal = st.rejectionReason.trim();
+                                    }
+                                } else if (trangThaiSo == -1) {
+                                    lyDoFinal = st.rejectionReason != null ? st.rejectionReason.trim() : "";
+                                    if (lyDoFinal.isEmpty()) {
+                                        lyDoFinal = MarketRepository.layLyDoTuChoiCache(stallId);
+                                    }
+                                }
 
                                 if (trangThaiSo == 2) {
-                                    MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, 2, "");
+                                    MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, maSap, 2, "");
                                 } else if (trangThaiSo == -2 && !lyDoFinal.isEmpty()) {
-                                    MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, -2, lyDoFinal);
+                                    MarketRepository.capNhatTrangThaiSapVaThongBao(stallId, maSap, -2, lyDoFinal);
                                 }
 
                                 danhSachMoi.add(new SapHang(
