@@ -440,6 +440,20 @@ class _CustomerOrderListPageState extends State<CustomerOrderListPage> {
                           fontFeatures: RenderDesignTokens.tabularFigures,
                         ),
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        serverOrder.isBankTransfer &&
+                                serverOrder.paymentReference != null
+                            ? 'Phương thức: ${formatPaymentMethodLabel(serverOrder.paymentMethod)} · '
+                                  'Mã đối soát: ${serverOrder.paymentReference}'
+                            : 'Phương thức: ${formatPaymentMethodLabel(serverOrder.paymentMethod)}',
+                        key: const ValueKey('highlighted_order_payment_method'),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: RenderDesignTokens.inkPrimary,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: RenderDesignTokens.tabularFigures,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -456,8 +470,19 @@ class _CustomerOrderListPageState extends State<CustomerOrderListPage> {
                   side: const BorderSide(color: RenderDesignTokens.deepGreen),
                 ),
                 onPressed: () => unawaited(_openOrderDetailById(targetId)),
-                icon: const Icon(Icons.visibility_outlined, size: 18),
-                label: const Text('Xem chi tiết đơn vừa đặt'),
+                icon: Icon(
+                  serverOrder != null &&
+                          serverOrder.isAwaitingBankTransferConfirmation
+                      ? Icons.qr_code_2_outlined
+                      : Icons.visibility_outlined,
+                  size: 18,
+                ),
+                label: Text(
+                  serverOrder != null &&
+                          serverOrder.isAwaitingBankTransferConfirmation
+                      ? 'Xem thông tin chuyển khoản & chi tiết đơn'
+                      : 'Xem chi tiết đơn vừa đặt',
+                ),
               ),
             ),
           ],

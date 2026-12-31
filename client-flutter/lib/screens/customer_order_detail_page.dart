@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/api_order.dart';
 import '../services/catalog_http_client.dart';
@@ -11,6 +12,7 @@ import '../theme/app_theme.dart';
 import '../widgets/customer_order_widgets.dart';
 import '../widgets/render_skeletons.dart';
 import '../widgets/render_ui_surfaces.dart';
+import '../widgets/viet_qr_code_box.dart';
 import 'render_complaint_form_page.dart';
 
 /// Chi tiết đơn hàng chỉ đọc của khách hàng: tổng quan, danh sách món, chi tiết tiền và lịch sử trạng thái.
@@ -219,6 +221,7 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
     final theme = Theme.of(context);
     final statusVisual = resolveOrderStatusVisual(order.status);
     final paymentVisual = resolvePaymentStatusVisual(order.paymentStatus);
+    final methodVisual = resolvePaymentMethodVisual(order.paymentMethod);
     final shortCode = formatShortOrderCode(order.id);
     final deliveryNote = order.deliveryNote?.trim();
     final recipient = widget.transport.session.user;
@@ -272,6 +275,10 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      CustomerOrderPillBadge(
+                        visual: methodVisual,
+                        compact: true,
+                      ),
                       CustomerOrderPillBadge(
                         visual: paymentVisual,
                         compact: true,
@@ -483,6 +490,282 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
     );
   }
 
+  Future<void> _copyTransferValue(String label, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Đã sao chép $label.')));
+  }
+
+  Widget _buildCopyableRow(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required ValueKey<String> copyKey,
+    String? copyValue,
+    bool emphasize = false,
+  }) {
+    final theme = Theme.of(context);
+    final clipboardValue = copyValue ?? value;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: RenderDesignTokens.inkSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                SelectableText(
+                  value,
+                  style:
+                      (emphasize
+                              ? theme.textTheme.titleMedium
+                              : theme.textTheme.bodyMedium)
+                          ?.copyWith(
+                            color: emphasize
+                                ? RenderDesignTokens.deepGreenDark
+                                : RenderDesignTokens.inkPrimary,
+                            fontWeight: emphasize
+                                ? FontWeight.w800
+                                : FontWeight.w700,
+                            fontFeatures: RenderDesignTokens.tabularFigures,
+                          ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            key: copyKey,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: RenderDesignTokens.deepGreen,
+              side: const BorderSide(color: RenderDesignTokens.softGreenBorder),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              minimumSize: const Size(0, 36),
+            ),
+            onPressed: () =>
+                unawaited(_copyTransferValue(label, clipboardValue)),
+            icon: const Icon(Icons.copy_rounded, size: 15),
+            label: const Text('Sao chép'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBankTransferSection(BuildContext context, ApiOrder order) {
+    final theme = Theme.of(context);
+    final info = order.bankTransferInfo;
+    final reference =
+        info?.transferContent ??
+        order.paymentReference ??
+        formatShortOrderCode(order.id);
+    final exactAmountMinor = info?.amountMinor ?? order.totalMinor;
+    final exactAmountVnd = exactAmountMinor ~/ 100;
+    final exactAmountText = formatOrderMoneyMinor(exactAmountMinor);
+
+    return CustomerOrderSectionCard(
+      key: const ValueKey('customer_order_bank_transfer_card'),
+      title: 'Chuyển khoản ngân hàng (QR)',
+      icon: Icons.account_balance_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (order.isPaid) ...[
+            DecoratedBox(
+              key: const ValueKey('customer_order_payment_confirmed_banner'),
+              decoration: BoxDecoration(
+                color: RenderDesignTokens.softGreenSurface,
+                borderRadius: BorderRadius.circular(
+                  RenderDesignTokens.radiusControl,
+                ),
+                border: Border.all(color: RenderDesignTokens.softGreenBorder),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.verified_rounded,
+                          size: 18,
+                          color: RenderDesignTokens.deepGreen,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'BQL đã xác nhận nhận đủ tiền chuyển khoản.',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: RenderDesignTokens.deepGreenDark,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Mã đối soát: $reference · Số tiền: $exactAmountText',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: RenderDesignTokens.inkPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: RenderDesignTokens.tabularFigures,
+                      ),
+                    ),
+                    if (order.paymentConfirmedAt != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Thời điểm xác nhận: ${formatOrderDateTime(order.paymentConfirmedAt!, showTimezone: true)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: RenderDesignTokens.inkSecondary,
+                          fontFeatures: RenderDesignTokens.tabularFigures,
+                        ),
+                      ),
+                    ],
+                    if (order.paymentConfirmationNote != null &&
+                        order.paymentConfirmationNote!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Ghi chú đối soát: ${order.paymentConfirmationNote!.trim()}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: RenderDesignTokens.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            RenderInfoBanner(
+              key: const ValueKey('customer_order_paid_cancel_notice'),
+              icon: Icons.support_agent_outlined,
+              message:
+                  'Đơn chuyển khoản đã được xác nhận thanh toán không hỗ trợ tự hủy trên ứng dụng. '
+                  'Nếu cần hủy hoặc hoàn tiền, vui lòng liên hệ Ban quản lý chợ để xử lý thủ công.',
+            ),
+          ] else if (order.isCancelled) ...[
+            RenderInfoBanner(
+              icon: Icons.cancel_outlined,
+              message:
+                  'Đơn hàng đã bị hủy nên không cần thực hiện chuyển khoản cho mã đối soát $reference.',
+            ),
+          ] else ...[
+            RenderInfoBanner(
+              icon: Icons.schedule_outlined,
+              message:
+                  'Vui lòng chuyển đúng số tiền chính thức và nhập chính xác mã đối soát bên dưới. '
+                  'Đơn ở trạng thái chờ thanh toán cho đến khi BQL đối soát và xác nhận thủ công '
+                  '(trước khi phân công người đi chợ hộ).',
+            ),
+            const SizedBox(height: 12),
+            if (info != null) ...[
+              VietQrCodeBox(
+                qrPayload: info.qrPayload,
+                amountText: exactAmountText,
+                reference: reference,
+                bankLabel: '${info.bankName} (${info.bankCode})',
+              ),
+              const SizedBox(height: 12),
+              CustomerOrderInfoRow(
+                icon: Icons.account_balance_outlined,
+                label: 'Ngân hàng thụ hưởng',
+                value: '${info.bankName} (${info.bankCode})',
+              ),
+              CustomerOrderInfoRow(
+                icon: Icons.person_outline_rounded,
+                label: 'Chủ tài khoản',
+                value: info.accountName,
+              ),
+              _buildCopyableRow(
+                context,
+                label: 'Số tài khoản',
+                value: info.accountNo,
+                copyKey: const ValueKey('copy_bank_account_no'),
+              ),
+            ] else ...[
+              const RenderInfoBanner(
+                key: ValueKey('bank_transfer_missing_info_banner'),
+                icon: Icons.info_outline,
+                message:
+                    'Chưa nhận được thông tin tài khoản nhận và mã VietQR từ cấu hình máy chủ. '
+                    'Vui lòng kéo làm mới hoặc liên hệ BQL.',
+              ),
+              const SizedBox(height: 10),
+            ],
+            _buildCopyableRow(
+              context,
+              label: 'Số tiền chính thức',
+              value: exactAmountText,
+              copyValue: exactAmountMinor % 100 == 0
+                  ? '$exactAmountVnd'
+                  : exactAmountText,
+              copyKey: const ValueKey('copy_bank_amount'),
+              emphasize: true,
+            ),
+            _buildCopyableRow(
+              context,
+              label: 'Mã đối soát (nội dung chuyển khoản)',
+              value: reference,
+              copyKey: const ValueKey('copy_bank_transfer_content'),
+              emphasize: true,
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (info != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('copy_bank_transfer_all'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: RenderDesignTokens.deepGreen,
+                      side: const BorderSide(
+                        color: RenderDesignTokens.deepGreen,
+                      ),
+                    ),
+                    onPressed: () => unawaited(
+                      _copyTransferValue(
+                        'thông tin chuyển khoản',
+                        'Ngân hàng: ${info.bankName} (${info.bankCode})\n'
+                            'Số tài khoản: ${info.accountNo}\n'
+                            'Chủ tài khoản: ${info.accountName}\n'
+                            'Số tiền: $exactAmountVnd VND\n'
+                            'Nội dung: $reference',
+                      ),
+                    ),
+                    icon: const Icon(Icons.copy_all_rounded, size: 18),
+                    label: const Text('Sao chép toàn bộ'),
+                  ),
+                FilledButton.icon(
+                  key: const ValueKey('refresh_payment_status_button'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: RenderDesignTokens.deepGreen,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => unawaited(_refresh()),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Làm mới trạng thái thanh toán'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildMoneySection(BuildContext context, ApiOrder order) {
     final theme = Theme.of(context);
     final paymentVisual = resolvePaymentStatusVisual(order.paymentStatus);
@@ -526,6 +809,32 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
             ),
           ),
           const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Phương thức thanh toán',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: RenderDesignTokens.inkSecondary,
+                  ),
+                ),
+                Text(
+                  formatPaymentMethodLabel(order.paymentMethod),
+                  key: const ValueKey('customer_order_payment_method_value'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: RenderDesignTokens.inkPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
             child: Wrap(
@@ -837,6 +1146,10 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
         _buildSummaryCard(context, detail.order),
+        if (detail.order.isBankTransfer) ...[
+          const SizedBox(height: 14),
+          _buildBankTransferSection(context, detail.order),
+        ],
         const SizedBox(height: 14),
         _buildItemsSection(context, detail.items),
         const SizedBox(height: 14),

@@ -40,6 +40,7 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
   final _addressController = TextEditingController();
   final _noteController = TextEditingController();
   RenderDeliverySlot? _selectedSlot;
+  String _paymentMethod = OrderCreateService.paymentMethodCash;
   String? _localMessage;
   bool _initialStallCheckScheduled = false;
 
@@ -260,6 +261,7 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
         deliveryNote: _noteController.text,
         deliverySlot: selectedSlot.startUtc,
         items: snapshotItems,
+        paymentMethod: _paymentMethod,
       );
       if (!mounted || !widget.transport.hasAccess) return;
 
@@ -278,6 +280,14 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
     } on OrderCreateFailure catch (error) {
       if (error.isSessionFailure) {
         guard.endSubmit();
+      } else if (error.kind == OrderCreateFailureKind.configuration &&
+          error.statusCode == 503) {
+        // Lỗi thiếu cấu hình chuyển khoản xảy ra trước khi mở giao dịch tạo đơn:
+        // giữ nguyên giỏ và không khóa nút gửi để khách chuyển ngay sang Tiền mặt.
+        guard.endSubmit();
+        if (mounted) {
+          setState(() => _localMessage = error.message);
+        }
       } else if (error.isUncertainOutcome) {
         // Kết quả chưa rõ: giữ nguyên giỏ và khóa gửi lại cho ảnh chụp giỏ hiện tại.
         guard.markAttemptBlocked(cart, error.message, isUncertain: true);
@@ -309,6 +319,106 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
     } finally {
       if (guard.submitting) guard.endSubmit();
     }
+  }
+
+  Widget _buildPaymentMethodOption(
+    BuildContext context, {
+    required String value,
+    required ValueKey<String> tileKey,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final selected = _paymentMethod == value;
+    return Material(
+      color: selected
+          ? RenderDesignTokens.softGreenSurface
+          : RenderDesignTokens.softCreamTint,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(RenderDesignTokens.radiusControl),
+        side: BorderSide(
+          color: selected
+              ? RenderDesignTokens.deepGreen
+              : RenderDesignTokens.cardBorder,
+          width: selected ? 1.5 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: tileKey,
+        onTap: enabled
+            ? () {
+                if (_paymentMethod != value) {
+                  setState(() {
+                    _paymentMethod = value;
+                    _localMessage = null;
+                  });
+                }
+              }
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
+                  size: 20,
+                  color: selected
+                      ? RenderDesignTokens.deepGreen
+                      : RenderDesignTokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          icon,
+                          size: 18,
+                          color: selected
+                              ? RenderDesignTokens.deepGreenDark
+                              : RenderDesignTokens.inkPrimary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: selected
+                                  ? RenderDesignTokens.deepGreenDark
+                                  : RenderDesignTokens.inkPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: RenderDesignTokens.inkSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   String? _validateAddress(String? value) {
@@ -1501,6 +1611,55 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                         },
                                       ),
                                     ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: RenderDesignTokens.spaceMd),
+                            // 4b. Chọn phương thức thanh toán: giữ Tiền mặt mặc định và bổ sung Chuyển khoản QR.
+                            RenderSurfaceCard(
+                              key: const ValueKey(
+                                'confirm_payment_method_card',
+                              ),
+                              padding: const EdgeInsets.all(
+                                RenderDesignTokens.spaceLg,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const RenderSectionHeader(
+                                    title: 'Phương thức thanh toán',
+                                    icon: Icons.account_balance_outlined,
+                                    showDivider: false,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  _buildPaymentMethodOption(
+                                    context,
+                                    value: OrderCreateService.paymentMethodCash,
+                                    tileKey: const ValueKey(
+                                      'payment_method_cash',
+                                    ),
+                                    icon: Icons.payments_outlined,
+                                    title: 'Tiền mặt khi nhận hàng',
+                                    subtitle:
+                                        'Thanh toán trực tiếp cho người đi chợ hộ khi nhận hàng.',
+                                    enabled: !submitting,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _buildPaymentMethodOption(
+                                    context,
+                                    value: OrderCreateService
+                                        .paymentMethodBankTransfer,
+                                    tileKey: const ValueKey(
+                                      'payment_method_bank_transfer',
+                                    ),
+                                    icon: Icons.qr_code_2_outlined,
+                                    title: 'Chuyển khoản ngân hàng (QR)',
+                                    subtitle:
+                                        'Hiển thị mã VietQR, số tiền chính thức từ hệ thống, tài khoản nhận '
+                                        'và mã đối soát sau khi tạo đơn. BQL xác nhận đã nhận tiền '
+                                        'trước khi phân công người đi chợ hộ.',
+                                    enabled: !submitting,
+                                  ),
                                 ],
                               ),
                             ),

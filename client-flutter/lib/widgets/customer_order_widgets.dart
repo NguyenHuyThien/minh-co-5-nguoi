@@ -224,6 +224,30 @@ OrderBadgeVisual resolveOrderStatusVisual(String rawStatus) {
   }
 }
 
+String formatPaymentMethodLabel(String rawMethod) =>
+    rawMethod.trim().toLowerCase() == 'bank_transfer'
+    ? 'Chuyển khoản QR'
+    : 'Tiền mặt';
+
+OrderBadgeVisual resolvePaymentMethodVisual(String rawMethod) {
+  if (rawMethod.trim().toLowerCase() == 'bank_transfer') {
+    return const OrderBadgeVisual(
+      label: 'Chuyển khoản QR',
+      background: Color(0xFFE4F0F8),
+      border: Color(0xFFB3D2EA),
+      foreground: Color(0xFF13507A),
+      icon: Icons.qr_code_2_outlined,
+    );
+  }
+  return const OrderBadgeVisual(
+    label: 'Tiền mặt',
+    background: Color(0xFFF6EFE2),
+    border: Color(0xFFE2D3B8),
+    foreground: Color(0xFF704B10),
+    icon: Icons.payments_outlined,
+  );
+}
+
 OrderBadgeVisual resolvePaymentStatusVisual(String rawStatus) {
   final trimmed = rawStatus.trim();
   switch (trimmed.toLowerCase()) {

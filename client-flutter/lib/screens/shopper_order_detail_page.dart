@@ -694,6 +694,15 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
 
   Widget _buildMoneySection(BuildContext context, ApiOrder order) {
     final paymentVisual = resolvePaymentStatusVisual(order.paymentStatus);
+    final collectLabel = order.isBankTransfer
+        ? (order.isPaid
+              ? 'Cần thu tiền mặt khi giao'
+              : 'Tổng đơn hàng (Chuyển khoản QR)')
+        : 'Tổng cần thu / tổng đơn';
+    final collectAmount = (order.isBankTransfer && order.isPaid)
+        ? formatOrderMoneyMinor(0)
+        : formatOrderMoneyMinor(order.totalMinor);
+
     return CustomerOrderSectionCard(
       title: 'Tổng tiền đơn hàng',
       icon: Icons.payments_outlined,
@@ -709,6 +718,13 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
             label: 'Phí giao hàng',
             amountText: formatOrderMoneyMinor(order.deliveryFeeMinor),
           ),
+          if (order.isBankTransfer && order.isPaid) ...[
+            const SizedBox(height: 10),
+            CustomerOrderMoneyRow(
+              label: 'Tổng đơn hàng',
+              amountText: formatOrderMoneyMinor(order.totalMinor),
+            ),
+          ],
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Divider(
@@ -718,6 +734,9 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
             ),
           ),
           DecoratedBox(
+            key: order.isBankTransfer && order.isPaid
+                ? const ValueKey('shopper_collect_zero_qr_paid')
+                : null,
             decoration: BoxDecoration(
               color: RenderDesignTokens.softCreamTint,
               borderRadius: BorderRadius.circular(12),
@@ -725,13 +744,35 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               child: CustomerOrderMoneyRow(
-                label: 'Tổng cần thu / tổng đơn',
-                amountText: formatOrderMoneyMinor(order.totalMinor),
+                label: collectLabel,
+                amountText: collectAmount,
                 emphasize: true,
               ),
             ),
           ),
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Phương thức thanh toán',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: RenderDesignTokens.inkSecondary,
+                ),
+              ),
+              Text(
+                formatPaymentMethodLabel(order.paymentMethod),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: RenderDesignTokens.inkPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -747,6 +788,22 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
               CustomerOrderPillBadge(visual: paymentVisual, compact: true),
             ],
           ),
+          if (order.isBankTransfer && order.isPaid) ...[
+            const SizedBox(height: 10),
+            const RenderInfoBanner(
+              icon: Icons.verified_outlined,
+              message:
+                  'Đơn đã được BQL xác nhận thanh toán chuyển khoản QR. Không thu tiền mặt của khách.',
+            ),
+          ] else if (order.isBankTransfer && !order.isPaid) ...[
+            const SizedBox(height: 10),
+            const RenderInfoBanner(
+              key: ValueKey('shopper_qr_unpaid_warning'),
+              icon: Icons.warning_amber_outlined,
+              message:
+                  'Đơn chuyển khoản QR chưa được BQL xác nhận đã nhận tiền.',
+            ),
+          ],
         ],
       ),
     );

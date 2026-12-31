@@ -21,6 +21,36 @@ String? _nullableText(Map<String, dynamic> json, String key) {
   return CatalogJson.optionalText(json, key);
 }
 
+class BankTransferInfo {
+  BankTransferInfo.fromJson(Map<String, dynamic> json)
+    : bankBin = CatalogJson.text(json, 'bank_bin'),
+      bankCode = CatalogJson.text(json, 'bank_code'),
+      bankName = CatalogJson.text(json, 'bank_name'),
+      accountNo = CatalogJson.text(json, 'account_no'),
+      accountName = CatalogJson.text(json, 'account_name'),
+      amountMinor = _minorUnits(json, 'amount'),
+      transferContent = CatalogJson.text(json, 'transfer_content'),
+      qrPayload = CatalogJson.optionalText(json, 'qr_payload');
+
+  final String bankBin;
+  final String bankCode;
+  final String bankName;
+  final String accountNo;
+  final String accountName;
+  final int amountMinor;
+  final String transferContent;
+  final String qrPayload;
+
+  bool get hasQrPayload => qrPayload.isNotEmpty;
+}
+
+BankTransferInfo? _nullableBankTransferInfo(Map<String, dynamic> json) {
+  final raw = json['bank_transfer_info'];
+  if (raw == null) return null;
+  if (raw is! Map<String, dynamic>) throw CatalogFailure.invalid;
+  return BankTransferInfo.fromJson(raw);
+}
+
 class ApiOrder {
   ApiOrder.fromJson(Map<String, dynamic> json)
     : id = CatalogJson.text(json, 'id'),
@@ -43,6 +73,19 @@ class ApiOrder {
       totalMinor = _minorUnits(json, 'total_amount'),
       status = CatalogJson.text(json, 'status'),
       paymentStatus = CatalogJson.text(json, 'payment_status'),
+      paymentMethod = (_nullableText(json, 'payment_method') ?? 'cash')
+          .toLowerCase(),
+      paymentReference = _nullableText(json, 'payment_reference'),
+      paymentConfirmedBy = _nullableText(json, 'payment_confirmed_by'),
+      paymentConfirmedByName = _nullableText(json, 'payment_confirmed_by_name'),
+      paymentConfirmedAt = json['payment_confirmed_at'] == null
+          ? null
+          : _timestamp(json, 'payment_confirmed_at'),
+      paymentConfirmationNote = _nullableText(
+        json,
+        'payment_confirmation_note',
+      ),
+      bankTransferInfo = _nullableBankTransferInfo(json),
       cancellationReason = _nullableText(json, 'cancellation_reason'),
       itemCount = json['item_count'] == null
           ? null
@@ -54,12 +97,23 @@ class ApiOrder {
       customerName,
       customerPhone,
       deliveryNote,
+      paymentReference,
+      paymentConfirmedBy,
+      paymentConfirmedByName,
+      paymentConfirmationNote,
       cancellationReason;
-  final DateTime? deliverySlot;
+  final DateTime? deliverySlot, paymentConfirmedAt;
   final DateTime createdAt, updatedAt;
   final int subtotalMinor, deliveryFeeMinor, totalMinor;
-  final String status, paymentStatus;
+  final String status, paymentStatus, paymentMethod;
+  final BankTransferInfo? bankTransferInfo;
   final int? itemCount;
+
+  bool get isBankTransfer => paymentMethod == 'bank_transfer';
+  bool get isPaid => paymentStatus.trim().toLowerCase() == 'paid';
+  bool get isCancelled => status.trim().toLowerCase() == 'cancelled';
+  bool get isAwaitingBankTransferConfirmation =>
+      isBankTransfer && !isPaid && !isCancelled;
 }
 
 class ApiOrderItem {

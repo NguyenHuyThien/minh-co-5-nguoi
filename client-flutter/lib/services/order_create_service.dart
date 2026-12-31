@@ -50,6 +50,12 @@ class OrderCreateService {
   static const int maxItemsPerOrder = 200;
   static const int maxQuantity = 2147483647;
   static const int maxTextLength = 1000;
+  static const String paymentMethodCash = 'cash';
+  static const String paymentMethodBankTransfer = 'bank_transfer';
+  static const Set<String> allowedPaymentMethods = {
+    paymentMethodCash,
+    paymentMethodBankTransfer,
+  };
   static final RegExp _uuid = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     caseSensitive: false,
@@ -63,8 +69,17 @@ class OrderCreateService {
     String? deliveryNote,
     required DateTime deliverySlot,
     required List<CartItem> items,
+    String paymentMethod = paymentMethodCash,
   }) async {
     _ensureAccess();
+
+    final normalizedPaymentMethod = paymentMethod.trim().toLowerCase();
+    if (!allowedPaymentMethods.contains(normalizedPaymentMethod)) {
+      throw const OrderCreateFailure(
+        OrderCreateFailureKind.validation,
+        'Phương thức thanh toán chưa được hỗ trợ.',
+      );
+    }
 
     final normalizedMarketId = marketId.trim().toLowerCase();
     if (!_uuid.hasMatch(normalizedMarketId)) {
@@ -128,6 +143,7 @@ class OrderCreateService {
     }
 
     // Khớp đúng danh sách khóa cho phép tại backend/src/validators/order.validator.js.
+    // Giữ nguyên payload cũ (bỏ trống paymentMethod -> backend mặc định 'cash') cho đơn tiền mặt.
     final payload = <String, Object?>{
       'marketId': normalizedMarketId,
       'deliveryAddress': trimmedAddress,
@@ -135,6 +151,8 @@ class OrderCreateService {
           ? null
           : trimmedNote,
       'deliverySlot': deliverySlot.toUtc().toIso8601String(),
+      if (normalizedPaymentMethod != paymentMethodCash)
+        'paymentMethod': normalizedPaymentMethod,
       'items': payloadItems,
     };
 
@@ -211,6 +229,16 @@ class OrderCreateService {
         statusCode: 409,
       );
     }
+    if (status == 503 &&
+        normalizedPaymentMethod == paymentMethodBankTransfer &&
+        _isBankTransferNotConfiguredError(response.bodyBytes)) {
+      throw const OrderCreateFailure(
+        OrderCreateFailureKind.configuration,
+        'Thanh toán chuyển khoản QR hiện chưa được cấu hình trên máy chủ. '
+        'Bạn có thể chuyển sang Tiền mặt khi nhận hàng.',
+        statusCode: 503,
+      );
+    }
     if (status != 201) {
       // Với 5xx (ví dụ lỗi sau COMMIT ở order.service.js) hoặc mã ngoài dự kiến: coi là chưa rõ kết quả.
       throw OrderCreateFailure(
@@ -262,6 +290,20 @@ class OrderCreateService {
         'Giỏ hàng được giữ nguyên; vui lòng kiểm tra Đơn hàng của tôi trước khi thao tác tiếp.',
         statusCode: 201,
       );
+    }
+  }
+
+  bool _isBankTransferNotConfiguredError(List<int> bodyBytes) {
+    try {
+      final decoded = jsonDecode(utf8.decode(bodyBytes));
+      if (decoded is! Map<String, dynamic>) return false;
+      if (decoded['code'] == 'BANK_TRANSFER_NOT_CONFIGURED') return true;
+      final errorText = decoded['error'];
+      return errorText is String &&
+          errorText.trim() ==
+              'Bank transfer QR payment is currently not configured';
+    } catch (_) {
+      return false;
     }
   }
 
