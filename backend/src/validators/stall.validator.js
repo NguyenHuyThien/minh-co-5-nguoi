@@ -12,7 +12,7 @@ function createValidationError(errors) {
   return error;
 }
 
-// Kiểm tra body cập nhật trạng thái sạp: chỉ nhận duy nhất trường status
+// Kiểm tra body cập nhật trạng thái sạp: cho phép status và lý do khóa tùy chọn (reason)
 function validateUpdateStallStatus(req, res, next) {
   const body = req.body;
 
@@ -20,15 +20,31 @@ function validateUpdateStallStatus(req, res, next) {
     return next(createValidationError(['Request body must be a JSON object']));
   }
 
-  const extraFields = Object.keys(body).filter((key) => key !== 'status');
+  const allowedFields = new Set(['status', 'reason']);
+  const extraFields = Object.keys(body).filter((key) => !allowedFields.has(key));
   if (extraFields.length > 0) {
-    return next(createValidationError([`Only status can be updated (unexpected: ${extraFields.join(', ')})`]));
+    return next(createValidationError([`Only status and optional reason can be updated (unexpected: ${extraFields.join(', ')})`]));
   }
 
   if (typeof body.status !== 'string' || !ALLOWED_STALL_STATUS_TARGETS.includes(body.status)) {
     return next(createValidationError(['status must be either "locked" or "approved"']));
   }
 
+  let reason = null;
+  if (body.reason !== undefined && body.reason !== null) {
+    if (typeof body.reason !== 'string') {
+      return next(createValidationError(['reason must be a string or null']));
+    }
+    const trimmed = body.reason.trim();
+    if (trimmed.length > 500) {
+      return next(createValidationError(['reason must be at most 500 characters']));
+    }
+    if (trimmed !== '') {
+      reason = trimmed;
+    }
+  }
+
+  req.validatedStallStatusPayload = { status: body.status, reason };
   return next();
 }
 

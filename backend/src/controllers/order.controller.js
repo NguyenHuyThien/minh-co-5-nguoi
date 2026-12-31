@@ -124,6 +124,33 @@ async function confirmOrderPayment(req, res, next) {
   }
 }
 
+// Xử lý request BQL ghi nhận khoản chờ hoàn tiền thủ công cho đơn QR (hủy chưa xác nhận hoặc điều chỉnh thủ công)
+async function createOrderRefund(req, res, next) {
+  try {
+    const payload = req.validatedCreateRefundPayload || req.body || {};
+    const result = await orderService.createOrderRefund(req.user.id, req.params.id, payload);
+    res.status(201).json({ data: result.order, refund: result.refund });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request BQL xác nhận đã hoàn tiền thủ công bên ngoài hệ thống
+async function completeOrderRefund(req, res, next) {
+  try {
+    const payload = req.validatedCompleteRefundPayload || req.body || {};
+    const result = await orderService.completeOrderRefund(
+      req.user.id,
+      req.params.id,
+      req.params.refundId,
+      payload
+    );
+    res.json({ data: result.order, refund: result.refund });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   createOrder,
   getMyOrders,
@@ -134,4 +161,6 @@ module.exports = {
   updateOrderStatus,
   cancelOrder,
   confirmOrderPayment,
+  createOrderRefund,
+  completeOrderRefund,
 };

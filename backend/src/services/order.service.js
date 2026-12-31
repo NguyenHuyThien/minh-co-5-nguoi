@@ -1,6 +1,7 @@
 // order.service.js
 // Tầng service chứa nghiệp vụ khách hàng đặt hàng và xem đơn hàng của mình
 
+const crypto = require('node:crypto');
 const authRepository = require('../repositories/auth.repository');
 const orderRepository = require('../repositories/order.repository');
 const shopperRepository = require('../repositories/shopper.repository');
@@ -18,7 +19,10 @@ const {
   canTransitionOrderStatus,
   ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS,
 } = require('../constants/order-statuses');
-const { parsePositiveQuantity } = require('../validators/order.validator');
+const {
+  parsePositiveQuantity,
+  parsePositiveWholeVndToCents,
+} = require('../validators/order.validator');
 
 const MAX_MONEY_CENTS = 999999999999n;
 // Phí giao hàng cố định cho đơn tạo mới: 15.000 VND = 1.500.000 cents (NUMERIC(12,2) -> '15000.00')
@@ -26,6 +30,15 @@ const FIXED_DELIVERY_FEE_VND = 15000n;
 const FIXED_DELIVERY_FEE_CENTS = FIXED_DELIVERY_FEE_VND * 100n;
 // Trạng thái enum hiện có (schema.sql, 003_orders.sql, 004, Admin & Flutter đều map -> "Đang chuẩn bị")
 const ASSIGN_SHOPPER_NEXT_STATUS = 'preparing';
+// Các trạng thái chưa bắt đầu đi chợ: tự động áp dụng Ca 2 (hủy) hoặc Ca 3 (loại món) khi khóa sạp
+const PRE_SHOPPING_AUTO_LOCK_STATUSES = Object.freeze([
+  'pending',
+  'confirmed',
+  'preparing',
+  'ready',
+]);
+// Các trạng thái đã bắt đầu đi chợ / đang giao: chuyển BQL rà thủ công, không tự loại/hủy/hoàn tồn
+const IN_PROGRESS_MANUAL_REVIEW_STATUSES = Object.freeze(['shopping', 'delivering']);
 
 // Tạo đối tượng lỗi HTTP kèm mã trạng thái và mã nghiệp vụ
 function createError(message, status, code) {
@@ -134,8 +147,65 @@ function normalizeCreateOrderPayload(payload) {
   };
 }
 
+// Tính tổng hợp trạng thái các khoản hoàn tiền thủ công gắn với đơn hàng
+function buildRefundSummary(refunds = []) {
+  let pendingCount = 0;
+  let completedCount = 0;
+  let pendingCents = 0n;
+  let completedCents = 0n;
+
+  for (const row of refunds) {
+    if (!row || row.status === 'cancelled') continue;
+    const cents = parseMoneyToCents(row.amount);
+    if (row.status === 'completed') {
+      completedCount += 1;
+      completedCents += cents;
+    } else if (row.status === 'pending_manual') {
+      pendingCount += 1;
+      pendingCents += cents;
+    }
+  }
+
+  return {
+    pending_count: pendingCount,
+    completed_count: completedCount,
+    pending_amount: formatCentsToDecimal(pendingCents),
+    completed_amount: formatCentsToDecimal(completedCents),
+  };
+}
+
+// Đọc danh sách hoàn tiền an toàn (tương thích ngược với mock repository trong test cũ)
+async function safeFindOrderRefunds(orderId, db) {
+  if (typeof orderRepository.findOrderRefundsByOrderId !== 'function') {
+    return [];
+  }
+  return orderRepository.findOrderRefundsByOrderId(orderId, db);
+}
+
+// Số tiền thực tế đã thu cho đơn QR đã paid (ưu tiên paid_amount -> original_total_amount -> total_amount)
+function resolvePaidAmountCents(order) {
+  const raw =
+    order.paid_amount !== undefined && order.paid_amount !== null
+      ? order.paid_amount
+      : order.original_total_amount !== undefined && order.original_total_amount !== null
+        ? order.original_total_amount
+        : order.total_amount;
+  return parseMoneyToCents(raw);
+}
+
+// Tổng số tiền hoàn đang chờ hoặc đã hoàn (không tính cancelled)
+function sumNonCancelledRefundCents(refunds = []) {
+  let total = 0n;
+  for (const r of refunds) {
+    if (r && r.status !== 'cancelled') {
+      total += parseMoneyToCents(r.amount);
+    }
+  }
+  return total;
+}
+
 // Chuẩn hóa trường thanh toán của bản ghi đơn hàng và đính kèm thông tin chuyển khoản QR khi phù hợp
-function enrichOrderHeader(header, { includeBankTransferInfo = true } = {}) {
+function enrichOrderHeader(header, { includeBankTransferInfo = true, refunds = null } = {}) {
   const paymentMethod = header.payment_method || PAYMENT_METHODS.CASH;
   const enriched = {
     ...header,
@@ -144,7 +214,17 @@ function enrichOrderHeader(header, { includeBankTransferInfo = true } = {}) {
     payment_confirmed_by: header.payment_confirmed_by ?? null,
     payment_confirmed_at: header.payment_confirmed_at ?? null,
     payment_confirmation_note: header.payment_confirmation_note ?? null,
+    original_subtotal: header.original_subtotal ?? null,
+    original_total_amount: header.original_total_amount ?? null,
+    paid_amount: header.paid_amount ?? null,
+    manual_review_required: Boolean(header.manual_review_required),
+    manual_review_reason: header.manual_review_reason ?? null,
+    manual_review_at: header.manual_review_at ?? null,
   };
+
+  if (Array.isArray(refunds)) {
+    enriched.refund_summary = buildRefundSummary(refunds);
+  }
 
   if (includeBankTransferInfo && paymentMethod === PAYMENT_METHODS.BANK_TRANSFER) {
     enriched.bank_transfer_info = buildBankTransferInfo({
@@ -157,22 +237,24 @@ function enrichOrderHeader(header, { includeBankTransferInfo = true } = {}) {
   return enriched;
 }
 
-// Lấy thông tin chi tiết đơn hàng kèm danh sách mặt hàng và lịch sử trạng thái
+// Lấy thông tin chi tiết đơn hàng kèm danh sách mặt hàng, lịch sử trạng thái và lịch sử hoàn tiền thủ công
 async function getOrderDetailById(orderId) {
   const header = await orderRepository.findOrderHeaderById(orderId);
   if (!header) {
     return null;
   }
 
-  const [items, statusHistory] = await Promise.all([
+  const [items, statusHistory, refunds] = await Promise.all([
     orderRepository.findOrderItemsByOrderId(orderId),
     orderRepository.findOrderStatusHistoryByOrderId(orderId),
+    safeFindOrderRefunds(orderId),
   ]);
 
   return {
-    ...enrichOrderHeader(header, { includeBankTransferInfo: true }),
+    ...enrichOrderHeader(header, { includeBankTransferInfo: true, refunds }),
     items,
     status_history: statusHistory,
+    refunds,
   };
 }
 
@@ -464,15 +546,17 @@ async function getMyOrderById(customerId, orderId) {
     throw createError('You do not have permission to access this order', 403, 'FORBIDDEN');
   }
 
-  const [items, statusHistory] = await Promise.all([
+  const [items, statusHistory, refunds] = await Promise.all([
     orderRepository.findOrderItemsByOrderId(orderId),
     orderRepository.findOrderStatusHistoryByOrderId(orderId),
+    safeFindOrderRefunds(orderId),
   ]);
 
   return {
-    ...enrichOrderHeader(header, { includeBankTransferInfo: true }),
+    ...enrichOrderHeader(header, { includeBankTransferInfo: true, refunds }),
     items,
     status_history: statusHistory,
+    refunds,
   };
 }
 
@@ -529,15 +613,17 @@ async function getOrderById(userId, orderId) {
     throw createError('You do not have permission to access this order', 403, 'FORBIDDEN');
   }
 
-  const [items, statusHistory] = await Promise.all([
+  const [items, statusHistory, refunds] = await Promise.all([
     orderRepository.findOrderItemsByOrderId(orderId),
     orderRepository.findOrderStatusHistoryByOrderId(orderId),
+    safeFindOrderRefunds(orderId),
   ]);
 
   return {
-    ...enrichOrderHeader(header, { includeBankTransferInfo: true }),
+    ...enrichOrderHeader(header, { includeBankTransferInfo: true, refunds }),
     items,
     status_history: statusHistory,
+    refunds,
   };
 }
 
@@ -572,13 +658,15 @@ async function cancelOrderInTransaction(user, orderId, reason, client) {
     throw createError('Order can no longer be cancelled', 409, 'ORDER_CANNOT_BE_CANCELLED');
   }
 
-  // Khóa sản phẩm theo thứ tự ID tăng dần để hoàn tồn kho an toàn, tránh deadlock với createOrder
-  const restockItems = await orderRepository.findOrderItemsForRestock(orderId, client);
-  if (restockItems.length > 0) {
-    const productIdsSorted = restockItems.map((item) => item.product_id).sort();
-    await orderRepository.lockProductsForUpdate(productIdsSorted, client);
-    for (const item of restockItems) {
-      await orderRepository.restockProduct(item.product_id, item.quantity, client);
+  // Chỉ hoàn tồn kho cho các dòng còn active khi đơn chưa bắt đầu đi chợ (hàng đã mua & rời sạp không cộng lại tồn)
+  if (PRE_SHOPPING_AUTO_LOCK_STATUSES.includes(order.status)) {
+    const restockItems = await orderRepository.findOrderItemsForRestock(orderId, client);
+    if (restockItems.length > 0) {
+      const productIdsSorted = restockItems.map((item) => item.product_id).sort();
+      await orderRepository.lockProductsForUpdate(productIdsSorted, client);
+      for (const item of restockItems) {
+        await orderRepository.restockProduct(item.product_id, item.quantity, client);
+      }
     }
   }
 
@@ -597,6 +685,34 @@ async function cancelOrderInTransaction(user, orderId, reason, client) {
     },
     client
   );
+
+  // Nếu BQL hủy thủ công đơn QR đã thanh toán -> tự ghi nhận khoản chờ hoàn phần số tiền đã thu chưa hoàn
+  if (
+    (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+    order.payment_status === 'paid' &&
+    typeof orderRepository.createOrderRefund === 'function'
+  ) {
+    const existingRefunds = await safeFindOrderRefunds(orderId, client);
+    const paidAmountCents = resolvePaidAmountCents(order);
+    const existingRefundCents = sumNonCancelledRefundCents(existingRefunds);
+    const remainingRefundCents = paidAmountCents - existingRefundCents;
+    if (remainingRefundCents > 0n) {
+      await orderRepository.createOrderRefund(
+        {
+          orderId,
+          marketId: order.market_id,
+          refundType: existingRefundCents === 0n ? 'full' : 'partial',
+          triggerSource: 'admin_manual_cancel',
+          triggerStallId: null,
+          amount: formatCentsToDecimal(remainingRefundCents),
+          idempotencyKey: `admin_cancel:${orderId}`,
+          reason: `Hoàn tiền thủ công do BQL hủy đơn QR đã thanh toán: ${reason}`,
+          createdBy: user.id,
+        },
+        client
+      );
+    }
+  }
 }
 
 // Admin hoặc khách hàng sở hữu hủy đơn hàng kèm lý do và hoàn tồn kho
@@ -773,12 +889,28 @@ async function assignShopper(adminId, orderId, shopperId) {
 }
 
 // BQL đang hoạt động xác nhận đã nhận tiền chuyển khoản QR thủ công (đa chợ, transaction khóa dòng, chống xác nhận lặp)
+// Hỗ trợ receivedAmount khi khách đã chuyển theo mã QR cũ trước khi đơn giảm tổng do khóa sạp (tự ghi nhận khoản chuyển dư chờ hoàn).
 async function confirmOrderPayment(adminId, orderId, payload = {}) {
   await requireActiveAdmin(adminId);
 
   const rawNote = payload && payload.note !== undefined ? payload.note : null;
   const note =
     typeof rawNote === 'string' && rawNote.trim() !== '' ? rawNote.trim() : null;
+
+  let receivedAmountCents =
+    payload && typeof payload.receivedAmountCents === 'bigint'
+      ? payload.receivedAmountCents
+      : null;
+  if (receivedAmountCents === null && payload) {
+    const rawReceived =
+      payload.receivedAmount !== undefined ? payload.receivedAmount : payload.received_amount;
+    if (rawReceived !== undefined && rawReceived !== null && rawReceived !== '') {
+      receivedAmountCents = parsePositiveWholeVndToCents(rawReceived);
+      if (receivedAmountCents === null) {
+        throw createError('receivedAmount must be a positive whole VND amount', 400, 'VALIDATION_ERROR');
+      }
+    }
+  }
 
   await orderRepository.withTransaction(async (client) => {
     const order = await orderRepository.findOrderForUpdate(orderId, client);
@@ -811,21 +943,546 @@ async function confirmOrderPayment(adminId, orderId, payload = {}) {
       );
     }
 
-    const updated = await orderRepository.confirmOrderPaymentRow(orderId, adminId, note, client);
+    const currentTotalCents = parseMoneyToCents(order.total_amount);
+    const effectivePaidCents = receivedAmountCents !== null ? receivedAmountCents : currentTotalCents;
+    if (effectivePaidCents < currentTotalCents) {
+      throw createError(
+        'Received transfer amount is lower than current order total',
+        400,
+        'INSUFFICIENT_RECEIVED_AMOUNT'
+      );
+    }
+
+    const paidAmountDecimal = formatCentsToDecimal(effectivePaidCents);
+    const updated = await orderRepository.confirmOrderPaymentRow(
+      orderId,
+      adminId,
+      note,
+      client,
+      paidAmountDecimal
+    );
     if (!updated) {
       throw createError('Order payment has already been confirmed', 409, 'PAYMENT_ALREADY_CONFIRMED');
+    }
+
+    // Nếu khách đã chuyển theo mã QR cũ trước khi Ca 3 giảm tổng -> chỉ ghi nhận đúng phần chuyển dư chờ hoàn thủ công
+    const overpaidCents = effectivePaidCents - currentTotalCents;
+    if (overpaidCents > 0n && typeof orderRepository.createOrderRefund === 'function') {
+      const overpaidDecimal = formatCentsToDecimal(overpaidCents);
+      await orderRepository.createOrderRefund(
+        {
+          orderId,
+          marketId: order.market_id,
+          refundType: 'partial',
+          triggerSource: 'qr_overpayment_after_adjustment',
+          triggerStallId: null,
+          amount: overpaidDecimal,
+          idempotencyKey: `qr_overpay:${orderId}`,
+          reason:
+            note ||
+            `Khách đã chuyển thực nhận ${paidAmountDecimal} VND vượt tổng đơn sau điều chỉnh ${formatCentsToDecimal(currentTotalCents)} VND; cần hoàn phần chuyển dư.`,
+          createdBy: adminId,
+        },
+        client
+      );
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId,
+          oldStatus: order.status,
+          newStatus: order.status,
+          changedBy: adminId,
+          note: `BQL xác nhận đã nhận ${paidAmountDecimal} VND (chuyển dư ${overpaidDecimal} VND so với tổng đơn hiện hành) và ghi nhận chờ hoàn phần dư.`,
+        },
+        client
+      );
     }
   });
 
   return getOrderDetailById(orderId);
 }
 
+// Xử lý tự động các đơn đang mở khi BQL khóa sạp (gọi trong cùng transaction đã khóa stalls FOR UPDATE):
+// - Ca 2 (pending/confirmed/preparing/ready, toàn bộ dòng active thuộc sạp khóa): hủy đơn, hoàn tồn 1 lần, ghi chờ hoàn toàn bộ số tiền đã thu (gồm phí) nếu QR paid.
+// - Ca 3 (pending/confirmed/preparing/ready, còn dòng active ở sạp khác): loại riêng dòng sạp khóa giữ snapshot, hoàn tồn 1 lần, giữ nguyên phí, cập nhật tổng, ghi chờ hoàn đúng tiền món bị loại nếu QR paid.
+// - Đơn shopping/delivering: chỉ gắn cờ BQL rà thủ công, tuyệt đối không tự loại/hủy/hoàn tồn/đổi tổng.
+async function applyStallLockToOpenOrders(client, { stall, adminId, reason = null }) {
+  const summary = {
+    auto_cancelled_count: 0,
+    auto_adjusted_count: 0,
+    manual_review_count: 0,
+    refunds_created_count: 0,
+    affected_orders: [],
+  };
+
+  if (typeof orderRepository.findOpenOrdersAffectedByStallForUpdate !== 'function') {
+    return summary;
+  }
+
+  const allWatchStatuses = [
+    ...PRE_SHOPPING_AUTO_LOCK_STATUSES,
+    ...IN_PROGRESS_MANUAL_REVIEW_STATUSES,
+  ];
+  const affectedOrders = await orderRepository.findOpenOrdersAffectedByStallForUpdate(
+    stall.id,
+    allWatchStatuses,
+    client
+  );
+
+  if (affectedOrders.length === 0) {
+    return summary;
+  }
+
+  const stallLabel = stall.stall_code
+    ? `${stall.stall_code} - ${stall.name}`
+    : stall.name || stall.id;
+  const effectiveLockReason =
+    typeof reason === 'string' && reason.trim() !== ''
+      ? reason.trim()
+      : 'Gian hàng bị Ban quản lý tạm khóa';
+
+  for (const order of affectedOrders) {
+    if (IN_PROGRESS_MANUAL_REVIEW_STATUSES.includes(order.status)) {
+      const reviewNote = `Sạp ${stallLabel} bị khóa khi đơn đang ở trạng thái ${order.status}. BQL cần rà thủ công (hàng đã mua vẫn tiếp tục giao nếu còn giao được, không tự loại/hoàn tồn). Lý do khóa: ${effectiveLockReason}`;
+      await orderRepository.markOrderManualReviewRequired(order.id, reviewNote, client);
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId: order.id,
+          oldStatus: order.status,
+          newStatus: order.status,
+          changedBy: adminId,
+          note: reviewNote,
+        },
+        client
+      );
+      summary.manual_review_count += 1;
+      summary.affected_orders.push({
+        order_id: order.id,
+        status: order.status,
+        action: 'manual_review_required',
+        refund_created: false,
+      });
+      continue;
+    }
+
+    if (!PRE_SHOPPING_AUTO_LOCK_STATUSES.includes(order.status)) {
+      continue;
+    }
+
+    const activeItems = await orderRepository.findActiveOrderItemsByOrderId(order.id, client);
+    const lockedItems = activeItems.filter((item) => item.stall_id === stall.id);
+    const remainingItems = activeItems.filter((item) => item.stall_id !== stall.id);
+    if (lockedItems.length === 0) {
+      continue;
+    }
+
+    // Đánh dấu loại nguyên tử chỉ các dòng active của sạp bị khóa (giữ lịch sử snapshot, không xóa, không hồi sinh)
+    const excludedRows = await orderRepository.excludeOrderItemsForLockedStall(
+      order.id,
+      stall.id,
+      adminId,
+      effectiveLockReason,
+      client
+    );
+    if (excludedRows.length === 0) {
+      continue;
+    }
+
+    // Gom tồn kho cần hoàn chỉ từ các dòng vừa chuyển active -> excluded_stall_locked, khóa product theo id ASC
+    const restockMap = new Map();
+    let excludedSubtotalCents = 0n;
+    for (const row of excludedRows) {
+      restockMap.set(row.product_id, (restockMap.get(row.product_id) || 0) + Number(row.quantity));
+      excludedSubtotalCents += parseMoneyToCents(row.line_total);
+    }
+    const productIdsSorted = [...restockMap.keys()].sort();
+    await orderRepository.lockProductsForUpdate(productIdsSorted, client);
+    for (const productId of productIdsSorted) {
+      await orderRepository.restockProduct(productId, restockMap.get(productId), client);
+    }
+
+    const isPaidQr =
+      (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+      order.payment_status === 'paid';
+
+    if (remainingItems.length === 0) {
+      // CA 2: toàn bộ món còn lại thuộc sạp bị khóa -> hủy đơn, hoàn tồn 1 lần, ghi chờ hoàn đủ số tiền đã thu (gồm phí) nếu QR paid
+      await orderRepository.freezeOrderOriginalAmounts(
+        order.id,
+        order.subtotal,
+        order.total_amount,
+        client
+      );
+      const cancelReason = `Tự động hủy đơn do sạp ${stallLabel} bị khóa: ${effectiveLockReason}`;
+      await orderRepository.cancelOrderRow(order.id, cancelReason, client);
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId: order.id,
+          oldStatus: order.status,
+          newStatus: 'cancelled',
+          changedBy: adminId,
+          note: cancelReason,
+        },
+        client
+      );
+
+      let refundAmount = null;
+      if (isPaidQr) {
+        const existingRefunds = await safeFindOrderRefunds(order.id, client);
+        const paidAmountCents = resolvePaidAmountCents(order);
+        const existingRefundCents = sumNonCancelledRefundCents(existingRefunds);
+        const remainingRefundCents = paidAmountCents - existingRefundCents;
+        if (remainingRefundCents > 0n) {
+          const createdRefund = await orderRepository.createOrderRefund(
+            {
+              orderId: order.id,
+              marketId: order.market_id,
+              refundType: existingRefundCents === 0n ? 'full' : 'partial',
+              triggerSource: 'stall_locked_cancel',
+              triggerStallId: stall.id,
+              amount: formatCentsToDecimal(remainingRefundCents),
+              idempotencyKey: `stall_lock_cancel:${order.id}:${stall.id}`,
+              reason: `Hoàn tiền toàn bộ đơn bị hủy do khóa sạp ${stallLabel} (gồm phí đi chợ hộ): ${effectiveLockReason}`,
+              createdBy: adminId,
+            },
+            client
+          );
+          if (createdRefund) {
+            refundAmount = createdRefund.amount;
+            summary.refunds_created_count += 1;
+          }
+        }
+      }
+
+      summary.auto_cancelled_count += 1;
+      summary.affected_orders.push({
+        order_id: order.id,
+        previous_status: order.status,
+        status: 'cancelled',
+        action: 'cancelled_all_items_locked',
+        excluded_item_count: excludedRows.length,
+        refund_created: refundAmount !== null,
+        refund_amount: refundAmount,
+      });
+    } else {
+      // CA 3: còn món thuộc sạp khác -> giữ tiếp tục giao, giữ nguyên phí đi chợ hộ, cập nhật subtotal/total, ghi chờ hoàn đúng tiền món bị loại nếu QR paid
+      let remainingSubtotalCents = 0n;
+      for (const item of remainingItems) {
+        remainingSubtotalCents += parseMoneyToCents(item.line_total);
+      }
+      const deliveryFeeCents = parseMoneyToCents(order.delivery_fee);
+      const newTotalCents = remainingSubtotalCents + deliveryFeeCents;
+      const newSubtotalDecimal = formatCentsToDecimal(remainingSubtotalCents);
+      const newTotalDecimal = formatCentsToDecimal(newTotalCents);
+
+      await orderRepository.updateOrderTotalsAfterStallLock(
+        order.id,
+        {
+          subtotal: newSubtotalDecimal,
+          totalAmount: newTotalDecimal,
+          originalSubtotal: order.subtotal,
+          originalTotalAmount: order.total_amount,
+        },
+        client
+      );
+
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId: order.id,
+          oldStatus: order.status,
+          newStatus: order.status,
+          changedBy: adminId,
+          note: `Loại ${excludedRows.length} món thuộc sạp bị khóa ${stallLabel} (${effectiveLockReason}). Giữ nguyên phí đi chợ hộ, tổng đơn cập nhật từ ${order.total_amount} còn ${newTotalDecimal}.`,
+        },
+        client
+      );
+
+      let refundAmount = null;
+      if (isPaidQr) {
+        const existingRefunds = await safeFindOrderRefunds(order.id, client);
+        const paidAmountCents = resolvePaidAmountCents(order);
+        const existingRefundCents = sumNonCancelledRefundCents(existingRefunds);
+        const maxAllowedCents = paidAmountCents - existingRefundCents;
+        const partialRefundCents =
+          excludedSubtotalCents <= maxAllowedCents ? excludedSubtotalCents : maxAllowedCents;
+
+        if (partialRefundCents > 0n) {
+          const createdRefund = await orderRepository.createOrderRefund(
+            {
+              orderId: order.id,
+              marketId: order.market_id,
+              refundType: 'partial',
+              triggerSource: 'stall_locked_partial',
+              triggerStallId: stall.id,
+              amount: formatCentsToDecimal(partialRefundCents),
+              idempotencyKey: `stall_lock_partial:${order.id}:${stall.id}`,
+              reason: `Hoàn tiền ${excludedRows.length} món không giao do khóa sạp ${stallLabel} (giữ nguyên phí đi chợ hộ): ${effectiveLockReason}`,
+              createdBy: adminId,
+            },
+            client
+          );
+          if (createdRefund) {
+            refundAmount = createdRefund.amount;
+            summary.refunds_created_count += 1;
+          }
+        }
+      }
+
+      summary.auto_adjusted_count += 1;
+      summary.affected_orders.push({
+        order_id: order.id,
+        previous_status: order.status,
+        status: order.status,
+        action: 'excluded_locked_stall_items',
+        excluded_item_count: excludedRows.length,
+        remaining_item_count: remainingItems.length,
+        new_total_amount: newTotalDecimal,
+        refund_created: refundAmount !== null,
+        refund_amount: refundAmount,
+      });
+    }
+  }
+
+  return summary;
+}
+
+// BQL đa chợ tạo khoản chờ hoàn tiền thủ công cho:
+// (1) Đơn QR đã bị hủy khi payment_status còn pending/unpaid nhưng khách thực tế đã chuyển tiền theo QR cũ (ghi đúng số thực nhận);
+// (2) Đơn QR đã paid cần điều chỉnh hoàn tiền thủ công (vd. sau khi BQL rà thủ công đơn shopping/delivering).
+async function createOrderRefund(adminId, orderId, payload = {}) {
+  await requireActiveAdmin(adminId);
+
+  const amountCents =
+    typeof payload.amountCents === 'bigint'
+      ? payload.amountCents
+      : parsePositiveWholeVndToCents(payload.amount);
+  if (amountCents === null || amountCents <= 0n) {
+    throw createError('amount must be a positive whole VND amount', 400, 'VALIDATION_ERROR');
+  }
+  const reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+  if (!reason) {
+    throw createError('reason is required', 400, 'VALIDATION_ERROR');
+  }
+
+  let createdRefund = null;
+
+  await orderRepository.withTransaction(async (client) => {
+    const order = await orderRepository.findOrderForUpdate(orderId, client);
+    if (!order) {
+      throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if ((order.payment_method || PAYMENT_METHODS.CASH) !== PAYMENT_METHODS.BANK_TRANSFER) {
+      throw createError(
+        'Manual QR refunds apply only to bank transfer QR orders',
+        409,
+        'PAYMENT_METHOD_NOT_BANK_TRANSFER'
+      );
+    }
+
+    const existingRefunds = await safeFindOrderRefunds(orderId, client);
+    const amountDecimal = formatCentsToDecimal(amountCents);
+
+    if (order.status === 'cancelled' && ['pending', 'unpaid'].includes(order.payment_status)) {
+      // Đơn QR bị hủy trước khi BQL xác nhận nhưng khách đã chuyển tiền theo QR cũ -> ghi số thực nhận & tạo khoản phải hoàn
+      const recorded = await orderRepository.recordCancelledUnconfirmedQrReceipt(
+        orderId,
+        adminId,
+        amountDecimal,
+        `BQL đối soát thực nhận ${amountDecimal} VND cho đơn QR đã hủy`,
+        client
+      );
+      if (!recorded) {
+        throw createError('Order payment state changed, please reload', 409, 'CONCURRENCY_CONFLICT');
+      }
+
+      const idempotencyKey =
+        payload.idempotencyKey || `unconfirmed_cancel_refund:${orderId}`;
+      createdRefund = await orderRepository.createOrderRefund(
+        {
+          orderId,
+          marketId: order.market_id,
+          refundType: 'full',
+          triggerSource: 'cancelled_qr_unconfirmed_transfer',
+          triggerStallId: null,
+          amount: amountDecimal,
+          idempotencyKey,
+          reason,
+          createdBy: adminId,
+        },
+        client
+      );
+      if (!createdRefund) {
+        throw createError(
+          'A manual refund record with this key already exists for the order',
+          409,
+          'REFUND_ALREADY_EXISTS'
+        );
+      }
+
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId,
+          oldStatus: order.status,
+          newStatus: order.status,
+          changedBy: adminId,
+          note: `BQL đối soát đơn QR đã hủy có khách chuyển thực nhận ${amountDecimal} VND; ghi chờ hoàn thủ công: ${reason}`,
+        },
+        client
+      );
+      return;
+    }
+
+    if (order.payment_status !== 'paid') {
+      throw createError(
+        'Manual refund can only be recorded for paid QR orders or cancelled QR orders with verified receipt',
+        409,
+        'ORDER_NOT_ELIGIBLE_FOR_REFUND'
+      );
+    }
+
+    const paidAmountCents = resolvePaidAmountCents(order);
+    const existingRefundCents = sumNonCancelledRefundCents(existingRefunds);
+    if (existingRefundCents + amountCents > paidAmountCents) {
+      throw createError(
+        'Total refund amount cannot exceed verified paid amount',
+        409,
+        'REFUND_EXCEEDS_PAID_AMOUNT'
+      );
+    }
+
+    const inferredType =
+      order.status === 'cancelled' && existingRefundCents + amountCents === paidAmountCents
+        ? 'full'
+        : payload.refundType || 'partial';
+    const idempotencyKey =
+      payload.idempotencyKey || `manual_adj:${orderId}:${crypto.randomUUID()}`;
+
+    createdRefund = await orderRepository.createOrderRefund(
+      {
+        orderId,
+        marketId: order.market_id,
+        refundType: inferredType,
+        triggerSource: 'admin_manual_adjustment',
+        triggerStallId: null,
+        amount: amountDecimal,
+        idempotencyKey,
+        reason,
+        createdBy: adminId,
+      },
+      client
+    );
+    if (!createdRefund) {
+      throw createError(
+        'A manual refund record with this key already exists for the order',
+        409,
+        'REFUND_ALREADY_EXISTS'
+      );
+    }
+
+    if (payload.clearManualReview && order.manual_review_required) {
+      await orderRepository.clearOrderManualReviewRequired(orderId, client);
+    }
+
+    await orderRepository.createOrderStatusHistory(
+      {
+        orderId,
+        oldStatus: order.status,
+        newStatus: order.status,
+        changedBy: adminId,
+        note: `BQL tạo khoản chờ hoàn tiền thủ công ${amountDecimal} VND (${inferredType}): ${reason}`,
+      },
+      client
+    );
+  });
+
+  const detail = await getOrderDetailById(orderId);
+  return { order: detail, refund: createdRefund };
+}
+
+// BQL đa chợ xác nhận đã chuyển hoàn thủ công bên ngoài hệ thống (chống xác nhận lặp nguyên tử)
+async function completeOrderRefund(adminId, orderId, refundId, payload = {}) {
+  await requireActiveAdmin(adminId);
+
+  const externalReference =
+    typeof payload.externalReference === 'string' && payload.externalReference.trim() !== ''
+      ? payload.externalReference.trim()
+      : null;
+  const completionNote =
+    typeof payload.note === 'string' && payload.note.trim() !== '' ? payload.note.trim() : null;
+
+  let completedRefund = null;
+
+  await orderRepository.withTransaction(async (client) => {
+    const order = await orderRepository.findOrderForUpdate(orderId, client);
+    if (!order) {
+      throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    const refund = await orderRepository.findOrderRefundForUpdate(orderId, refundId, client);
+    if (!refund) {
+      throw createError('Refund record not found', 404, 'REFUND_NOT_FOUND');
+    }
+
+    if (refund.status === 'completed') {
+      throw createError('Refund has already been completed', 409, 'REFUND_ALREADY_COMPLETED');
+    }
+    if (refund.status !== 'pending_manual') {
+      throw createError('Refund cannot be completed in its current state', 409, 'INVALID_REFUND_STATUS');
+    }
+
+    completedRefund = await orderRepository.completeOrderRefundRow(
+      orderId,
+      refundId,
+      adminId,
+      { externalReference, completionNote },
+      client
+    );
+    if (!completedRefund) {
+      throw createError('Refund has already been completed', 409, 'REFUND_ALREADY_COMPLETED');
+    }
+
+    // Nếu đơn đã hủy toàn phần và tổng số tiền đã hoàn đạt đủ số đã thu -> cập nhật orders.payment_status = 'refunded'
+    const allRefunds = await safeFindOrderRefunds(orderId, client);
+    const summary = buildRefundSummary(allRefunds);
+    const paidAmountCents = resolvePaidAmountCents(order);
+    const completedCents = parseMoneyToCents(summary.completed_amount);
+
+    if (
+      order.status === 'cancelled' &&
+      order.payment_status === 'paid' &&
+      summary.pending_count === 0 &&
+      completedCents >= paidAmountCents
+    ) {
+      await orderRepository.markOrderPaymentRefunded(orderId, client);
+    }
+
+    const refSuffix = externalReference ? ` · Mã giao dịch: ${externalReference}` : '';
+    const noteSuffix = completionNote ? ` · Ghi chú: ${completionNote}` : '';
+    await orderRepository.createOrderStatusHistory(
+      {
+        orderId,
+        oldStatus: order.status,
+        newStatus: order.status,
+        changedBy: adminId,
+        note: `BQL xác nhận đã hoàn tiền thủ công ${completedRefund.amount} VND${refSuffix}${noteSuffix}`,
+      },
+      client
+    );
+  });
+
+  const detail = await getOrderDetailById(orderId);
+  return { order: detail, refund: completedRefund };
+}
+
 module.exports = {
   FIXED_DELIVERY_FEE_VND,
   FIXED_DELIVERY_FEE_CENTS,
   ASSIGN_SHOPPER_NEXT_STATUS,
+  PRE_SHOPPING_AUTO_LOCK_STATUSES,
+  IN_PROGRESS_MANUAL_REVIEW_STATUSES,
   parseMoneyToCents,
   formatCentsToDecimal,
+  buildRefundSummary,
   createOrder,
   getMyOrders,
   getMyOrderById,
@@ -835,4 +1492,7 @@ module.exports = {
   updateOrderStatus,
   cancelOrder,
   confirmOrderPayment,
+  applyStallLockToOpenOrders,
+  createOrderRefund,
+  completeOrderRefund,
 };

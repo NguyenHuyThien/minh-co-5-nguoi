@@ -50,17 +50,38 @@ async function findById(id) {
   return rows[0] || null;
 }
 
-// Cập nhật trạng thái sạp có điều kiện trạng thái hiện tại (an toàn khi nhiều request đồng thời)
-async function updateStatusIfCurrent(id, currentStatus, newStatus) {
+// Khóa dòng sạp trong transaction để ngăn đồng thời tạo đơn hoặc khóa/mở sạp lặp
+async function lockStallForUpdate(id, db = pool) {
   const query = `
-    UPDATE stalls
-    SET status = $3,
-        updated_at = NOW()
-    WHERE id = $1 AND status = $2
-    RETURNING id, status, updated_at
+    SELECT id, market_id, area_id, stall_code, name, owner_id, status, rejection_reason, updated_at
+    FROM stalls
+    WHERE id = $1
+    FOR UPDATE
   `;
-  const { rows } = await pool.query(query, [id, currentStatus, newStatus]);
+  const { rows } = await db.query(query, [id]);
   return rows[0] || null;
 }
 
-module.exports = { findAll, findById, updateStatusIfCurrent };
+// Cập nhật trạng thái sạp có điều kiện trạng thái hiện tại (an toàn khi nhiều request đồng thời)
+// Khi chuyển sang locked và có reason, lưu rejection_reason trong cùng UPDATE để trigger 005 ghi nhận đúng lý do.
+async function updateStatusIfCurrent(id, currentStatus, newStatus, options = {}, db = pool) {
+  const reason =
+    options && typeof options.reason === 'string' && options.reason.trim() !== ''
+      ? options.reason.trim()
+      : null;
+  const query = `
+    UPDATE stalls
+    SET status = $3::varchar,
+        rejection_reason = CASE
+          WHEN $3::varchar = 'locked' THEN $4::text
+          ELSE rejection_reason
+        END,
+        updated_at = NOW()
+    WHERE id = $1 AND status = $2::varchar
+    RETURNING id, market_id, stall_code, name, status, rejection_reason, updated_at
+  `;
+  const { rows } = await db.query(query, [id, currentStatus, newStatus, reason]);
+  return rows[0] || null;
+}
+
+module.exports = { findAll, findById, lockStallForUpdate, updateStatusIfCurrent };

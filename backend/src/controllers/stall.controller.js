@@ -22,11 +22,25 @@ async function getStallById(req, res, next) {
   }
 }
 
-// Admin khóa hoặc mở khóa sạp
+// Admin khóa hoặc mở khóa sạp (có thể kèm lý do khóa và trả tóm tắt đơn bị ảnh hưởng)
 async function updateStallStatus(req, res, next) {
   try {
-    const stall = await stallService.updateStallStatus(req.user, req.params.id, req.body.status);
-    res.json({ message: 'Stall status updated successfully', data: stall });
+    const payload = req.validatedStallStatusPayload || {
+      status: req.body && req.body.status,
+      reason: req.body && req.body.reason,
+    };
+    const result = await stallService.updateStallStatus(
+      req.user,
+      req.params.id,
+      payload.status,
+      { reason: payload.reason }
+    );
+    const { affected_orders_summary: affectedOrdersSummary, ...stall } = result;
+    res.json({
+      message: 'Stall status updated successfully',
+      data: stall,
+      affected_orders_summary: affectedOrdersSummary,
+    });
   } catch (err) {
     next(err);
   }
