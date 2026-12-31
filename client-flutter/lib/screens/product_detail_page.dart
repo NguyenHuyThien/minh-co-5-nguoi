@@ -35,6 +35,44 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
     super.dispose();
   }
 
+  void _increaseQuantity(CartController? cart) {
+    final stockLimit = cart?.effectiveStockLimit(product.id, product: product);
+    if (cart != null && stockLimit != null) {
+      final inCart = cart.market?.id == market.id
+          ? cart.totalQuantityForProduct(product.id)
+          : 0;
+      final remaining = stockLimit - inCart;
+      if (remaining <= 0) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${product.unit}).',
+              ),
+            ),
+          );
+        return;
+      }
+      if (_quantity >= remaining) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Tổng số lượng vượt tồn kho hiện có ($stockLimit ${product.unit}). '
+                'Chỉ có thể thêm tối đa $remaining ${product.unit}.',
+              ),
+            ),
+          );
+        return;
+      }
+    }
+    if (_quantity < CartController.maxExactInteger) {
+      setState(() => _quantity++);
+    }
+  }
+
   void _addToCart() {
     final cart = CartScope.maybeOf(context);
     if (cart == null) return;
@@ -144,7 +182,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                               tooltip: 'Tăng số lượng',
                               onPressed:
                                   _quantity < CartController.maxExactInteger
-                                  ? () => setState(() => _quantity++)
+                                  ? () => _increaseQuantity(cart)
                                   : null,
                               icon: const Icon(Icons.add),
                             ),

@@ -14,6 +14,7 @@ import '../theme/app_theme.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/keyboard_layout.dart';
 import '../utils/render_delivery_slot.dart';
+import '../widgets/cart_quantity_dialog.dart';
 import '../widgets/catalog_access_boundary.dart';
 import '../widgets/render_ui_surfaces.dart';
 import 'customer_order_list_page.dart';
@@ -63,6 +64,31 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
     _addressController.dispose();
     _noteController.dispose();
     super.dispose();
+  }
+
+  Future<void> _editStockItemQuantity(
+    CartController cart,
+    CartItem item,
+    bool submitting,
+  ) async {
+    if (submitting || !widget.transport.hasAccess) return;
+    final bounds = cart.lineQuantityBounds(item.id);
+    if (bounds == null) return;
+    final nextQty = await showDialog<int>(
+      context: context,
+      builder: (_) => CartQuantityDialog(item: item, bounds: bounds),
+    );
+    if (!mounted || nextQty == null || !widget.transport.hasAccess) return;
+    if (cart.itemById(item.id) == null) return;
+    try {
+      cart.setQuantity(item.id, nextQty);
+    } on CartException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
   }
 
   Future<void> _removeBlockedItem(
@@ -543,6 +569,139 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
     );
   }
 
+  Widget _buildStockIssuesBanner(
+    BuildContext context, {
+    required CartStallCheckResult result,
+    required bool submitting,
+    required RenderOrderFlowScope flow,
+  }) {
+    final theme = Theme.of(context);
+    final issues = result.blockingStockIssues;
+    final hasOutOrHidden =
+        result.outOfStockIssues.isNotEmpty ||
+        result.hiddenOrUnavailableIssues.isNotEmpty;
+    final bg = hasOutOrHidden
+        ? RenderDesignTokens.errorSurface
+        : RenderDesignTokens.warningSurface;
+    final border = hasOutOrHidden
+        ? RenderDesignTokens.errorBorder
+        : RenderDesignTokens.warningBorder;
+    final titleColor = hasOutOrHidden
+        ? RenderDesignTokens.errorForeground
+        : RenderDesignTokens.warningForeground;
+    return RenderSurfaceCard(
+      key: const ValueKey('checkout_stock_issues_banner'),
+      backgroundColor: bg,
+      borderColor: border,
+      borderRadius: RenderDesignTokens.radiusBanner,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  Icons.inventory_2_outlined,
+                  size: 20,
+                  color: titleColor,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Tồn kho hoặc khả dụng sản phẩm đã thay đổi',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: titleColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Giỏ hàng vẫn được giữ nguyên. Vui lòng giảm số lượng theo tồn kho '
+            'hoặc bỏ món hết hàng / tạm ẩn trước khi đặt đơn.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: RenderDesignTokens.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final issue in issues)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                switch (issue.kind) {
+                  CartStockIssueKind.insufficientStock =>
+                    '• ${issue.productName}: trong giỏ ${issue.requestedQuantity} ${issue.unit}, '
+                        'tồn kho hiện có ${issue.availableStock} ${issue.unit}.',
+                  CartStockIssueKind.outOfStock =>
+                    '• ${issue.productName}: hiện đã hết hàng (tồn kho: 0 ${issue.unit}).',
+                  CartStockIssueKind.hiddenOrUnavailable =>
+                    '• ${issue.productName}: sản phẩm đang tạm ẩn hoặc không còn bán.',
+                  CartStockIssueKind.unverified =>
+                    '• ${issue.productName}: chưa xác minh được tồn kho.',
+                },
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: titleColor,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: RenderDesignTokens.tabularFigures,
+                ),
+              ),
+            ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey('retry_stock_check'),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: RenderDesignTokens.cardSurface,
+                foregroundColor: titleColor,
+                side: BorderSide(color: border),
+              ),
+              onPressed: submitting
+                  ? null
+                  : () => unawaited(flow.stallCheck.verifyCart(force: true)),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Kiểm tra lại tồn kho'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStockStatusBadge(CartStockIssue issue) {
+    final isError =
+        issue.kind == CartStockIssueKind.outOfStock ||
+        issue.kind == CartStockIssueKind.hiddenOrUnavailable;
+    final label = switch (issue.kind) {
+      CartStockIssueKind.insufficientStock =>
+        'Vượt tồn kho (còn ${issue.availableStock} ${issue.unit})',
+      CartStockIssueKind.outOfStock => 'Hết hàng (tồn kho: 0)',
+      CartStockIssueKind.hiddenOrUnavailable => 'Tạm ẩn / không còn bán',
+      CartStockIssueKind.unverified => 'Chưa xác minh tồn kho',
+    };
+    return RenderStatusPill(
+      key: ValueKey('stock_status_badge_${issue.productId}'),
+      label: label,
+      icon: isError ? Icons.block_outlined : Icons.inventory_2_outlined,
+      backgroundColor: isError
+          ? RenderDesignTokens.errorSurface
+          : RenderDesignTokens.warningSurface,
+      borderColor: isError
+          ? RenderDesignTokens.errorBorder
+          : RenderDesignTokens.warningBorder,
+      foregroundColor: isError
+          ? RenderDesignTokens.errorForeground
+          : RenderDesignTokens.warningForeground,
+      compact: true,
+    );
+  }
+
   Widget _buildStallStatusBadge(CartStallIssue issue) {
     final isLocked = issue.kind == CartStallIssueKind.locked;
     final label = switch (issue.kind) {
@@ -822,7 +981,7 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                     SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
-                                        'Đang kiểm tra trạng thái gian hàng trong giỏ…',
+                                        'Đang kiểm tra trạng thái gian hàng và tồn kho…',
                                       ),
                                     ),
                                   ],
@@ -832,7 +991,8 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                 height: RenderDesignTokens.spaceMd,
                               ),
                             ],
-                            if (stallCheck != null && stallCheck.isError) ...[
+                            if (stallCheck != null &&
+                                stallCheck.isStallCheckError) ...[
                               RenderSurfaceCard(
                                 key: const ValueKey(
                                   'checkout_stall_check_error',
@@ -916,6 +1076,110 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                     ),
                                   ],
                                 ),
+                              ),
+                              const SizedBox(
+                                height: RenderDesignTokens.spaceMd,
+                              ),
+                            ],
+                            if (stallCheck != null &&
+                                (stallCheck.isStockCheckError ||
+                                    stallCheck.hasUnverifiedStock)) ...[
+                              RenderSurfaceCard(
+                                key: const ValueKey(
+                                  'checkout_stock_check_error',
+                                ),
+                                backgroundColor:
+                                    RenderDesignTokens.warningSurface,
+                                borderColor: RenderDesignTokens.warningBorder,
+                                borderRadius: RenderDesignTokens.radiusBanner,
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Padding(
+                                          padding: EdgeInsets.only(top: 1),
+                                          child: Icon(
+                                            Icons.wifi_off_outlined,
+                                            size: 19,
+                                            color: RenderDesignTokens
+                                                .warningForeground,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            stallCheck.failure?.message ??
+                                                'Chưa xác minh được tồn kho sản phẩm.',
+                                            style: theme.textTheme.titleSmall
+                                                ?.copyWith(
+                                                  color: RenderDesignTokens
+                                                      .warningForeground,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Không khẳng định sản phẩm hết hàng hay gian hàng bị khóa. '
+                                      'Giỏ hàng vẫn được giữ nguyên; vui lòng kiểm tra lại tồn kho trước khi đặt đơn.',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color:
+                                                RenderDesignTokens.inkPrimary,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'retry_stock_check_error',
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          backgroundColor:
+                                              RenderDesignTokens.cardSurface,
+                                          foregroundColor: RenderDesignTokens
+                                              .warningForeground,
+                                          side: const BorderSide(
+                                            color: RenderDesignTokens
+                                                .warningBorder,
+                                          ),
+                                        ),
+                                        onPressed: submitting
+                                            ? null
+                                            : () => unawaited(
+                                                flow.stallCheck.verifyCart(
+                                                  force: true,
+                                                ),
+                                              ),
+                                        icon: const Icon(
+                                          Icons.refresh,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Thử kiểm tra lại'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(
+                                height: RenderDesignTokens.spaceMd,
+                              ),
+                            ],
+                            if (stallCheck != null &&
+                                stallCheck.hasBlockingStockIssues) ...[
+                              _buildStockIssuesBanner(
+                                context,
+                                result: stallCheck,
+                                submitting: submitting,
+                                flow: flow,
                               ),
                               const SizedBox(
                                 height: RenderDesignTokens.spaceMd,
@@ -1460,151 +1724,230 @@ class _RenderOrderConfirmPageState extends State<RenderOrderConfirmPage>
                                                 ),
                                               ),
                                               for (final item in entry.value)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 8,
-                                                      ),
-                                                  child: RenderSurfaceCard(
-                                                    key: ValueKey(
-                                                      'confirm_item_${item.id}',
-                                                    ),
-                                                    backgroundColor: isLocked
-                                                        ? RenderDesignTokens
-                                                              .errorSurface
-                                                        : RenderDesignTokens
-                                                              .softCreamTint,
-                                                    borderColor: isLocked
-                                                        ? RenderDesignTokens
-                                                              .errorBorder
-                                                        : (stallIssue != null
-                                                              ? RenderDesignTokens
-                                                                    .warningBorder
-                                                              : RenderDesignTokens
-                                                                    .cardBorder),
-                                                    borderRadius:
-                                                        RenderDesignTokens
-                                                            .radiusControl,
-                                                    padding:
-                                                        const EdgeInsets.all(
-                                                          12,
-                                                        ),
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .stretch,
-                                                      children: [
-                                                        Text(
-                                                          item.product.name,
-                                                          style: theme
-                                                              .textTheme
-                                                              .titleMedium
-                                                              ?.copyWith(
-                                                                color: RenderDesignTokens
-                                                                    .inkPrimary,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w700,
-                                                              ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 4,
-                                                        ),
-                                                        Text(
-                                                          'Giá: ${formatVnd(item.product.priceVnd)} / ${item.product.unit} × ${item.quantity}',
-                                                          style: theme
-                                                              .textTheme
-                                                              .bodySmall
-                                                              ?.copyWith(
-                                                                color: RenderDesignTokens
-                                                                    .inkSecondary,
-                                                                fontFeatures:
-                                                                    RenderDesignTokens
-                                                                        .tabularFigures,
-                                                              ),
-                                                        ),
-                                                        if (item
-                                                            .note
-                                                            .isNotEmpty) ...[
-                                                          const SizedBox(
-                                                            height: 4,
+                                                Builder(
+                                                  builder: (context) {
+                                                    final stockIssue = stallCheck
+                                                        ?.stockIssueForProduct(
+                                                          item.product.id,
+                                                        );
+                                                    final isStockError =
+                                                        stockIssue?.kind ==
+                                                            CartStockIssueKind
+                                                                .outOfStock ||
+                                                        stockIssue?.kind ==
+                                                            CartStockIssueKind
+                                                                .hiddenOrUnavailable;
+                                                    final canRemove =
+                                                        stallIssue != null ||
+                                                        isStockError;
+                                                    final canEditQty =
+                                                        stallIssue == null &&
+                                                        stockIssue?.kind ==
+                                                            CartStockIssueKind
+                                                                .insufficientStock;
+                                                    return Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            bottom: 8,
                                                           ),
-                                                          Text(
-                                                            'Ghi chú: ${item.note}',
-                                                            style: theme
-                                                                .textTheme
-                                                                .bodySmall
-                                                                ?.copyWith(
-                                                                  color: RenderDesignTokens
-                                                                      .inkPrimary,
-                                                                ),
-                                                          ),
-                                                        ],
-                                                        const SizedBox(
-                                                          height: 4,
+                                                      child: RenderSurfaceCard(
+                                                        key: ValueKey(
+                                                          'confirm_item_${item.id}',
                                                         ),
-                                                        Text(
-                                                          'Thành tiền: ${formatVnd(item.subtotalVnd)}',
-                                                          style: theme
-                                                              .textTheme
-                                                              .titleSmall
-                                                              ?.copyWith(
-                                                                color: RenderDesignTokens
-                                                                    .deepGreenDark,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w700,
-                                                                fontFeatures:
-                                                                    RenderDesignTokens
-                                                                        .tabularFigures,
-                                                              ),
-                                                        ),
-                                                        if (stallIssue !=
-                                                            null) ...[
-                                                          const SizedBox(
-                                                            height: 10,
-                                                          ),
-                                                          Align(
-                                                            alignment: Alignment
-                                                                .centerLeft,
-                                                            child: OutlinedButton.icon(
-                                                              key: ValueKey(
-                                                                'remove_blocked_item_${item.id}',
-                                                              ),
-                                                              style: OutlinedButton.styleFrom(
-                                                                backgroundColor:
-                                                                    RenderDesignTokens
-                                                                        .cardSurface,
-                                                                foregroundColor:
-                                                                    RenderDesignTokens
-                                                                        .errorForeground,
-                                                                side: const BorderSide(
-                                                                  color: RenderDesignTokens
-                                                                      .errorBorder,
-                                                                ),
-                                                              ),
-                                                              onPressed:
-                                                                  submitting
-                                                                  ? null
-                                                                  : () => _removeBlockedItem(
-                                                                      cart,
-                                                                      item,
-                                                                      submitting,
-                                                                    ),
-                                                              icon: const Icon(
-                                                                Icons
-                                                                    .delete_outline,
-                                                                size: 18,
-                                                              ),
-                                                              label: const Text(
-                                                                'Bỏ món khỏi giỏ',
-                                                              ),
+                                                        backgroundColor:
+                                                            isLocked ||
+                                                                isStockError
+                                                            ? RenderDesignTokens
+                                                                  .errorSurface
+                                                            : RenderDesignTokens
+                                                                  .softCreamTint,
+                                                        borderColor:
+                                                            isLocked ||
+                                                                isStockError
+                                                            ? RenderDesignTokens
+                                                                  .errorBorder
+                                                            : (stallIssue !=
+                                                                          null ||
+                                                                      stockIssue !=
+                                                                          null
+                                                                  ? RenderDesignTokens
+                                                                        .warningBorder
+                                                                  : RenderDesignTokens
+                                                                        .cardBorder),
+                                                        borderRadius:
+                                                            RenderDesignTokens
+                                                                .radiusControl,
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              12,
                                                             ),
-                                                          ),
-                                                        ],
-                                                      ],
-                                                    ),
-                                                  ),
+                                                        child: Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .stretch,
+                                                          children: [
+                                                            Text(
+                                                              item.product.name,
+                                                              style: theme
+                                                                  .textTheme
+                                                                  .titleMedium
+                                                                  ?.copyWith(
+                                                                    color: RenderDesignTokens
+                                                                        .inkPrimary,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                  ),
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Text(
+                                                              'Giá: ${formatVnd(item.product.priceVnd)} / ${item.product.unit} × ${item.quantity}',
+                                                              style: theme
+                                                                  .textTheme
+                                                                  .bodySmall
+                                                                  ?.copyWith(
+                                                                    color: RenderDesignTokens
+                                                                        .inkSecondary,
+                                                                    fontFeatures:
+                                                                        RenderDesignTokens
+                                                                            .tabularFigures,
+                                                                  ),
+                                                            ),
+                                                            if (item
+                                                                .note
+                                                                .isNotEmpty) ...[
+                                                              const SizedBox(
+                                                                height: 4,
+                                                              ),
+                                                              Text(
+                                                                'Ghi chú: ${item.note}',
+                                                                style: theme
+                                                                    .textTheme
+                                                                    .bodySmall
+                                                                    ?.copyWith(
+                                                                      color: RenderDesignTokens
+                                                                          .inkPrimary,
+                                                                    ),
+                                                              ),
+                                                            ],
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Text(
+                                                              'Thành tiền: ${formatVnd(item.subtotalVnd)}',
+                                                              style: theme
+                                                                  .textTheme
+                                                                  .titleSmall
+                                                                  ?.copyWith(
+                                                                    color: RenderDesignTokens
+                                                                        .deepGreenDark,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                    fontFeatures:
+                                                                        RenderDesignTokens
+                                                                            .tabularFigures,
+                                                                  ),
+                                                            ),
+                                                            if (stockIssue !=
+                                                                null) ...[
+                                                              const SizedBox(
+                                                                height: 6,
+                                                              ),
+                                                              Align(
+                                                                alignment: Alignment
+                                                                    .centerLeft,
+                                                                child:
+                                                                    _buildStockStatusBadge(
+                                                                      stockIssue,
+                                                                    ),
+                                                              ),
+                                                            ],
+                                                            if (canEditQty ||
+                                                                canRemove) ...[
+                                                              const SizedBox(
+                                                                height: 10,
+                                                              ),
+                                                              Wrap(
+                                                                spacing: 8,
+                                                                runSpacing: 8,
+                                                                children: [
+                                                                  if (canEditQty)
+                                                                    OutlinedButton.icon(
+                                                                      key: ValueKey(
+                                                                        'edit_stock_item_${item.id}',
+                                                                      ),
+                                                                      style: OutlinedButton.styleFrom(
+                                                                        backgroundColor:
+                                                                            RenderDesignTokens.cardSurface,
+                                                                        foregroundColor:
+                                                                            RenderDesignTokens.deepGreenDark,
+                                                                        side: const BorderSide(
+                                                                          color:
+                                                                              RenderDesignTokens.softGreenBorder,
+                                                                        ),
+                                                                      ),
+                                                                      onPressed:
+                                                                          submitting
+                                                                          ? null
+                                                                          : () => _editStockItemQuantity(
+                                                                              cart,
+                                                                              item,
+                                                                              submitting,
+                                                                            ),
+                                                                      icon: const Icon(
+                                                                        Icons
+                                                                            .edit_outlined,
+                                                                        size:
+                                                                            18,
+                                                                      ),
+                                                                      label: const Text(
+                                                                        'Chỉnh số lượng',
+                                                                      ),
+                                                                    ),
+                                                                  if (canRemove)
+                                                                    OutlinedButton.icon(
+                                                                      key: ValueKey(
+                                                                        'remove_blocked_item_${item.id}',
+                                                                      ),
+                                                                      style: OutlinedButton.styleFrom(
+                                                                        backgroundColor:
+                                                                            RenderDesignTokens.cardSurface,
+                                                                        foregroundColor:
+                                                                            RenderDesignTokens.errorForeground,
+                                                                        side: const BorderSide(
+                                                                          color:
+                                                                              RenderDesignTokens.errorBorder,
+                                                                        ),
+                                                                      ),
+                                                                      onPressed:
+                                                                          submitting
+                                                                          ? null
+                                                                          : () => _removeBlockedItem(
+                                                                              cart,
+                                                                              item,
+                                                                              submitting,
+                                                                            ),
+                                                                      icon: const Icon(
+                                                                        Icons
+                                                                            .delete_outline,
+                                                                        size:
+                                                                            18,
+                                                                      ),
+                                                                      label: const Text(
+                                                                        'Bỏ món khỏi giỏ',
+                                                                      ),
+                                                                    ),
+                                                                ],
+                                                              ),
+                                                            ],
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
                                                 ),
                                             ],
                                           );

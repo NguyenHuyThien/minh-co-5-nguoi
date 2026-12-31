@@ -64,6 +64,17 @@ class _CatalogProductDetailPageState extends State<CatalogProductDetailPage> {
         product: product,
         stallId: widget.stallId,
       );
+      final stock = product.stockQuantity;
+      if (stock != null) {
+        CartScope.maybeOfTransport(
+          context,
+          transport,
+        )?.syncProductStockIfSameMarket(
+          marketId: widget.market.id,
+          productId: product.id,
+          stockQuantity: product.inStock ? stock : 0,
+        );
+      }
     });
   }
 
@@ -133,6 +144,46 @@ class _CatalogProductDetailPageState extends State<CatalogProductDetailPage> {
     }
   }
 
+  void _increaseSelectedQuantity(CartController cart, Product product) {
+    final transport = widget.service.transport;
+    if (transport == null || !transport.hasAccess) return;
+    final stockLimit = cart.effectiveStockLimit(product.id, product: product);
+    if (stockLimit != null) {
+      final inCart = cart.market?.id == widget.market.id
+          ? cart.totalQuantityForProduct(product.id)
+          : 0;
+      final remaining = stockLimit - inCart;
+      if (remaining <= 0) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${product.unit}).',
+              ),
+            ),
+          );
+        return;
+      }
+      if (_quantity >= remaining) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Tổng số lượng vượt tồn kho hiện có ($stockLimit ${product.unit}). '
+                'Chỉ có thể thêm tối đa $remaining ${product.unit}.',
+              ),
+            ),
+          );
+        return;
+      }
+    }
+    if (_quantity < CartController.maxExactInteger) {
+      setState(() => _quantity++);
+    }
+  }
+
   void _changeCartLineQuantity(
     CartController cart,
     CartItem item,
@@ -169,20 +220,6 @@ class _CatalogProductDetailPageState extends State<CatalogProductDetailPage> {
         ..showSnackBar(
           const SnackBar(
             content: Text('Sản phẩm đã hết hàng, không thể tăng số lượng.'),
-          ),
-        );
-      return;
-    }
-    final stockLimit = product.stockQuantity;
-    if (stockLimit != null &&
-        cart.totalQuantityForProduct(product.id) >= stockLimit) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${product.unit}).',
-            ),
           ),
         );
       return;
@@ -635,7 +672,8 @@ class _CatalogProductDetailPageState extends State<CatalogProductDetailPage> {
                               onPressed:
                                   canAdd &&
                                       _quantity < CartController.maxExactInteger
-                                  ? () => setState(() => _quantity++)
+                                  ? () =>
+                                        _increaseSelectedQuantity(cart, product)
                                   : null,
                               icon: const Icon(Icons.add),
                             ),

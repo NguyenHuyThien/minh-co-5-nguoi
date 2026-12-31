@@ -14,6 +14,7 @@ import '../theme/app_theme.dart';
 import '../utils/currency_formatter.dart';
 import '../widgets/cart_item_delete_helper.dart';
 import '../widgets/cart_note_dialog.dart';
+import '../widgets/cart_quantity_dialog.dart';
 import '../widgets/catalog_access_boundary.dart';
 import '../widgets/catalog_product_image.dart';
 import '../widgets/customer_order_widgets.dart';
@@ -31,10 +32,25 @@ class CartPage extends StatefulWidget {
 class _CartPageState extends State<CartPage> {
   final _scroll = ScrollController();
   final Set<String> _selectedIds = <String>{};
+  bool _initialVerificationScheduled = false;
 
   bool get _isApiSession => widget.transport != null;
   bool get _hasAccess =>
       widget.transport == null || widget.transport!.hasAccess;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialVerificationScheduled || !_isApiSession) return;
+    final orderFlow = RenderOrderFlowScope.maybeOf(context, widget.transport);
+    final cart = CartScope.maybeOfTransport(context, widget.transport);
+    if (orderFlow == null || cart == null || cart.items.isEmpty) return;
+    _initialVerificationScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hasAccess) return;
+      unawaited(orderFlow.stallCheck.verifyCart(force: true));
+    });
+  }
 
   @override
   void dispose() {
@@ -48,20 +64,48 @@ class _CartPageState extends State<CartPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _changeQuantity(CartController cart, CartItem item, int quantity) {
+  void _changeQuantity(
+    CartController cart,
+    CartItem item,
+    int quantity, {
+    CartStockIssue? stockIssue,
+  }) {
     if (!_hasAccess) return;
-    if (_isApiSession && quantity > item.quantity) {
-      final stockLimit = item.product.stockQuantity;
-      if (stockLimit != null &&
-          cart.totalQuantityForProduct(item.product.id) >= stockLimit) {
-        _message(
-          'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${item.product.unit}).',
-        );
-        return;
-      }
+    if (_isApiSession &&
+        quantity > item.quantity &&
+        stockIssue?.kind == CartStockIssueKind.hiddenOrUnavailable) {
+      _message('Sản phẩm hiện đang tạm ẩn hoặc không còn bán.');
+      return;
     }
     try {
       cart.setQuantity(item.id, quantity);
+    } on CartException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Future<void> _editQuantity(
+    CartController cart,
+    CartItem item, {
+    CartStockIssue? stockIssue,
+  }) async {
+    if (!_hasAccess) return;
+    final bounds = cart.lineQuantityBounds(item.id);
+    if (bounds == null) return;
+    final nextQty = await showDialog<int>(
+      context: context,
+      builder: (_) => CartQuantityDialog(item: item, bounds: bounds),
+    );
+    if (!mounted || nextQty == null || !_hasAccess) return;
+    if (cart.itemById(item.id) == null) return;
+    if (_isApiSession &&
+        nextQty > item.quantity &&
+        stockIssue?.kind == CartStockIssueKind.hiddenOrUnavailable) {
+      _message('Sản phẩm hiện đang tạm ẩn hoặc không còn bán.');
+      return;
+    }
+    try {
+      cart.setQuantity(item.id, nextQty);
     } on CartException catch (error) {
       _message(error.message);
     }
@@ -366,6 +410,217 @@ class _CartPageState extends State<CartPage> {
     );
   }
 
+  Widget _buildCartStockBanner(
+    BuildContext context,
+    CartStallCheckResult result,
+    RenderOrderFlowScope orderFlow,
+  ) {
+    final theme = Theme.of(context);
+    final issues = result.blockingStockIssues;
+    final hasOutOrHidden =
+        result.outOfStockIssues.isNotEmpty ||
+        result.hiddenOrUnavailableIssues.isNotEmpty;
+    final titleColor = hasOutOrHidden
+        ? RenderDesignTokens.errorForeground
+        : RenderDesignTokens.warningForeground;
+    final bgColor = hasOutOrHidden
+        ? RenderDesignTokens.errorSurface
+        : RenderDesignTokens.warningSurface;
+    final borderColor = hasOutOrHidden
+        ? RenderDesignTokens.errorBorder
+        : RenderDesignTokens.warningBorder;
+    return Padding(
+      padding: const EdgeInsets.only(top: RenderDesignTokens.spaceMd),
+      child: RenderSurfaceCard(
+        key: const ValueKey('cart_stock_issues_banner'),
+        backgroundColor: bgColor,
+        borderColor: borderColor,
+        borderRadius: RenderDesignTokens.radiusBanner,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.inventory_2_outlined,
+                    size: 19,
+                    color: titleColor,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Tồn kho hoặc trạng thái sản phẩm trong giỏ đã thay đổi',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: titleColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Giỏ hàng vẫn được giữ nguyên. Vui lòng điều chỉnh số lượng phù hợp '
+              'hoặc bỏ món hết hàng / tạm ẩn trước khi tiếp tục đặt đơn.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: RenderDesignTokens.inkPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final issue in issues)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(
+                  switch (issue.kind) {
+                    CartStockIssueKind.insufficientStock =>
+                      '• ${issue.productName}: trong giỏ ${issue.requestedQuantity} ${issue.unit}, '
+                          'tồn kho hiện có ${issue.availableStock} ${issue.unit}.',
+                    CartStockIssueKind.outOfStock =>
+                      '• ${issue.productName}: hiện đã hết hàng (tồn kho: 0 ${issue.unit}).',
+                    CartStockIssueKind.hiddenOrUnavailable =>
+                      '• ${issue.productName}: sản phẩm đang tạm ẩn hoặc không còn bán.',
+                    CartStockIssueKind.unverified =>
+                      '• ${issue.productName}: chưa xác minh được tồn kho.',
+                  },
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: titleColor,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: RenderDesignTokens.tabularFigures,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('cart_retry_stock_check'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: RenderDesignTokens.cardSurface,
+                  foregroundColor: titleColor,
+                  side: BorderSide(color: borderColor),
+                ),
+                onPressed: () =>
+                    unawaited(orderFlow.stallCheck.verifyCart(force: true)),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Kiểm tra lại tồn kho'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCartCheckErrorBanner(
+    BuildContext context,
+    CartStallCheckResult result,
+    RenderOrderFlowScope orderFlow,
+  ) {
+    final theme = Theme.of(context);
+    final isStallError = result.isStallCheckError;
+    return Padding(
+      padding: const EdgeInsets.only(top: RenderDesignTokens.spaceMd),
+      child: RenderSurfaceCard(
+        key: const ValueKey('cart_stock_check_error'),
+        backgroundColor: RenderDesignTokens.warningSurface,
+        borderColor: RenderDesignTokens.warningBorder,
+        borderRadius: RenderDesignTokens.radiusBanner,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.wifi_off_outlined,
+                    size: 19,
+                    color: RenderDesignTokens.warningForeground,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isStallError
+                        ? (result.failure?.message ??
+                              'Chưa kiểm tra được trạng thái gian hàng.')
+                        : (result.failure?.message ??
+                              'Chưa xác minh được tồn kho sản phẩm trong giỏ.'),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: RenderDesignTokens.warningForeground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Giỏ hàng vẫn được giữ nguyên và tạm khóa gửi đơn cho tới khi xác minh xong. '
+              'Vui lòng thử kiểm tra lại.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: RenderDesignTokens.inkPrimary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('cart_retry_check_error'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: RenderDesignTokens.cardSurface,
+                  foregroundColor: RenderDesignTokens.warningForeground,
+                  side: const BorderSide(
+                    color: RenderDesignTokens.warningBorder,
+                  ),
+                ),
+                onPressed: () =>
+                    unawaited(orderFlow.stallCheck.verifyCart(force: true)),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Thử kiểm tra lại'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRenderStockBadge(CartStockIssue issue) {
+    final isError =
+        issue.kind == CartStockIssueKind.outOfStock ||
+        issue.kind == CartStockIssueKind.hiddenOrUnavailable;
+    final label = switch (issue.kind) {
+      CartStockIssueKind.insufficientStock =>
+        'Vượt tồn kho (còn ${issue.availableStock} ${issue.unit})',
+      CartStockIssueKind.outOfStock => 'Hết hàng (tồn kho: 0)',
+      CartStockIssueKind.hiddenOrUnavailable => 'Tạm ẩn / không còn bán',
+      CartStockIssueKind.unverified => 'Chưa xác minh tồn kho',
+    };
+    return RenderStatusPill(
+      key: ValueKey('cart_stock_status_badge_${issue.productId}'),
+      label: label,
+      icon: isError ? Icons.block_outlined : Icons.inventory_2_outlined,
+      backgroundColor: isError
+          ? RenderDesignTokens.errorSurface
+          : RenderDesignTokens.warningSurface,
+      borderColor: isError
+          ? RenderDesignTokens.errorBorder
+          : RenderDesignTokens.warningBorder,
+      foregroundColor: isError
+          ? RenderDesignTokens.errorForeground
+          : RenderDesignTokens.warningForeground,
+      compact: true,
+    );
+  }
+
   Widget _buildRenderStallBadge(CartStallIssue stallIssue) {
     final isLocked = stallIssue.kind == CartStallIssueKind.locked;
     final label = switch (stallIssue.kind) {
@@ -510,11 +765,15 @@ class _CartPageState extends State<CartPage> {
     required CartController? cart,
     required CartItem item,
     required CartStallIssue? stallIssue,
+    required CartStockIssue? stockIssue,
     required bool isSelected,
   }) {
     final theme = Theme.of(context);
     final isLocked = stallIssue?.kind == CartStallIssueKind.locked;
-    final hasIssue = stallIssue != null;
+    final isStockError =
+        stockIssue?.kind == CartStockIssueKind.outOfStock ||
+        stockIssue?.kind == CartStockIssueKind.hiddenOrUnavailable;
+    final hasIssue = stallIssue != null || stockIssue != null;
     final hasNote = item.note.isNotEmpty;
     final stallName = stallIssue?.stallName ?? item.product.stallName;
 
@@ -522,17 +781,17 @@ class _CartPageState extends State<CartPage> {
       padding: const EdgeInsets.only(bottom: 8),
       child: RenderSurfaceCard(
         key: ValueKey('cart_item_${item.id}'),
-        backgroundColor: isLocked
+        backgroundColor: isLocked || isStockError
             ? const Color(0xFFFFFBF9)
             : RenderDesignTokens.cardSurface,
-        borderColor: isLocked
+        borderColor: isLocked || isStockError
             ? RenderDesignTokens.errorBorder
             : (hasIssue
                   ? RenderDesignTokens.warningBorder
                   : (isSelected
                         ? RenderDesignTokens.deepGreen
                         : RenderDesignTokens.cardBorder)),
-        borderWidth: isLocked || isSelected ? 1.3 : 1,
+        borderWidth: isLocked || isStockError || isSelected ? 1.3 : 1,
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -607,6 +866,10 @@ class _CartPageState extends State<CartPage> {
                           fontFeatures: RenderDesignTokens.tabularFigures,
                         ),
                       ),
+                      if (stockIssue != null) ...[
+                        const SizedBox(height: 6),
+                        _buildRenderStockBadge(stockIssue),
+                      ],
                     ],
                   ),
                 ),
@@ -694,19 +957,71 @@ class _CartPageState extends State<CartPage> {
                                       cart,
                                       item,
                                       item.quantity - 1,
+                                      stockIssue: stockIssue,
                                     );
                                   }
                                 },
                           icon: const Icon(Icons.remove),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text(
-                            'Số lượng: ${item.quantity} ${item.product.unit}',
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: RenderDesignTokens.inkPrimary,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: RenderDesignTokens.tabularFigures,
+                        Tooltip(
+                          message: 'Nhập số lượng trực tiếp',
+                          child: Material(
+                            color: RenderDesignTokens.cardSurface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                RenderDesignTokens.radiusControl,
+                              ),
+                              side: const BorderSide(
+                                color: RenderDesignTokens.softGreenBorder,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: ValueKey('cart_quantity_${item.id}'),
+                              onTap: cart == null
+                                  ? null
+                                  : () => unawaited(
+                                      _editQuantity(
+                                        cart,
+                                        item,
+                                        stockIssue: stockIssue,
+                                      ),
+                                    ),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: RenderDesignTokens.minTouchTarget,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  child: Wrap(
+                                    spacing: 4,
+                                    runSpacing: 2,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        'Số lượng: ${item.quantity} ${item.product.unit}',
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                              color:
+                                                  RenderDesignTokens.inkPrimary,
+                                              fontWeight: FontWeight.w700,
+                                              fontFeatures: RenderDesignTokens
+                                                  .tabularFigures,
+                                            ),
+                                      ),
+                                      const Icon(
+                                        Icons.edit_outlined,
+                                        size: 16,
+                                        color: RenderDesignTokens.deepGreen,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -730,6 +1045,7 @@ class _CartPageState extends State<CartPage> {
                                   cart,
                                   item,
                                   item.quantity + 1,
+                                  stockIssue: stockIssue,
                                 ),
                           icon: const Icon(Icons.add),
                         ),
@@ -978,13 +1294,80 @@ class _CartPageState extends State<CartPage> {
                         ),
                       ),
                       if (orderFlow != null &&
+                          ordered.isNotEmpty &&
+                          (stallCheck == null || stallCheck.isChecking))
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: RenderDesignTokens.spaceMd,
+                          ),
+                          child: RenderSurfaceCard(
+                            key: const ValueKey('cart_verification_loading'),
+                            backgroundColor: RenderDesignTokens.softCreamTint,
+                            borderColor: RenderDesignTokens.cardBorder,
+                            borderRadius: RenderDesignTokens.radiusBanner,
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                if (stallCheck?.isChecking ?? false) ...[
+                                  const Icon(
+                                    Icons.sync_rounded,
+                                    size: 18,
+                                    color: RenderDesignTokens.deepGreen,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  const Expanded(
+                                    child: Text(
+                                      'Đang làm mới trạng thái gian hàng và tồn kho…',
+                                    ),
+                                  ),
+                                ] else ...[
+                                  const Icon(
+                                    Icons.info_outline,
+                                    size: 18,
+                                    color: RenderDesignTokens.inkSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Chưa xác minh tồn kho cho giỏ hàng hiện tại.',
+                                    ),
+                                  ),
+                                  TextButton(
+                                    key: const ValueKey(
+                                      'cart_retry_unverified_snapshot',
+                                    ),
+                                    onPressed: () => unawaited(
+                                      orderFlow.stallCheck.verifyCart(
+                                        force: true,
+                                      ),
+                                    ),
+                                    child: const Text('Kiểm tra'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (orderFlow != null &&
                           stallCheck != null &&
-                          stallCheck.isBlocked)
+                          stallCheck.hasStallIssues)
                         _buildCartStallBanner(
                           context,
                           stallCheck,
                           orderFlow,
                           renderUi: true,
+                        ),
+                      if (orderFlow != null &&
+                          stallCheck != null &&
+                          stallCheck.hasBlockingStockIssues)
+                        _buildCartStockBanner(context, stallCheck, orderFlow),
+                      if (orderFlow != null &&
+                          stallCheck != null &&
+                          (stallCheck.isError || stallCheck.hasUnverifiedStock))
+                        _buildCartCheckErrorBanner(
+                          context,
+                          stallCheck,
+                          orderFlow,
                         ),
                       if (ordered.isNotEmpty && cart != null)
                         _buildBulkSelectionBar(
@@ -1046,10 +1429,20 @@ class _CartPageState extends State<CartPage> {
                           ),
                           if (blockedInCart) ...[
                             const SizedBox(height: 10),
-                            const RenderInfoBanner(
+                            RenderInfoBanner(
                               icon: Icons.lock_outline,
                               message:
-                                  'Cần tự bỏ các món thuộc gian hàng bị khóa hoặc chưa xác minh trước khi tiếp tục xác nhận đặt đơn.',
+                                  (stallCheck != null &&
+                                      stallCheck.hasStallIssues)
+                                  ? 'Cần tự bỏ các món thuộc gian hàng bị khóa hoặc chưa xác minh trước khi tiếp tục xác nhận đặt đơn.'
+                                  : (stallCheck != null &&
+                                        stallCheck.hasBlockingStockIssues)
+                                  ? 'Cần điều chỉnh số lượng theo tồn kho hiện có hoặc bỏ món hết hàng / tạm ẩn trước khi tiếp tục xác nhận đặt đơn.'
+                                  : (stallCheck != null &&
+                                        (stallCheck.isError ||
+                                            stallCheck.hasUnverifiedStock))
+                                  ? 'Chưa xác minh được trạng thái giỏ hàng do lỗi kết nối. Vui lòng thử kiểm tra lại trước khi đặt đơn.'
+                                  : 'Đang kiểm tra trạng thái gian hàng và tồn kho…',
                               backgroundColor: RenderDesignTokens.errorSurface,
                               borderColor: RenderDesignTokens.errorBorder,
                               iconColor: RenderDesignTokens.errorForeground,
@@ -1142,6 +1535,9 @@ class _CartPageState extends State<CartPage> {
               final stallIssue = _isApiSession
                   ? stallCheck?.issueForStall(item.product.stallId)
                   : null;
+              final stockIssue = _isApiSession
+                  ? stallCheck?.stockIssueForProduct(item.product.id)
+                  : null;
               if (renderUi) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1195,6 +1591,7 @@ class _CartPageState extends State<CartPage> {
                       cart: cart,
                       item: item,
                       stallIssue: stallIssue,
+                      stockIssue: stockIssue,
                       isSelected: selectedIds.contains(item.id),
                     ),
                   ],
@@ -1292,9 +1689,6 @@ class _CartPageState extends State<CartPage> {
                             '${_isApiSession ? "Giá" : "Giá mẫu"}: ${formatVnd(item.product.priceVnd)} / ${item.product.unit}',
                           ),
                           Text(
-                            'Số lượng: ${item.quantity} ${item.product.unit}',
-                          ),
-                          Text(
                             'Ghi chú: ${item.note.isEmpty ? "Chưa có" : item.note}',
                           ),
                           Text(
@@ -1323,6 +1717,17 @@ class _CartPageState extends State<CartPage> {
                                         }
                                       },
                                 icon: const Icon(Icons.remove),
+                              ),
+                              OutlinedButton.icon(
+                                key: ValueKey('cart_quantity_${item.id}'),
+                                onPressed: cart == null
+                                    ? null
+                                    : () =>
+                                          unawaited(_editQuantity(cart, item)),
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                label: Text(
+                                  'Số lượng: ${item.quantity} ${item.product.unit}',
+                                ),
                               ),
                               IconButton(
                                 key: ValueKey('cart_increase_${item.id}'),
@@ -1380,7 +1785,10 @@ class _CartPageState extends State<CartPage> {
     final ordered = groups.values.expand((items) => items).toList();
     final validIds = {for (final item in ordered) item.id};
     final selectedIds = _selectedIds.where(validIds.contains).toSet();
-    final blockedInCart = stallCheck != null && stallCheck.isBlocked;
+    final blockedInCart =
+        orderFlow != null &&
+        ordered.isNotEmpty &&
+        (stallCheck == null || !stallCheck.canSubmitOrder);
 
     final listBody = _buildCartBody(
       context,

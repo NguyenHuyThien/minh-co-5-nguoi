@@ -9,6 +9,60 @@ class CartException implements Exception {
   final String message;
 }
 
+class CartStockExceededException extends CartException {
+  const CartStockExceededException(
+    super.message, {
+    required this.productId,
+    required this.stockLimit,
+    required this.currentTotalQuantity,
+    required this.otherLinesQuantity,
+    required this.maxAllowedForLine,
+    required this.unit,
+  });
+
+  final String productId;
+  final int stockLimit;
+  final int currentTotalQuantity;
+  final int otherLinesQuantity;
+  final int maxAllowedForLine;
+  final String unit;
+}
+
+/// Thông số giới hạn số lượng của một dòng hàng cụ thể khi chỉnh sửa trực tiếp.
+class CartLineQuantityBounds {
+  const CartLineQuantityBounds({
+    required this.currentLineQuantity,
+    required this.currentTotalQuantity,
+    required this.otherLinesQuantity,
+    required this.stockLimit,
+    required this.maxAllowedForLine,
+    required this.maxTechnicalQuantity,
+  });
+
+  final int currentLineQuantity;
+  final int currentTotalQuantity;
+  final int otherLinesQuantity;
+  final int? stockLimit;
+
+  /// Mức tối đa của dòng này để tổng theo productId <= stockLimit (null nếu Demo / không có giới hạn tồn).
+  /// Có thể <= 0 nếu tồn kho bằng 0 hoặc các dòng ghi chú khác đã dùng hết/vượt tồn kho.
+  final int? maxAllowedForLine;
+
+  /// Mức tối đa về mặt kỹ thuật (số nguyên chính xác và tạm tính không tràn maxExactInteger).
+  final int maxTechnicalQuantity;
+
+  bool get isCurrentlyOverStock =>
+      stockLimit != null && currentTotalQuantity > stockLimit!;
+
+  /// Mức tối đa dương có thể áp dụng cho dòng này để vừa thỏa tồn kho vừa thỏa giới hạn kỹ thuật.
+  int? get maxApplyQuantity {
+    final stockMax = maxAllowedForLine;
+    if (stockMax == null || stockMax <= 0) return null;
+    if (maxTechnicalQuantity <= 0) return null;
+    return stockMax < maxTechnicalQuantity ? stockMax : maxTechnicalQuantity;
+  }
+}
+
 // Phiếu hoàn tác chỉ dùng một lần và chỉ trong cùng phiên chọn chợ.
 class CartRemoval {
   CartRemoval._(this.item, this.index, this._generation, this._owner);
@@ -24,6 +78,7 @@ class CartController extends ChangeNotifier {
   // Không phải giới hạn mua hàng hoặc tồn kho.
   static const maxExactInteger = 9007199254740991;
   final List<CartItem> _items = [];
+  final Map<String, int> _verifiedStockByProductId = <String, int>{};
   Market? _market;
   int _nextId = 0;
   int _generation = 0;
@@ -56,9 +111,119 @@ class CartController extends ChangeNotifier {
       throw const CartException('Giỏ đã thay đổi, chưa thể xóa sau checkout.');
     }
     _items.clear();
+    _verifiedStockByProductId.clear();
     _generation++;
     _revision++;
     notifyListeners();
+  }
+
+  /// Đồng bộ tồn kho đã xác minh từ GET của cùng chợ/phiên giỏ.
+  /// Tuyệt đối không tăng [revision] để tránh làm mất khóa OrderSubmitGuard hoặc vòng lặp xác minh.
+  void syncVerifiedStock(
+    Map<String, int> stockByProductId, {
+    required String expectedMarketId,
+    required int expectedGeneration,
+    int? expectedRevision,
+  }) {
+    if (_disposed ||
+        _market?.id != expectedMarketId ||
+        _generation != expectedGeneration ||
+        (expectedRevision != null && _revision != expectedRevision)) {
+      return;
+    }
+    var changed = false;
+    for (final entry in stockByProductId.entries) {
+      final clamped = entry.value < 0 ? 0 : entry.value;
+      if (_verifiedStockByProductId[entry.key] != clamped) {
+        _verifiedStockByProductId[entry.key] = clamped;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// Cập nhật tồn kho tươi cho một sản phẩm vừa tải thành công từ API cùng chợ đang mua.
+  /// Không tăng [revision]; bỏ qua nếu khác chợ đang chọn.
+  void syncProductStockIfSameMarket({
+    required String marketId,
+    required String productId,
+    required int stockQuantity,
+  }) {
+    if (_disposed) return;
+    if (_market != null && _market!.id != marketId) return;
+    final clamped = stockQuantity < 0 ? 0 : stockQuantity;
+    if (_verifiedStockByProductId[productId] == clamped) return;
+    _verifiedStockByProductId[productId] = clamped;
+    notifyListeners();
+  }
+
+  /// Trả về giới hạn tồn kho hiệu lực của [productId] (null đối với Demo không có tồn kho).
+  /// Ưu tiên tồn kho mới xác minh từ máy chủ trong phiên giỏ hiện tại, sau đó tới [product.stockQuantity]
+  /// và ảnh chụp dòng hiện có trong giỏ.
+  int? effectiveStockLimit(String productId, {Product? product}) {
+    final verified = _verifiedStockByProductId[productId];
+    if (verified != null) return verified;
+    if (product?.stockQuantity != null) {
+      return product!.stockQuantity! < 0 ? 0 : product.stockQuantity!;
+    }
+    int? itemStock;
+    for (final item in _items) {
+      if (item.product.id != productId) continue;
+      final s = item.product.stockQuantity;
+      if (s == null) continue;
+      final normalized = s < 0 ? 0 : s;
+      if (itemStock == null || normalized < itemStock) {
+        itemStock = normalized;
+      }
+    }
+    return itemStock;
+  }
+
+  /// Số lượng tối đa còn có thể thêm mới cho [product] (null nếu Demo / không giới hạn tồn kho).
+  int? remainingAddableStock(Product product) {
+    final limit = effectiveStockLimit(product.id, product: product);
+    if (limit == null) return null;
+    final remaining = limit - totalQuantityForProduct(product.id);
+    return remaining > 0 ? remaining : 0;
+  }
+
+  /// Tính giới hạn nhập số lượng trực tiếp cho một dòng hàng [id].
+  CartLineQuantityBounds? lineQuantityBounds(String id) {
+    final target = itemById(id);
+    if (target == null) return null;
+    final currentTotal = totalQuantityForProduct(target.product.id);
+    final otherLines = currentTotal - target.quantity;
+    final limit = effectiveStockLimit(
+      target.product.id,
+      product: target.product,
+    );
+    final maxAllowedForLine = limit == null ? null : limit - otherLines;
+
+    final maxExact = BigInt.from(maxExactInteger);
+    var otherSubtotal = BigInt.zero;
+    for (final item in _items) {
+      if (item.id == id) continue;
+      otherSubtotal +=
+          BigInt.from(item.product.priceVnd) * BigInt.from(item.quantity);
+    }
+    final remainingVnd = maxExact - otherSubtotal;
+    final BigInt maxTechnicalBig;
+    if (remainingVnd < BigInt.zero) {
+      maxTechnicalBig = BigInt.zero;
+    } else if (target.product.priceVnd <= 0) {
+      maxTechnicalBig = maxExact;
+    } else {
+      final bySubtotal = remainingVnd ~/ BigInt.from(target.product.priceVnd);
+      maxTechnicalBig = bySubtotal < maxExact ? bySubtotal : maxExact;
+    }
+    return CartLineQuantityBounds(
+      currentLineQuantity: target.quantity,
+      currentTotalQuantity: currentTotal,
+      otherLinesQuantity: otherLines,
+      stockLimit: limit,
+      maxAllowedForLine: maxAllowedForLine,
+      maxTechnicalQuantity: maxTechnicalBig.toInt(),
+    );
   }
 
   CartItem? itemById(String id) {
@@ -96,10 +261,80 @@ class CartController extends ChangeNotifier {
       throw const CartException('Cần xác nhận đổi chợ và xóa giỏ cũ.');
     }
     _items.clear();
+    _verifiedStockByProductId.clear();
     _generation++;
     _market = market;
     _revision++;
     notifyListeners();
+  }
+
+  CartStockExceededException _buildStockExceededException({
+    required Product product,
+    required int stockLimit,
+    required int currentTotal,
+    required int otherLines,
+    required bool isAddOrRestore,
+  }) {
+    final maxForLine = stockLimit - otherLines;
+    final String message;
+    if (isAddOrRestore) {
+      final remaining = stockLimit - currentTotal;
+      if (remaining <= 0) {
+        message =
+            'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${product.unit}).';
+      } else {
+        message =
+            'Tổng số lượng vượt tồn kho hiện có ($stockLimit ${product.unit}). '
+            'Chỉ có thể thêm tối đa $remaining ${product.unit}.';
+      }
+    } else if (stockLimit <= 0) {
+      message =
+          'Sản phẩm hiện đã hết tồn kho (0 ${product.unit}). Bạn chỉ có thể giảm số lượng hoặc xóa dòng này.';
+    } else if (maxForLine <= 0) {
+      message =
+          'Tổng các dòng ghi chú khác đã đạt tồn kho hiện có ($stockLimit ${product.unit}). '
+          'Vui lòng giảm dòng khác hoặc xóa dòng này.';
+    } else if (currentTotal >= stockLimit) {
+      message =
+          'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${product.unit}). '
+          'Mức tối đa cho dòng này là $maxForLine ${product.unit}.';
+    } else {
+      message =
+          'Tổng số lượng vượt tồn kho hiện có ($stockLimit ${product.unit}). '
+          'Mức tối đa cho dòng này là $maxForLine ${product.unit}.';
+    }
+    return CartStockExceededException(
+      message,
+      productId: product.id,
+      stockLimit: stockLimit,
+      currentTotalQuantity: currentTotal,
+      otherLinesQuantity: otherLines,
+      maxAllowedForLine: maxForLine,
+      unit: product.unit,
+    );
+  }
+
+  void _checkStockForIncrease({
+    required Product product,
+    required int oldLineQuantity,
+    required int newLineQuantity,
+    required bool isAddOrRestore,
+  }) {
+    final stockLimit = effectiveStockLimit(product.id, product: product);
+    if (stockLimit == null) return;
+    final currentTotal = totalQuantityForProduct(product.id);
+    final otherLines = currentTotal - oldLineQuantity;
+    final newTotal = BigInt.from(otherLines) + BigInt.from(newLineQuantity);
+    if (newTotal <= BigInt.from(stockLimit)) return;
+    // Cho phép giảm dòng đang vượt tồn để người dùng tự xử lý giỏ đã vượt.
+    if (!isAddOrRestore && newLineQuantity < oldLineQuantity) return;
+    throw _buildStockExceededException(
+      product: product,
+      stockLimit: stockLimit,
+      currentTotal: currentTotal,
+      otherLines: otherLines,
+      isAddOrRestore: isAddOrRestore,
+    );
   }
 
   void _validate(List<CartItem> items) {
@@ -173,6 +408,12 @@ class CartController extends ChangeNotifier {
     )) {
       throw const CartException('Thông tin sản phẩm không nhất quán.');
     }
+    _checkStockForIncrease(
+      product: product,
+      oldLineQuantity: 0,
+      newLineQuantity: quantity,
+      isAddOrRestore: true,
+    );
     final normalizedNote = note.trim();
     final updated = List<CartItem>.of(_items);
     final index = updated.indexWhere(
@@ -203,7 +444,17 @@ class CartController extends ChangeNotifier {
     final updated = List<CartItem>.of(_items);
     final index = updated.indexWhere((item) => item.id == id);
     if (index < 0) return;
-    updated[index] = updated[index].copyWith(quantity: quantity);
+    final current = updated[index];
+    if (quantity <= 0) {
+      throw const CartException('Số lượng phải là số nguyên dương.');
+    }
+    _checkStockForIncrease(
+      product: current.product,
+      oldLineQuantity: current.quantity,
+      newLineQuantity: quantity,
+      isAddOrRestore: false,
+    );
+    updated[index] = current.copyWith(quantity: quantity);
     _replaceItems(updated);
   }
 
@@ -260,6 +511,12 @@ class CartController extends ChangeNotifier {
         _market?.id != removal.item.product.marketId) {
       return false;
     }
+    _checkStockForIncrease(
+      product: removal.item.product,
+      oldLineQuantity: 0,
+      newLineQuantity: removal.item.quantity,
+      isAddOrRestore: true,
+    );
     final updated = List<CartItem>.of(_items);
     var quantity = removal.item.quantity;
     // Nếu đã thêm lại sản phẩm cùng ghi chú, gộp và phục hồi ID dòng cũ.

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/cart_item.dart';
 import '../models/catalog_failure.dart';
+import '../models/product.dart';
 import '../models/stall.dart';
 import '../state/cart_controller.dart';
 import 'catalog_http_client.dart';
@@ -28,6 +29,73 @@ class CartStallIssue {
   final String? serverStatus;
 }
 
+/// Phân loại vấn đề tồn kho / khả dụng sản phẩm theo hợp đồng `GET /api/products/:id`
+/// (chỉ áp dụng cho sản phẩm thuộc sạp đã được duyệt theo C03).
+enum CartStockIssueKind {
+  insufficientStock,
+  outOfStock,
+  hiddenOrUnavailable,
+  unverified,
+}
+
+class CartProductCheckSnapshot {
+  const CartProductCheckSnapshot.available({
+    required this.productId,
+    required Product this.product,
+  }) : isHiddenOrUnavailable = false,
+       failure = null;
+
+  const CartProductCheckSnapshot.hiddenOrUnavailable({required this.productId})
+    : product = null,
+      isHiddenOrUnavailable = true,
+      failure = null;
+
+  const CartProductCheckSnapshot.unverified({
+    required this.productId,
+    required CatalogFailure this.failure,
+  }) : product = null,
+       isHiddenOrUnavailable = false;
+
+  final String productId;
+  final Product? product;
+  final bool isHiddenOrUnavailable;
+  final CatalogFailure? failure;
+
+  bool get isUnverified => failure != null;
+
+  int? get effectiveStock {
+    final p = product;
+    if (p == null) return null;
+    if (!p.inStock) return 0;
+    final stock = p.stockQuantity ?? 0;
+    return stock < 0 ? 0 : stock;
+  }
+}
+
+class CartStockIssue {
+  const CartStockIssue({
+    required this.productId,
+    required this.productName,
+    required this.stallName,
+    required this.unit,
+    required this.kind,
+    required this.requestedQuantity,
+    required this.affectedItems,
+    this.availableStock,
+    this.failure,
+  });
+
+  final String productId;
+  final String productName;
+  final String stallName;
+  final String unit;
+  final CartStockIssueKind kind;
+  final int requestedQuantity;
+  final List<CartItem> affectedItems;
+  final int? availableStock;
+  final CatalogFailure? failure;
+}
+
 enum CartStallCheckStatus { idle, checking, verified, blocked, error }
 
 class CartStallCheckResult {
@@ -37,8 +105,11 @@ class CartStallCheckResult {
     required this.cartRevision,
     required this.status,
     this.verifiedStallsById = const {},
+    this.verifiedProductsById = const {},
     this.issues = const [],
+    this.stockIssues = const [],
     this.failure,
+    this.isStockCheckError = false,
   });
 
   final String marketId;
@@ -46,14 +117,21 @@ class CartStallCheckResult {
   final int cartRevision;
   final CartStallCheckStatus status;
   final Map<String, Stall> verifiedStallsById;
+  final Map<String, CartProductCheckSnapshot> verifiedProductsById;
   final List<CartStallIssue> issues;
+  final List<CartStockIssue> stockIssues;
   final CatalogFailure? failure;
+
+  /// Đánh dấu lỗi mạng/máy chủ xảy ra ở bước kiểm tra tồn kho sản phẩm (sạp vẫn đã đọc được).
+  final bool isStockCheckError;
 
   bool get isChecking => status == CartStallCheckStatus.checking;
   bool get isVerified => status == CartStallCheckStatus.verified;
   bool get isBlocked => status == CartStallCheckStatus.blocked;
   bool get isError => status == CartStallCheckStatus.error;
-  bool get canSubmitOrder => isVerified && issues.isEmpty;
+  bool get isStallCheckError => isError && !isStockCheckError;
+  bool get canSubmitOrder =>
+      isVerified && issues.isEmpty && stockIssues.isEmpty;
 
   List<CartStallIssue> get lockedStalls =>
       issues.where((i) => i.kind == CartStallIssueKind.locked).toList();
@@ -64,13 +142,46 @@ class CartStallCheckResult {
   List<CartStallIssue> get missingStalls =>
       issues.where((i) => i.kind == CartStallIssueKind.missing).toList();
 
+  bool get hasStallIssues => issues.isNotEmpty;
   bool get hasLockedStalls => lockedStalls.isNotEmpty;
   bool get hasNonApprovedStalls => nonApprovedStalls.isNotEmpty;
   bool get hasMissingStalls => missingStalls.isNotEmpty;
 
+  List<CartStockIssue> get blockingStockIssues => stockIssues
+      .where((i) => i.kind != CartStockIssueKind.unverified)
+      .toList();
+
+  List<CartStockIssue> get unverifiedStockIssues => stockIssues
+      .where((i) => i.kind == CartStockIssueKind.unverified)
+      .toList();
+
+  List<CartStockIssue> get insufficientStockIssues => stockIssues
+      .where((i) => i.kind == CartStockIssueKind.insufficientStock)
+      .toList();
+
+  List<CartStockIssue> get outOfStockIssues => stockIssues
+      .where((i) => i.kind == CartStockIssueKind.outOfStock)
+      .toList();
+
+  List<CartStockIssue> get hiddenOrUnavailableIssues => stockIssues
+      .where((i) => i.kind == CartStockIssueKind.hiddenOrUnavailable)
+      .toList();
+
+  bool get hasBlockingStockIssues => blockingStockIssues.isNotEmpty;
+  bool get hasUnverifiedStock => unverifiedStockIssues.isNotEmpty;
+  bool get hasAnyBlockingOrError =>
+      isBlocked || isError || hasStallIssues || stockIssues.isNotEmpty;
+
   CartStallIssue? issueForStall(String stallId) {
     for (final issue in issues) {
       if (issue.stallId == stallId) return issue;
+    }
+    return null;
+  }
+
+  CartStockIssue? stockIssueForProduct(String productId) {
+    for (final issue in stockIssues) {
+      if (issue.productId == productId) return issue;
     }
     return null;
   }
@@ -84,19 +195,41 @@ class CartStallCheckResult {
     required List<CartItem> items,
     required Map<String, Stall> stallsById,
   }) {
-    final grouped = <String, List<CartItem>>{};
+    return CartStallCheckResult.evaluateFromSnapshots(
+      marketId: marketId,
+      cartGeneration: cartGeneration,
+      cartRevision: cartRevision,
+      items: items,
+      stallsById: stallsById,
+      productsById: const {},
+      checkProducts: false,
+    );
+  }
+
+  /// Đánh giá kết hợp C03 gian hàng và tồn kho sản phẩm (chỉ cho sản phẩm thuộc sạp `approved`).
+  factory CartStallCheckResult.evaluateFromSnapshots({
+    required String marketId,
+    required int cartGeneration,
+    required int cartRevision,
+    required List<CartItem> items,
+    required Map<String, Stall> stallsById,
+    required Map<String, CartProductCheckSnapshot> productsById,
+    bool checkProducts = true,
+  }) {
+    final groupedByStall = <String, List<CartItem>>{};
     for (final item in items) {
-      grouped.putIfAbsent(item.product.stallId, () => []).add(item);
+      groupedByStall.putIfAbsent(item.product.stallId, () => []).add(item);
     }
 
-    final issues = <CartStallIssue>[];
-    for (final entry in grouped.entries) {
+    final stallIssues = <CartStallIssue>[];
+    final approvedStallIds = <String>{};
+    for (final entry in groupedByStall.entries) {
       final stallId = entry.key;
       final lines = List<CartItem>.unmodifiable(entry.value);
       final fallbackName = lines.first.product.stallName;
       final stall = stallsById[stallId];
       if (stall == null) {
-        issues.add(
+        stallIssues.add(
           CartStallIssue(
             stallId: stallId,
             stallName: fallbackName,
@@ -107,9 +240,12 @@ class CartStallCheckResult {
         continue;
       }
       final status = stall.status;
-      if (status == 'approved') continue;
+      if (status == 'approved') {
+        approvedStallIds.add(stallId);
+        continue;
+      }
       if (status == 'locked') {
-        issues.add(
+        stallIssues.add(
           CartStallIssue(
             stallId: stallId,
             stallName: stall.name,
@@ -119,7 +255,7 @@ class CartStallCheckResult {
           ),
         );
       } else {
-        issues.add(
+        stallIssues.add(
           CartStallIssue(
             stallId: stallId,
             stallName: stall.name,
@@ -131,20 +267,135 @@ class CartStallCheckResult {
       }
     }
 
+    final stockIssues = <CartStockIssue>[];
+    if (checkProducts) {
+      final groupedByProduct = <String, List<CartItem>>{};
+      for (final item in items) {
+        if (!approvedStallIds.contains(item.product.stallId)) continue;
+        groupedByProduct.putIfAbsent(item.product.id, () => []).add(item);
+      }
+
+      for (final entry in groupedByProduct.entries) {
+        final productId = entry.key;
+        final lines = List<CartItem>.unmodifiable(entry.value);
+        final first = lines.first;
+        final requestedQty = lines.fold<int>(
+          0,
+          (sum, line) => sum + line.quantity,
+        );
+        final stallName =
+            stallsById[first.product.stallId]?.name ?? first.product.stallName;
+        final snapshot = productsById[productId];
+        if (snapshot == null || snapshot.isUnverified) {
+          stockIssues.add(
+            CartStockIssue(
+              productId: productId,
+              productName: first.product.name,
+              stallName: stallName,
+              unit: first.product.unit,
+              kind: CartStockIssueKind.unverified,
+              requestedQuantity: requestedQty,
+              affectedItems: lines,
+              failure:
+                  snapshot?.failure ??
+                  const CatalogFailure(
+                    CatalogFailureKind.unavailable,
+                    'Chưa xác minh được tồn kho sản phẩm. Vui lòng thử lại.',
+                  ),
+            ),
+          );
+          continue;
+        }
+        if (snapshot.isHiddenOrUnavailable) {
+          stockIssues.add(
+            CartStockIssue(
+              productId: productId,
+              productName: first.product.name,
+              stallName: stallName,
+              unit: first.product.unit,
+              kind: CartStockIssueKind.hiddenOrUnavailable,
+              requestedQuantity: requestedQty,
+              affectedItems: lines,
+            ),
+          );
+          continue;
+        }
+        final fresh = snapshot.product!;
+        final availableStock = snapshot.effectiveStock ?? 0;
+        if (!fresh.inStock || availableStock <= 0) {
+          stockIssues.add(
+            CartStockIssue(
+              productId: productId,
+              productName: fresh.name,
+              stallName: stallName,
+              unit: fresh.unit,
+              kind: CartStockIssueKind.outOfStock,
+              requestedQuantity: requestedQty,
+              availableStock: 0,
+              affectedItems: lines,
+            ),
+          );
+        } else if (requestedQty > availableStock) {
+          stockIssues.add(
+            CartStockIssue(
+              productId: productId,
+              productName: fresh.name,
+              stallName: stallName,
+              unit: fresh.unit,
+              kind: CartStockIssueKind.insufficientStock,
+              requestedQuantity: requestedQty,
+              availableStock: availableStock,
+              affectedItems: lines,
+            ),
+          );
+        }
+      }
+    }
+
+    final blockingStock = stockIssues
+        .where((i) => i.kind != CartStockIssueKind.unverified)
+        .toList();
+    final unverifiedStock = stockIssues
+        .where((i) => i.kind == CartStockIssueKind.unverified)
+        .toList();
+
+    final CartStallCheckStatus overallStatus;
+    CatalogFailure? failure;
+    var isStockError = false;
+    if (stallIssues.isEmpty && stockIssues.isEmpty) {
+      overallStatus = CartStallCheckStatus.verified;
+    } else if (stallIssues.isEmpty &&
+        blockingStock.isEmpty &&
+        unverifiedStock.isNotEmpty) {
+      overallStatus = CartStallCheckStatus.error;
+      failure = unverifiedStock.first.failure;
+      isStockError = true;
+    } else {
+      overallStatus = CartStallCheckStatus.blocked;
+      if (unverifiedStock.isNotEmpty) {
+        failure = unverifiedStock.first.failure;
+      }
+    }
+
     return CartStallCheckResult(
       marketId: marketId,
       cartGeneration: cartGeneration,
       cartRevision: cartRevision,
-      status: issues.isEmpty
-          ? CartStallCheckStatus.verified
-          : CartStallCheckStatus.blocked,
+      status: overallStatus,
       verifiedStallsById: Map<String, Stall>.unmodifiable(stallsById),
-      issues: List<CartStallIssue>.unmodifiable(issues),
+      verifiedProductsById: Map<String, CartProductCheckSnapshot>.unmodifiable(
+        productsById,
+      ),
+      issues: List<CartStallIssue>.unmodifiable(stallIssues),
+      stockIssues: List<CartStockIssue>.unmodifiable(stockIssues),
+      failure: failure,
+      isStockCheckError: isStockError,
     );
   }
 }
 
-/// Kiểm tra lại trạng thái hiện hành của các gian hàng trong giỏ qua `GET /api/stalls?marketId=...`.
+/// Kiểm tra lại trạng thái gian hàng (`GET /api/stalls?marketId=...`) và tồn kho
+/// các sản phẩm duy nhất thuộc sạp được phép (`GET /api/products/:id`).
 class CartStallCheckService {
   const CartStallCheckService(this._directory);
 
@@ -157,27 +408,96 @@ class CartStallCheckService {
     required List<CartItem> items,
   }) async {
     final stalls = await _directory.allStalls(marketId);
-    final byId = <String, Stall>{};
+    final stallsById = <String, Stall>{};
     for (final stall in stalls) {
-      if (byId.containsKey(stall.id)) {
+      if (stallsById.containsKey(stall.id)) {
         throw CatalogFailure.invalid;
       }
-      byId[stall.id] = stall;
+      stallsById[stall.id] = stall;
     }
-    return CartStallCheckResult.evaluateFromStalls(
+
+    // Chỉ kiểm tra sản phẩm duy nhất thuộc gian hàng được phép (`approved`) theo C03.
+    final uniqueApprovedProducts = <String, Stall>{};
+    for (final item in items) {
+      final stall = stallsById[item.product.stallId];
+      if (stall == null || stall.status != 'approved') continue;
+      uniqueApprovedProducts.putIfAbsent(item.product.id, () => stall);
+    }
+
+    final client = _directory.client;
+    final productsById = <String, CartProductCheckSnapshot>{};
+    for (final entry in uniqueApprovedProducts.entries) {
+      final productId = entry.key;
+      final verifiedStall = entry.value;
+      client.ensureAccess();
+      try {
+        final row = await client.object(
+          '${client.paths.products}/${catalogId(productId)}',
+        );
+        if (row['id'] != productId ||
+            row['market_id'] != marketId ||
+            row['stall_id'] != verifiedStall.id) {
+          throw CatalogFailure.scope;
+        }
+        if (row['area_id'] != null && row['area_id'] != verifiedStall.areaId) {
+          throw CatalogFailure.scope;
+        }
+        final fresh = Product.fromJson(row, verifiedStall: verifiedStall);
+        client.ensureAccess();
+        if (fresh.status != 'approved') {
+          productsById[productId] =
+              CartProductCheckSnapshot.hiddenOrUnavailable(
+                productId: productId,
+              );
+        } else {
+          productsById[productId] = CartProductCheckSnapshot.available(
+            productId: productId,
+            product: fresh,
+          );
+        }
+      } on CatalogFailure catch (failure) {
+        if (failure.kind == CatalogFailureKind.unauthorized ||
+            failure.kind == CatalogFailureKind.staleSession) {
+          rethrow;
+        }
+        if (failure.kind == CatalogFailureKind.notFound) {
+          productsById[productId] =
+              CartProductCheckSnapshot.hiddenOrUnavailable(
+                productId: productId,
+              );
+        } else {
+          productsById[productId] = CartProductCheckSnapshot.unverified(
+            productId: productId,
+            failure: failure,
+          );
+        }
+      } catch (_) {
+        productsById[productId] = CartProductCheckSnapshot.unverified(
+          productId: productId,
+          failure: const CatalogFailure(
+            CatalogFailureKind.unavailable,
+            'Chưa kiểm tra được tồn kho sản phẩm. Vui lòng thử lại.',
+          ),
+        );
+      }
+    }
+
+    return CartStallCheckResult.evaluateFromSnapshots(
       marketId: marketId,
       cartGeneration: cartGeneration,
       cartRevision: cartRevision,
       items: items,
-      stallsById: byId,
+      stallsById: stallsById,
+      productsById: productsById,
     );
   }
 }
 
-/// Bộ điều khiển trạng thái xác minh gian hàng gắn với đúng một phiên Render UI và giỏ hàng.
+/// Bộ điều khiển trạng thái xác minh gian hàng và tồn kho gắn với đúng một phiên Render UI và giỏ hàng.
 /// - Loại bỏ tuyệt đối phản hồi muộn nếu giỏ đã đổi revision/generation, đổi chợ, mất quyền hoặc có lượt kiểm mới.
-/// - Khi người dùng tự xóa hoặc hoàn tác dòng hàng trong cùng chợ, đối chiếu lại ngay trên ảnh chụp trạng thái đã xác minh.
-/// - Tuyệt đối không tự động xóa bất kỳ món nào khỏi giỏ.
+/// - Khi người dùng sửa số lượng, tự xóa hoặc hoàn tác dòng hàng trong cùng phiên chợ/generation,
+///   đối chiếu lại ngay trên ảnh chụp trạng thái đã xác minh.
+/// - Tuyệt đối không tự động xóa hoặc tự động sửa bất kỳ món nào khỏi giỏ.
 class CartStallCheckController extends ChangeNotifier {
   CartStallCheckController({
     required CatalogHttpClient transport,
@@ -194,6 +514,10 @@ class CartStallCheckController extends ChangeNotifier {
   final CartController _cart;
 
   CartStallCheckResult? _result;
+  String? _lastVerifiedMarketId;
+  int? _lastVerifiedGeneration;
+  Map<String, Stall> _lastVerifiedStallsById = const {};
+  Map<String, CartProductCheckSnapshot> _lastVerifiedProductsById = const {};
   int _requestToken = 0;
   bool _disposed = false;
 
@@ -211,6 +535,13 @@ class CartStallCheckController extends ChangeNotifier {
     return current;
   }
 
+  void _clearLastVerified() {
+    _lastVerifiedMarketId = null;
+    _lastVerifiedGeneration = null;
+    _lastVerifiedStallsById = const {};
+    _lastVerifiedProductsById = const {};
+  }
+
   void _emit() {
     if (!_disposed) notifyListeners();
   }
@@ -220,6 +551,14 @@ class CartStallCheckController extends ChangeNotifier {
     final current = _result;
     final market = _cart.market;
     final items = _cart.items;
+
+    if (market == null ||
+        (_lastVerifiedMarketId != null &&
+            (_lastVerifiedMarketId != market.id ||
+                _lastVerifiedGeneration != _cart.generation))) {
+      _clearLastVerified();
+    }
+
     if (market == null || items.isEmpty) {
       if (current != null) {
         _requestToken++;
@@ -228,40 +567,50 @@ class CartStallCheckController extends ChangeNotifier {
       }
       return;
     }
-    if (current == null) return;
-    if (current.marketId != market.id ||
-        current.cartGeneration != _cart.generation) {
-      _requestToken++;
-      _result = null;
-      _emit();
+
+    if (current != null &&
+        current.marketId == market.id &&
+        current.cartGeneration == _cart.generation &&
+        current.cartRevision == _cart.revision) {
       return;
     }
-    if (current.cartRevision == _cart.revision) return;
 
-    // Giỏ cùng chợ vừa thay đổi (ví dụ người dùng tự bỏ món hoặc Hoàn tác):
-    // vô hiệu mọi request đang bay của revision cũ.
+    // Giỏ vừa thay đổi (sửa số lượng, tự xóa hoặc Hoàn tác):
+    // vô hiệu mọi request đang bay của revision cũ để tránh áp kết quả cũ lên giỏ mới.
     _requestToken++;
-    if (current.verifiedStallsById.isNotEmpty) {
-      final allKnown = items.every(
-        (item) => current.verifiedStallsById.containsKey(item.product.stallId),
+    if (_lastVerifiedMarketId == market.id &&
+        _lastVerifiedGeneration == _cart.generation &&
+        _lastVerifiedStallsById.isNotEmpty) {
+      final allStallsKnown = items.every(
+        (item) => _lastVerifiedStallsById.containsKey(item.product.stallId),
       );
-      if (allKnown) {
-        _result = CartStallCheckResult.evaluateFromStalls(
+      final allApprovedProductsKnown = items.every((item) {
+        final stall = _lastVerifiedStallsById[item.product.stallId];
+        if (stall == null || stall.status != 'approved') return true;
+        return _lastVerifiedProductsById.containsKey(item.product.id);
+      });
+      if (allStallsKnown && allApprovedProductsKnown) {
+        _result = CartStallCheckResult.evaluateFromSnapshots(
           marketId: market.id,
           cartGeneration: _cart.generation,
           cartRevision: _cart.revision,
           items: items,
-          stallsById: current.verifiedStallsById,
+          stallsById: _lastVerifiedStallsById,
+          productsById: _lastVerifiedProductsById,
         );
         _emit();
         return;
       }
     }
-    _result = null;
-    _emit();
+
+    if (current != null) {
+      _result = null;
+      _emit();
+    }
   }
 
-  /// Chủ động kiểm tra tươi trạng thái tất cả gian hàng trong giỏ qua `GET /api/stalls?marketId=...`.
+  /// Chủ động kiểm tra tươi trạng thái gian hàng (`GET /api/stalls`) và tồn kho sản phẩm
+  /// thuộc sạp được phép (`GET /api/products/:id`).
   /// Trả về `null` nếu phản hồi bị hủy/muộn do giỏ thay đổi, phiên hết hạn hoặc có lượt mới hơn.
   Future<CartStallCheckResult?> verifyCart({bool force = false}) async {
     if (_disposed || !_transport.hasAccess) return null;
@@ -289,6 +638,7 @@ class CartStallCheckController extends ChangeNotifier {
       cartRevision: expectedRevision,
       status: CartStallCheckStatus.checking,
       verifiedStallsById: existing?.verifiedStallsById ?? const {},
+      verifiedProductsById: existing?.verifiedProductsById ?? const {},
     );
     _emit();
 
@@ -307,6 +657,27 @@ class CartStallCheckController extends ChangeNotifier {
       )) {
         return null;
       }
+      _lastVerifiedMarketId = expectedMarketId;
+      _lastVerifiedGeneration = expectedGeneration;
+      _lastVerifiedStallsById = checked.verifiedStallsById;
+      _lastVerifiedProductsById = checked.verifiedProductsById;
+
+      final verifiedStocks = <String, int>{};
+      for (final entry in checked.verifiedProductsById.entries) {
+        final stock = entry.value.effectiveStock;
+        if (stock != null) {
+          verifiedStocks[entry.key] = stock;
+        }
+      }
+      if (verifiedStocks.isNotEmpty) {
+        _cart.syncVerifiedStock(
+          verifiedStocks,
+          expectedMarketId: expectedMarketId,
+          expectedGeneration: expectedGeneration,
+          expectedRevision: expectedRevision,
+        );
+      }
+
       _result = checked;
       _emit();
       return checked;
@@ -321,16 +692,19 @@ class CartStallCheckController extends ChangeNotifier {
       }
       if (failure.kind == CatalogFailureKind.unauthorized ||
           failure.kind == CatalogFailureKind.staleSession) {
+        _clearLastVerified();
         _result = null;
         _emit();
         return null;
       }
+      _clearLastVerified();
       final errored = CartStallCheckResult(
         marketId: expectedMarketId,
         cartGeneration: expectedGeneration,
         cartRevision: expectedRevision,
         status: CartStallCheckStatus.error,
         failure: failure,
+        isStockCheckError: false,
       );
       _result = errored;
       _emit();
@@ -344,6 +718,7 @@ class CartStallCheckController extends ChangeNotifier {
       )) {
         return null;
       }
+      _clearLastVerified();
       final errored = CartStallCheckResult(
         marketId: expectedMarketId,
         cartGeneration: expectedGeneration,
@@ -353,6 +728,7 @@ class CartStallCheckController extends ChangeNotifier {
           CatalogFailureKind.unavailable,
           'Chưa kiểm tra được trạng thái gian hàng. Vui lòng thử lại.',
         ),
+        isStockCheckError: false,
       );
       _result = errored;
       _emit();
@@ -377,6 +753,7 @@ class CartStallCheckController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _requestToken++;
+    _clearLastVerified();
     _cart.removeListener(_onCartChanged);
     super.dispose();
   }

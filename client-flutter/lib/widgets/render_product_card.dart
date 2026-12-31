@@ -52,19 +52,9 @@ class RenderProductCard extends StatelessWidget {
       _showSnackBar(context, 'Sản phẩm đã hết hàng, không thể thêm vào giỏ.');
       return;
     }
-    final stockLimit = product.stockQuantity;
-    if (stockLimit != null) {
-      final inCartQty = cart.totalQuantityForProduct(product.id);
-      if (inCartQty >= stockLimit) {
-        _showSnackBar(
-          context,
-          'Số lượng trong giỏ đã đạt tồn kho hiện có ($stockLimit ${product.unit}).',
-        );
-        return;
-      }
-    }
     try {
-      // Nút + luôn cộng 1 đơn vị vào dòng không ghi chú, giữ nguyên các dòng có ghi chú.
+      // Nút + luôn cộng 1 đơn vị vào dòng không ghi chú, kiểm tồn chung trong CartController
+      // và giữ nguyên các dòng có ghi chú.
       cart.add(market: market, product: product, quantity: 1);
       FocusScope.of(context).unfocus();
       if (showFeedback) {
