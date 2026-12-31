@@ -4,7 +4,48 @@
 
 **Thành viên phụ trách:** Trịnh Thanh Toàn – MSSV **221A010953**.
 
-Flutter Client phục vụ khách hàng chọn chợ, mua hàng và theo dõi đơn đi chợ hộ. Phiên bản hiện tại triển khai giao diện tài khoản và luồng chọn chợ → khu vực → gian hàng → sản phẩm → chi tiết và giỏ hàng bằng dữ liệu mẫu. Xem [README chung của nhóm](../README.md) để biết phân công toàn hệ thống.
+Flutter Client phục vụ khách hàng chọn chợ, mua hàng và theo dõi đơn đi chợ hộ. Xem [README chung của nhóm](../README.md) để biết phân công toàn hệ thống.
+
+## Bắt đầu nhanh trên máy mới (Chạy bản Render UI mới nhất)
+
+> **Lưu ý khi pull từ GitHub:** Lệnh `flutter run` mặc định chạy điểm vào [lib/main.dart](lib/main.dart) (**bản Demo offline**, dữ liệu mẫu, 0 HTTP). Để chạy **bản Render UI kết nối API**, cần chọn đúng nhánh **`flutter-client-toan`** và dùng điểm vào [lib/main_render_ui.dart](lib/main_render_ui.dart) kèm [tool/render_ui.gradle](tool/render_ui.gradle). Lưu ý phân biệt mốc lịch sử trên remote `origin/flutter-client-toan` (`9dfb393`) với trạng thái nhánh cục bộ hiện hành đã bổ sung VietQR (`b34a55a`), C03 khóa sạp & hoàn tiền thủ công (`46b6a68`, `2f052dc`) và nhập trực tiếp số lượng/kiểm tồn kho (`9fd3436`, chưa push).
+
+### 1. Chọn đúng nhánh và vào thư mục Flutter
+
+```powershell
+git fetch origin
+git checkout flutter-client-toan
+git pull --ff-only origin flutter-client-toan
+cd client-flutter
+```
+
+### 2. Phân biệt nhanh bản Demo và bản Render UI
+
+| Cách chạy | Điểm vào | Gói Android (`applicationId`) | Đặc điểm chính |
+|---|---|---|---|
+| `flutter run` | [lib/main.dart](lib/main.dart) | `com.minhco5nguoi.dichoho` | **Demo offline** (dữ liệu mẫu, `0 HTTP`, không đăng nhập thật). |
+| Build/cài với [tool/render_ui.gradle](tool/render_ui.gradle) | [lib/main_render_ui.dart](lib/main_render_ui.dart) | `com.minhco5nguoi.dichoho.renderui` | **Render UI API mới nhất**: 4 tab (*Trang chủ, Danh mục, Đơn hàng, Cá nhân*), có quyền vị trí `ACCESS_COARSE_LOCATION` + `ACCESS_FINE_LOCATION` (không có quyền nền), **khóa gửi đơn mặc định (`RENDER_UI_ALLOW_ORDER_CREATION=false`)**, cài song song **không ghi đè bản Demo**. |
+
+> Không dùng riêng `flutter run -t lib/main_render_ui.dart` khi muốn nghiệm thu đầy đủ: lệnh này bỏ qua [tool/render_ui.gradle](tool/render_ui.gradle) và [tool/render_ui_manifest.xml](tool/render_ui_manifest.xml) nên sẽ cài đè lên gói Demo `com.minhco5nguoi.dichoho` và **thiếu quyền vị trí** cho nút **Tìm chợ gần tôi**.
+
+### 3. Thiết lập SDK, dependency và Gradle wrapper trên máy clone sạch
+
+- Môi trường cần có: Flutter SDK tương thích Dart `^3.10.7` (đã phát triển với Flutter `3.38.6`), Android SDK, JDK 17 và Android Emulator hoặc thiết bị Android bật USB debugging (kiểm tra bằng `flutter doctor -v`).
+- **Lưu ý tệp không track trong Git ([android/.gitignore](android/.gitignore)):** Khi clone mới sẽ **chưa có** `android/local.properties`, `android/gradlew`, `android/gradlew.bat` và `android/gradle/wrapper/gradle-wrapper.jar` (repo chỉ track [android/gradle/wrapper/gradle-wrapper.properties](android/gradle/wrapper/gradle-wrapper.properties) ghim Gradle `8.14`).
+- Tại `client-flutter/`, tải dependency và khởi tạo cấu hình Android (`android/local.properties`):
+
+```powershell
+flutter pub get
+flutter build apk --config-only
+```
+
+- Nếu máy clone sạch chưa có `android\gradlew.bat` và `android\gradle\wrapper\gradle-wrapper.jar`, tạo lại wrapper đúng Gradle `8.14` trước khi chạy bước build Render UI:
+  - **Cách 1 (có sẵn Gradle CLI trên máy):** `cd android; gradle wrapper --gradle-version 8.14; cd ..`
+  - **Cách 2 (Android Studio):** Mở thư mục `client-flutter/android` một lần trong Android Studio và chờ Gradle Sync hoàn tất (tự tạo `local.properties` và wrapper).
+
+### 4. Build và cài đúng gói Render UI (giữ nguyên Demo & giữ phiên/dữ liệu)
+
+Thực hiện theo khối lệnh đầy đủ duy nhất tại mục [Build và cài bản Render UI từ máy sạch hoặc máy đã có cache](#build-và-cài-bản-render-ui-từ-máy-sạch-hoặc-máy-đã-có-cache). Khối lệnh này tự kiểm tra và dừng ngay nếu sai tên gói `.renderui`, thiếu quyền `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` hoặc có quyền vị trí nền, đồng thời mặc định khóa gửi đơn (`RENDER_UI_ALLOW_ORDER_CREATION=false`) và dùng `adb install -r` để giữ phiên/dữ liệu mà không ghi đè gói Demo `com.minhco5nguoi.dichoho`.
 
 ## Công nghệ và môi trường
 
@@ -20,7 +61,7 @@ Flutter Client phục vụ khách hàng chọn chợ, mua hàng và theo dõi đ
 
 Cấu hình dependency nằm trong [pubspec.yaml](pubspec.yaml); applicationId nằm trong [android/app/build.gradle.kts](android/app/build.gradle.kts).
 
-Project dùng Flutter SDK, `cupertino_icons`, `flutter_test`, `flutter_lints` và **`image_picker: 1.2.3`** đã được duyệt để chọn ảnh Android. Có thêm `http: ^1.6.0` trực tiếp và `shared_preferences: ^2.5.5` cho nền tảng xác thực 15.1 với HTTP giả trong test. Điểm vào Render UI dùng phiên RAM. Package nền tảng/dependency gián tiếp được ghi trong pubspec.lock.
+Project dùng Flutter SDK, `cupertino_icons`, `flutter_test`, `flutter_lints`, **`image_picker: 1.2.3`** (chọn ảnh Android), **`geolocator: 14.1.2`** (gợi ý chợ gần nhất trên bản Render UI) và **`qr: 3.0.3`** (thư viện thuần Dart vẽ mã VietQR cục bộ từ payload backend cho đơn chuyển khoản ngân hàng). Có thêm `http: ^1.6.0` và `shared_preferences: ^2.5.5` cho xác thực và lưu phiên cục bộ. Điểm vào Render UI ([lib/main_render_ui.dart](lib/main_render_ui.dart)) lưu token phiên qua `SharedPreferencesTokenStore` (giữ phiên khi cập nhật `adb install -r`); bản Demo mặc định ([lib/main.dart](lib/main.dart)) không khởi tạo phiên hay HTTP. Package nền tảng/dependency gián tiếp được ghi trong [pubspec.lock](pubspec.lock).
 
 ## Trạng thái chức năng của bản demo mặc định
 
@@ -35,15 +76,15 @@ Project dùng Flutter SDK, `cupertino_icons`, `flutter_test`, `flutter_lints` v�
 | Loading, dữ liệu, rỗng, lỗi và thử lại | Đã triển khai cho chợ, khu vực, gian hàng và sản phẩm mẫu | Chuyển kịch bản bằng bộ chọn trên từng màn hình demo |
 | Nền tảng xác thực và lưu token | Có code và luồng kiểm thử HTTP giả | Service/model/session, SharedPreferences; có điểm inject factory, chưa bật trong main mặc định |
 | Danh mục HTTP 15.2 | Có service/model/giao diện và khung phiên inject bằng factory | Render UI đọc danh mục thật trong phiên khách hàng, demo dùng danh mục mẫu |
-| Xác thực Backend thật | Chưa tích hợp/kiểm chứng | Chờ base URL và hợp đồng xác thực của nhóm |
+| Xác thực Backend thật | Bản Demo không gọi API; Render UI đã nối `/api/auth/login` và `/api/auth/me` | Bản Render UI ([lib/main_render_ui.dart](lib/main_render_ui.dart)) lưu token phiên cục bộ qua `SharedPreferencesTokenStore` và xác minh lại qua `/me`; bản Demo mặc định vẫn 0 HTTP |
 | Gợi ý chợ gần nhất | Có trong bản Render UI | Dùng vị trí gần đúng khi bấm; vẫn chọn thủ công nếu thiếu quyền, vị trí hoặc tọa độ chợ |
 | Khu vực và gian hàng | Đã triển khai demo bằng Mock Data | Xem khu vực theo chợ, gian hàng theo khu vực; lọc đúng ID chợ và khu vực, chưa gọi API thật |
 | Tìm kiếm và chi tiết sản phẩm | Đã triển khai demo bằng Mock Data | Danh sách theo gian hàng; tìm tên trong gian hàng hoặc toàn chợ; chi tiết, giá và tồn hàng đều là mẫu |
-| Giỏ hàng nhiều gian hàng trong cùng chợ | Đã triển khai demo bằng Mock Data | Thêm/gộp dòng, số lượng nguyên, ghi chú riêng, nhóm gian hàng, xác nhận xóa và hoàn tác; chỉ giữ trong bộ nhớ |
+| Giỏ hàng nhiều gian hàng trong cùng chợ | Đã triển khai demo bằng Mock Data | Thêm/gộp dòng, tăng/giảm và nhập trực tiếp số lượng nguyên dương (không đặt tồn kho giả), ghi chú riêng, nhóm gian hàng, xác nhận xóa và hoàn tác; chỉ giữ trong bộ nhớ |
 | Checkout, chọn khung giờ và xem phí | Đã triển khai demo bằng Mock Data | Phí mẫu 15.000 đồng; xem lại trước tạo đơn local |
 | Tạo đơn local | Đã triển khai demo trong bộ nhớ | Thành công xóa giỏ nhưng giữ chợ; lưu snapshot, chống tạo trùng |
-| Tạo đơn thật | Chưa triển khai | API vẫn là đề xuất, chưa kết nối Backend |
-| Theo dõi đơn hàng | Render UI đọc đơn của khách, demo dùng đơn mẫu | Danh sách phân trang, chi tiết và lịch sử trạng thái. Kiểm thử Render UI bằng HTTP giả. Nút mô phỏng chỉ có trong demo. |
+| Tạo đơn thật | Bản Demo chỉ tạo đơn local; Render UI đã có `POST /api/orders` (khóa gửi mặc định) | Render UI ([lib/main_render_ui.dart](lib/main_render_ui.dart)) hỗ trợ tiền mặt/VietQR, kiểm sạp & tồn kho trước gửi nhưng mặc định `RENDER_UI_ALLOW_ORDER_CREATION=false`; 5 nháp checkout 15.3 vẫn tạm gác |
+| Theo dõi đơn hàng | Render UI đọc đơn của khách (gồm C03 món bị loại/hoàn tiền thủ công & VietQR), demo dùng đơn mẫu | Danh sách phân trang, chi tiết và lịch sử trạng thái; nút mô phỏng chỉ có trong demo; kiểm chứng đợt mới bằng HTTP giả & E2E Express/PGlite cục bộ |
 | Khiếu nại kèm ảnh | Đã triển khai demo trong bộ nhớ | Chọn ảnh thật, form, xem lại; chưa upload/gửi BQL hoặc xử lý thật |
 
 ### NavigationBar demo theo Lab F6
@@ -61,7 +102,7 @@ Tại màn đăng nhập, bấm **“Trải nghiệm demo đầy đủ”** đ�
 ### Phạm vi demo
 
 - **Chưa kết nối Backend và chưa xác thực người dùng thật.** Gửi form hợp lệ không tạo tài khoản hoặc phiên đăng nhập.
-- Demo chỉ kiểm tra dữ liệu nhập. Render UI dùng kho phiên RAM riêng và mở lại bằng form trống khi tiến trình kết thúc.
+- Bản Demo ([lib/main.dart](lib/main.dart)) chỉ kiểm tra dữ liệu nhập cục bộ, không tạo phiên hay gọi HTTP. Bản Render UI ([lib/main_render_ui.dart](lib/main_render_ui.dart)) lưu token phiên cục bộ qua `SharedPreferencesTokenStore` (giữ phiên qua khởi động lại / `adb install -r` và xác minh lại qua `GET /api/auth/me`, chỉ xóa khi đăng xuất hoặc gặp `401`).
 - Nút **“Demo chọn chợ · Dữ liệu mẫu”** là lối trải nghiệm giao diện được ghi rõ trên màn hình đăng nhập; không cấp quyền đặt hàng.
 - Tên và địa chỉ chợ trong [MockMarketService](lib/services/mock_market_service.dart) đều là dữ liệu minh họa trong bộ nhớ, không phải danh sách chợ lấy từ API.
 - Không hiển thị khoảng cách, tọa độ hoặc vị trí giả như dữ liệu thật.
@@ -82,6 +123,7 @@ Tại màn đăng nhập, bấm **“Trải nghiệm demo đầy đủ”** đ�
 - [CartItem](lib/models/cart_item.dart) lưu ID dòng riêng, Product, số lượng nguyên và ghi chú. Product dùng chung không bị sửa để lưu ghi chú.
 - [CartController](lib/state/cart_controller.dart) tách nghiệp vụ khỏi Widget; root ứng dụng sở hữu một controller, chia sẻ qua [CartScope](lib/state/cart_scope.dart) dùng `InheritedNotifier` của Flutter SDK. Không tạo giỏ riêng ở từng màn hình và không dùng thư viện quản lý trạng thái ngoài.
 - Giỏ nhóm dòng theo gian hàng, hiển thị giá mẫu và tổng tiền hàng **tạm tính, chưa gồm phí dịch vụ**. Chưa có thanh toán hoặc tạo đơn thật; checkout có thể tạo đơn local.
+- Trong giỏ mẫu (Demo), khách có thể tăng/giảm bằng `+/−` hoặc chạm vào số lượng để mở [CartQuantityDialog](lib/widgets/cart_quantity_dialog.dart) nhập trực tiếp số nguyên dương (`> 0`, lỗi inline cho rỗng/`0`/âm/lẻ/ký tự rác/quá giới hạn kỹ thuật `BigInt`, **Hủy** giữ số cũ, **Xóa** tách riêng, giữ ghi chú và tự cập nhật tổng). Bản Demo giữ không có tồn kho giả (`stockQuantity == null`); quy tắc kiểm tồn kho qua API áp dụng ở bản Render UI bên dưới.
 - Nút giỏ trên thanh tiêu đề hiển thị số dòng, không phải tổng số đơn vị sản phẩm.
 
 ### Checkout mẫu
@@ -327,7 +369,7 @@ client-flutter/
 - [models/product.dart](lib/models/product.dart): sản phẩm gắn ID chợ/gian hàng, tên, giá mẫu, đơn vị, mô tả và còn hàng.
 - [screens/](lib/screens/): giao diện tài khoản, chọn chợ, khu vực/gian hàng, danh sách/tìm kiếm/chi tiết sản phẩm và giỏ mẫu.
 - [state/cart_controller.dart](lib/state/cart_controller.dart): quy tắc giỏ dùng chung; [state/cart_scope.dart](lib/state/cart_scope.dart) chia sẻ controller qua Flutter SDK.
-- [widgets/cart_button.dart](lib/widgets/cart_button.dart) và [widgets/cart_note_dialog.dart](lib/widgets/cart_note_dialog.dart): mở giỏ và chỉnh sửa ghi chú từng dòng.
+- [widgets/cart_button.dart](lib/widgets/cart_button.dart), [widgets/cart_note_dialog.dart](lib/widgets/cart_note_dialog.dart) và [widgets/cart_quantity_dialog.dart](lib/widgets/cart_quantity_dialog.dart): mở giỏ, chỉnh sửa ghi chú và hộp thoại nhập trực tiếp số lượng từng dòng.
 - [services/mock_market_service.dart](lib/services/mock_market_service.dart): cung cấp dữ liệu mẫu, độ trễ và lỗi mô phỏng, tách khỏi Widget.
 - [services/mock_market_directory_service.dart](lib/services/mock_market_directory_service.dart): dữ liệu khu vực/gian hàng theo ID chợ và khu vực, có mô phỏng rỗng và lỗi.
 - [services/mock_product_service.dart](lib/services/mock_product_service.dart): sản phẩm mẫu theo chợ/gian hàng và kịch bản loading/rỗng/lỗi.
@@ -344,13 +386,20 @@ client-flutter/
 | [Kiểm tra tự động](lib/main_render.dart) | `.rendercheck` | [Script kiểm tra](tool/render_check.gradle). Một lần đăng nhập thủ công khởi chạy đối chiếu tự động rồi xóa phiên. |
 | [Giao diện Render](lib/main_render_ui.dart) | `.renderui` | Người dùng tự nhập, chọn chợ và duyệt từng màn. APK dùng thư mục build riêng. |
 
-### Đăng nhập và duyệt danh mục Render
+### Đăng nhập và sử dụng bản Render UI
 
-1. Mở **Render UI**. Ứng dụng gửi `GET /health` đến địa chỉ HTTPS trong [README nhóm](../README.md). Khi thấy HTTP 200 và máy chủ sẵn sàng, tự nhập email, mật khẩu rồi bấm **Đăng nhập Render** một lần. Nếu kiểm tra kết nối thất bại, nút **Kiểm tra lại kết nối** chỉ gửi lại GET sức khỏe.
-2. Ứng dụng gửi một `POST /api/auth/login` cho lần bấm rồi xác minh `GET /api/auth/me`. Hai phản hồi phải khớp mã và email, cùng vai trò `customer` và trạng thái `active`. Phiên chỉ nằm trong RAM. Chọn **Chọn chợ** rồi vào **Xem khu vực và gian hàng** để đi từ khu đến gian hàng, sản phẩm và chi tiết.
-3. Tìm theo tên trong gian hàng hoặc cả chợ, nhấn **Tìm kiếm**, dùng **Tải thêm** nếu còn trang và kéo xuống để làm mới. Back trở về màn trước. Để kết thúc phiên, về trang tài khoản và bấm **Đăng xuất local**. Mở lại ứng dụng sau khi tiến trình kết thúc sẽ hiện form trống.
+1. Mở biểu tượng **Đi Chợ Hộ · Render UI** (`com.minhco5nguoi.dichoho.renderui`). Ứng dụng gửi `GET /health` đến địa chỉ HTTPS trong [README nhóm](../README.md). Khi máy chủ sẵn sàng, nhập email, mật khẩu tài khoản khách hàng rồi bấm **Đăng nhập**. Nếu kiểm tra kết nối thất bại, bấm **Kiểm tra lại kết nối**.
+2. Ứng dụng gửi `POST /api/auth/login` và xác minh `GET /api/auth/me` (khớp ID, email, vai trò `customer`, trạng thái `active`), lưu token phiên cục bộ qua `SharedPreferencesTokenStore` để giữ phiên khi cập nhật ứng dụng bằng `adb install -r`. Sau khi vào phiên, giao diện hiển thị 4 tab **Trang chủ / Danh mục / Đơn hàng / Cá nhân** cùng nút **Giỏ hàng** trên AppBar.
+3. Chọn hoặc đổi chợ trên **Trang chủ** / **Danh mục** để xem danh sách sản phẩm phân trang (**Tải thêm**), tìm theo tên, duyệt **Khu vực → Gian hàng → Sản phẩm → Chi tiết sản phẩm**, thêm vào giỏ (hỗ trợ cả `+/−` lẫn nhập trực tiếp số lượng kèm chốt tồn kho chung, ghi chú, xác nhận xóa, **Hoàn tác**, giữ xác nhận khi đổi chợ có giỏ) và mở màn **Xác nhận đặt đơn** (tự làm mới trạng thái gian hàng và tồn kho trước khi gửi; mặc định khóa nút gửi với `RENDER_UI_ALLOW_ORDER_CREATION=false`).
+4. Tab **Đơn hàng** hiển thị 4 nhóm lọc (*Tất cả / Chờ giao / Thành công / Đã hủy*), kéo để làm mới, phân trang và mở **Chi tiết đơn** (thời gian/khung giờ theo giờ Việt Nam UTC+7, người nhận, tổng tiền máy chủ, lịch sử trạng thái và thẻ khiếu nại theo điều kiện đơn). Tab **Cá nhân** hiển thị thông tin tài khoản, tùy chọn phiên cục bộ, **Kiểm tra lại phiên** và **Đăng xuất** (có hộp thoại xác nhận).
 
-Từ trang tài khoản, chọn **Đơn hàng của tôi** để xem đơn của khách đang đăng nhập, kể cả khi chưa chọn chợ. Chạm vào một đơn để xem từng món và tên sạp, ghi chú, địa chỉ, tiền và lịch sử trạng thái. Quay lại để tiếp tục duyệt danh sách. Kéo xuống để cập nhật hoặc bấm **Tải thêm đơn hàng** khi còn trang.
+#### Nhập trực tiếp số lượng và kiểm tra tồn kho (Demo vs Render/API)
+
+- **Bản Demo (`lib/main.dart`, 0 HTTP):** hỗ trợ `+/−` và chạm vào số lượng trong giỏ để mở [CartQuantityDialog](lib/widgets/cart_quantity_dialog.dart) nhập trực tiếp số nguyên dương (`> 0`). Báo lỗi inline khi rỗng/`0`/âm/lẻ/ký tự không hợp lệ hoặc vượt giới hạn kỹ thuật `BigInt` (`2^53−1`); **Hủy** giữ số cũ, **Xóa** tách riêng, giữ nguyên ghi chú và tự tính lại tổng. Bản Demo giữ **không có tồn kho giả** (`stockQuantity == null`) và giữ nguyên các chặn số hiện có.
+- **Bản Render UI / API (`lib/main_render_ui.dart`):**
+  - *Chốt tồn kho dùng chung phía Client:* [CartController](lib/state/cart_controller.dart) kiểm tra tồn kho thống nhất cho `add`, `setQuantity`, `restore` (Hoàn tác), hộp thoại nhập trực tiếp ([CartQuantityDialog](lib/widgets/cart_quantity_dialog.dart)), nút `+/−` trong [CartPage](lib/screens/cart_page.dart), Chi tiết sản phẩm ([CatalogProductDetailPage](lib/screens/catalog_product_detail_page.dart)) và thẻ ngoài giỏ ([RenderProductCard](lib/widgets/render_product_card.dart)). Hệ thống cộng dồn theo `productId` qua **mọi dòng khác ghi chú** (`tổng mới = tổng hiện tại − số cũ của dòng + số mới`), giữ ghi chú và tự tính lại tổng; chặn vượt tồn kho nhưng **cho phép giảm** dòng đang vượt để khách tự xử lý giỏ đã vượt, đồng thời cung cấp lựa chọn **Áp mức tối đa** kèm hộp thoại xác nhận.
+  - *Làm mới tồn kho khi mở giỏ và trước khi `POST /api/orders`:* [CartStallCheckService](lib/services/cart_stall_check_service.dart) gọi `GET /api/stalls?marketId=...` và `GET /api/products/{id}` (chỉ cho các `productId` duy nhất thuộc sạp `approved` theo C03) khi mở [CartPage](lib/screens/cart_page.dart) và ngay trước `POST /api/orders` trên [RenderOrderConfirmPage](lib/screens/render_order_confirm_page.dart). Khi tồn giảm, hết hàng (`0`), sản phẩm tạm ẩn (`404`) hoặc chưa xác minh do lỗi mạng, ứng dụng **giữ nguyên giỏ**, khóa nút tiếp tục/đặt đơn, cho **Thử lại** hoặc để khách tự điều chỉnh/xóa (không tự sửa/tự xóa hộ, bỏ qua phản hồi muộn nếu giỏ đã đổi).
+  - *Xử lý `HTTP 409 Conflict` lúc gửi đơn:* giữ nguyên giỏ, khóa chống gửi lặp trên ảnh chụp giỏ hiện tại và tự đối chiếu làm mới lại trạng thái gian hàng cùng tồn kho qua `GET /api/stalls` + `GET /api/products/{id}`; **không đoán nguyên nhân từ chuỗi lỗi `409` và không tự gửi lại đơn**.
 
 [Client Render UI](lib/services/render_ui_client.dart) chặn chuyển hướng. [Bộ đọc đơn](lib/services/order_read_service.dart) sử dụng các đường dẫn sau với phiên khách hàng đã xác minh.
 
@@ -359,33 +408,49 @@ Từ trang tài khoản, chọn **Đơn hàng của tôi** để xem đơn của
 | GET | `/api/orders/mine?page=1&limit=20` | Danh sách và phân trang |
 | GET | `/api/orders/mine/{id}` | Chi tiết đơn theo UUID |
 
-[Kiểm thử màn đơn](test/customer_orders_ui_test.dart) dùng HTTP giả từ đăng nhập qua danh sách đến chi tiết. Chức năng tạo đơn và mô phỏng trạng thái thuộc bản demo.
+[Kiểm thử màn đơn](test/customer_orders_ui_test.dart) và [kiểm thử Đợt 2](test/render_phase2_ux_test.dart) dùng HTTP giả từ đăng nhập qua danh sách đến chi tiết. Nút mô phỏng trạng thái đơn chỉ có trong bản demo.
 
-Trong **Chọn chợ**, bấm **Tìm chợ gần tôi** và cấp quyền vị trí gần đúng nếu được hỏi. Khoảng cách là ước tính đường chim bay. Chợ thiếu tọa độ vẫn chọn được. Để thử trên AVD, bật Location trong Android rồi bật **Enable GPS signal** và gửi một điểm mẫu bằng **Extended Controls → Location → Set Location**. Tình trạng nghiệm thu trên máy ảo được ghi trong [PLAN.md](PLAN.md).
+Trong **Chọn chợ**, bấm **Tìm chợ gần tôi** và cấp quyền vị trí khi Android hỏi. [tool/render_ui_manifest.xml](tool/render_ui_manifest.xml) khai báo `ACCESS_COARSE_LOCATION` và `ACCESS_FINE_LOCATION` (không có quyền vị trí nền); trên Android 12+ người dùng có thể chọn **Chính xác** (*Precise*) hoặc **Gần đúng** (*Approximate*). Khoảng cách là ước tính đường chim bay tính cục bộ trên máy, không gửi hay lưu tọa độ; chợ thiếu tọa độ vẫn chọn thủ công bình thường. Để thử trực tiếp trên Android Emulator (`Medium_Phone`), bật Location trong Android, cấp quyền vị trí **Chính xác** khi hộp thoại hiện ra rồi gửi điểm công khai qua **Extended Controls → Location → Set Location** hoặc `adb emu geo fix` (đã nghiệm thu đạt trên APK `5007C7FB…` cho 2 điểm Chợ Bến Thành và Chợ Tân Định; chi tiết ở cuối [PLAN.md](PLAN.md)).
 
-### Build và cài bản tương tác trên AVD x86_64
+### Build và cài bản Render UI từ máy sạch hoặc máy đã có cache
 
-Từ thư mục Flutter với SDK và dependency đã có, dùng PowerShell. Thay đường dẫn SDK hoặc ID nếu khác máy. Kiểm tra đúng tên AVD trước khi cài. [Gradle init](tool/render_ui.gradle) và [manifest riêng](tool/render_ui_manifest.xml) đặt hậu tố, nhãn và giới hạn lưu dự phòng cho bản release thử ký bằng khóa debug theo cấu hình dự án.
+- **Tiên quyết trên máy clone sạch:** Đã chạy `flutter pub get`, có `android/local.properties` (tạo bằng `flutter build apk --config-only`) và có `android/gradlew.bat` + `android/gradle/wrapper/gradle-wrapper.jar` (xem mục **Bắt đầu nhanh** ở đầu tệp vì các tệp này nằm trong [android/.gitignore](android/.gitignore)).
+- [tool/render_ui.gradle](tool/render_ui.gradle) và [tool/render_ui_manifest.xml](tool/render_ui_manifest.xml) cấu hình riêng thư mục build `build/render-ui`, hậu tố `.renderui`, nhãn `Đi Chợ Hộ · Render UI`, quyền `ACCESS_COARSE_LOCATION` + `ACCESS_FINE_LOCATION` và khóa backup/cleartext. Bản release hiện ký bằng khóa debug theo cấu hình dự án.
+- Chạy từ thư mục `client-flutter/` trong PowerShell (lần build đầu trên máy mới **bỏ `--offline`**; máy đã có cache Gradle có thể thêm `--offline`; dùng dấu nháy đơn cho `'-Ptarget=...'` và `'-Pkotlin.incremental=false'` để tránh PowerShell 5.1 tách tham số tại dấu chấm):
 
 ```powershell
-$initUi = (Resolve-Path tool/render_ui.gradle).Path
-android\gradlew.bat -p android --offline --no-daemon --max-workers=3 -I $initUi '-Ptarget=lib/main_render_ui.dart' '-Pkotlin.incremental=false' '-Ptarget-platform=android-x64' :app:assembleRelease
+$initUi = (Resolve-Path 'tool/render_ui.gradle').Path
+# Thêm --offline nếu máy đã build thành công ít nhất một lần và đã có đủ cache Gradle
+.\android\gradlew.bat -p android --no-daemon --max-workers=3 `
+  -I $initUi '-Ptarget=lib/main_render_ui.dart' '-Pkotlin.incremental=false' :app:assembleRelease
 if ($LASTEXITCODE -ne 0) { throw 'Build lỗi' }
+
 $apkUi = 'build/render-ui/outputs/apk/release/app-release.apk'
 $pkgUi = 'com.minhco5nguoi.dichoho.renderui'
-$sdkUi = 'D:\AndroidStudio\Sdk'
-$adbUi = "$sdkUi\platform-tools\adb.exe"
-$deviceUi = 'emulator-5554'
-$metaUi = & "$sdkUi\build-tools\36.0.0\aapt.exe" dump badging $apkUi
+$sdkUi = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'D:\AndroidStudio\Sdk' }
+$adbUi = Join-Path $sdkUi 'platform-tools\adb.exe'
+$aapt2 = Get-ChildItem (Join-Path $sdkUi 'build-tools') -Directory |
+  Sort-Object Name -Descending |
+  ForEach-Object { Join-Path $_.FullName 'aapt2.exe' } |
+  Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $aapt2) { throw 'Không tìm thấy aapt2.exe trong Android SDK build-tools' }
+
+$metaUi = & $aapt2 dump badging $apkUi
 if ($LASTEXITCODE -ne 0 -or !($metaUi -match "^package: name='$([regex]::Escape($pkgUi))' ")) { throw 'Sai gói thử' }
-if (!(& $adbUi -s $deviceUi emu avd name | Select-String '^Medium_Phone\s*$')) { throw 'Sai AVD' }
-if (& $adbUi -s $deviceUi shell pm path $pkgUi | Select-String '^package:') { throw 'Gói đã cài, mở từ biểu tượng Render UI' }
-& $adbUi -s $deviceUi install $apkUi
+$permUi = & $aapt2 dump permissions $apkUi
+if ($LASTEXITCODE -ne 0 -or !($permUi -match 'ACCESS_FINE_LOCATION') -or !($permUi -match 'ACCESS_COARSE_LOCATION')) { throw 'Thiếu quyền vị trí' }
+if ($permUi -match 'ACCESS_BACKGROUND_LOCATION') { throw 'Không được khai báo quyền vị trí nền' }
+
+# Kiểm tra đúng thiết bị mục tiêu trước khi cài
+& $adbUi devices -l
+$deviceUi = 'emulator-5554' # Thay bằng serial thực tế trên máy của bạn
+# Dùng install -r để cài mới hoặc cập nhật đè đúng gói .renderui mà giữ nguyên phiên/dữ liệu
+& $adbUi -s $deviceUi install -r $apkUi
 if ($LASTEXITCODE -ne 0) { throw 'Cài đặt lỗi' }
 & $adbUi -s $deviceUi shell am start -W -n "$pkgUi/com.minhco5nguoi.dichoho.MainActivity"
 ```
 
-Chỉ cài sau khi kiểm đúng hậu tố. Lệnh `flutter run -t lib/main_render_ui.dart` riêng lẻ bỏ qua init script và có thể thay thế gói demo.
+Mặc định không truyền cờ bật gửi đơn nên `RENDER_UI_ALLOW_ORDER_CREATION` luôn là **`false`** (khóa nút gửi `POST /api/orders` thật). Lệnh build đủ 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`); nếu chỉ build cho AVD x86_64 có thể thêm `'-Ptarget-platform=android-x64'`. Chỉ cài sau khi xác minh đúng hậu tố `.renderui` để không ghi đè bản Demo `com.minhco5nguoi.dichoho`. Không dùng `adb uninstall` hoặc `pm clear` nếu muốn giữ phiên/dữ liệu đang đăng nhập. Lệnh `flutter run -t lib/main_render_ui.dart` riêng lẻ bỏ qua init script nên sẽ thay thế gói Demo và thiếu quyền vị trí.
 
 ## Chạy ứng dụng demo
 
@@ -436,7 +501,7 @@ Dùng ID thực tế từ `flutter devices` nếu khác ví dụ. Project hiện
 2. Chọn số lượng bằng nút +/−, nhập ghi chú riêng rồi bấm **“Thêm vào giỏ”**. Sản phẩm hết hàng có nút thêm bị vô hiệu hóa.
 3. Quay lại và thêm sản phẩm từ gian hàng khác trong cùng chợ. Có thể tìm trong toàn chợ để thử nhanh nhiều gian hàng.
 4. Bấm biểu tượng **“Giỏ hàng mẫu”** trên thanh tiêu đề để xem danh sách nhóm theo gian hàng và tổng tạm tính.
-5. Thử tăng/giảm, **“Sửa ghi chú”**, xóa nội dung ghi chú, xóa dòng và **“Hoàn tác”**. Giảm từ 1 cũng mở xác nhận xóa.
+5. Thử tăng/giảm bằng `+/−` hoặc chạm vào số lượng để mở hộp thoại nhập trực tiếp số nguyên dương (báo lỗi inline cho rỗng/`0`/âm/lẻ/quá giới hạn kỹ thuật; **Hủy** giữ số cũ, giữ nguyên ghi chú và tự cập nhật tổng; **Xóa** tách riêng), **“Sửa ghi chú”**, xóa nội dung ghi chú, xóa dòng và **“Hoàn tác”**. Giảm từ 1 cũng mở xác nhận xóa.
 6. Thêm lại cùng Product ID với ghi chú giống nhau sau trim để thấy cộng số lượng; dùng ghi chú khác để giữ riêng. Sửa ghi chú thành trùng để kiểm tra gộp dòng.
 7. Back về sản phẩm/gian hàng rồi mở giỏ lại: dữ liệu vẫn còn. Hoàn tác vẫn dùng được khi SnackBar còn hiển thị sau khi Back khỏi màn hình giỏ.
 8. Về màn hình đăng nhập, chọn chợ khác khi giỏ còn hàng: Hủy/Back giữ nguyên; **“Đổi chợ và xóa giỏ”** mới xóa và chuyển chợ. Không có bước đặt đơn thật.
@@ -448,13 +513,13 @@ Các quy tắc sau do Toàn xác nhận cho **phiên bản Mock Data**, không p
 | Nội dung | Quy tắc demo hiện tại |
 |---|---|
 | Đổi chợ khi có hàng | Chọn chợ khác sẽ hỏi “Hủy” hoặc “Đổi chợ và xóa giỏ”. Hủy/Back giữ nguyên chợ và giỏ; chỉ xem danh sách chợ không xóa giỏ. Chọn lại chợ hiện tại giữ nguyên giỏ. |
-| Số lượng nguyên và bước tăng/giảm | Ban đầu 1, mỗi bước ±1, không cho 0/âm; chưa hỗ trợ 0,5 kg. Không đặt giới hạn tồn kho hay trần 99. ERD dùng DECIMAL, schema hiện dùng INTEGER; cần thống nhất khi tích hợp, chưa sửa database. |
+| Số lượng nguyên, nhập trực tiếp và tồn kho | **Demo:** ban đầu 1, hỗ trợ `+/−` (±1) và nhập trực tiếp số nguyên dương qua hộp thoại (không cho rỗng/0/âm/lẻ, chưa hỗ trợ 0,5 kg), **không đặt tồn kho giả** hay trần 99 (chỉ áp giới hạn kỹ thuật `BigInt` bên dưới). **Render/API:** vẫn chỉ nhận số nguyên dương, cộng dồn theo sản phẩm qua mọi dòng ghi chú để chặn vượt tồn kho (cho phép giảm để khách tự xử lý giỏ đã vượt, có lựa chọn áp mức tối đa kèm xác nhận). ERD dùng DECIMAL, schema hiện dùng INTEGER; cần thống nhất khi tích hợp, chưa sửa database. |
 | Gộp sản phẩm trùng | Cùng Product ID và ghi chú giống nhau sau trim thì cộng số lượng; khác ghi chú giữ dòng riêng. Sửa ghi chú thành trùng sẽ gộp đủ số lượng, giữ ID dòng đang sửa, không sửa Product hoặc ghi chú khác. |
 | Giảm từ 1 | Mở xác nhận xóa; Hủy/Back giữ nguyên. Xác nhận xóa có SnackBar Hoàn tác. |
 | Hoàn tác | Phục hồi ID, số lượng, ghi chú và vị trí hợp lý; chỉ dùng một lần trong cùng phiên chợ. Nếu đã thêm lại dòng trùng, cộng số lượng vào ID dòng cũ. Không phục hồi giỏ cũ sau đổi chợ. |
 | Làm tròn tiền | Chưa áp dụng quy tắc làm tròn cho số lượng thập phân. Hiện giá là số đồng nguyên, số lượng là số nguyên. Cần chốt lại với Backend trước khi hỗ trợ kg lẻ. |
 | Thời gian tồn tại và cách lưu giỏ | Một giỏ dùng chung trong bộ nhớ qua các màn hình. Không lưu SharedPreferences/SQLite, không đồng bộ server; mất khi khởi động lại ứng dụng. |
-| Hết hàng, khóa gian hàng và đổi giá | Chỉ thêm Product có `inStock = true` trong dữ liệu mẫu. Chưa kiểm tra tồn thực tế, khóa gian hàng hoặc giá thay đổi qua API. Backend sau này phải kiểm tra lại trước khi tạo đơn. |
+| Hết hàng, khóa gian hàng và đổi giá | **Demo:** chỉ thêm Product có `inStock = true` trong dữ liệu mẫu, không gọi API kiểm tồn/khóa sạp/đổi giá. **Render/API:** làm mới trạng thái gian hàng (`GET /api/stalls`) và tồn kho (`GET /api/products/{id}` cho sản phẩm thuộc sạp `approved`) khi mở giỏ, ngay trước `POST /api/orders` và sau `409`; giữ giỏ và khóa gửi khi sạp khóa, hết hàng, vượt tồn, món ẩn `404` hoặc lỗi mạng (không tự xóa/sửa hộ, không tự gửi lại). Giá và tồn kho chính thức vẫn do Backend kiểm tra và khóa giao dịch lúc tạo đơn. |
 
 **Giới hạn kỹ thuật:** số lượng mỗi dòng và tổng tạm tính không vượt `2^53−1 = 9.007.199.254.740.991`, là giới hạn số nguyên chính xác dùng được cả khi Dart chạy trên web. Controller kiểm tra bằng `BigInt` trước khi lưu kết quả về `int`; lỗi không làm thay đổi giỏ. Đây không phải giới hạn mua hàng do chợ quy định.
 
@@ -466,6 +531,15 @@ Chạy từ `client-flutter/`:
 flutter analyze
 flutter test
 ```
+
+**Kết quả lịch sử theo phạm vi hai đợt C03 và nhập số lượng/kiểm tồn kho (ngày 31/12/2026 — kiểm chứng theo phạm vi, không phải chạy lại toàn bộ suite và không ghi đè mốc toàn bộ `516/516` bên dưới):**
+- *Đợt C03 khóa sạp & hoàn tiền thủ công (commit cục bộ `46b6a68` 13 tệp Backend/DB, `2f052dc` 7 tệp Flutter; phần Admin C03 đã tách bàn giao ngoài nhánh):* Backend unit `34/34`, migration `008` chạy 2 lần idempotent + E2E Express/PGlite cục bộ `6/6` chặng, Flutter scoped analyze `0` lỗi và `64/64` ca hồi quy 7 bộ C03/QR/checkout/đơn (HTTP giả); xem chi tiết tại [mục C03 trong PLAN.md](PLAN.md#quyết-định-triển-khai-c03-và-hoàn-tiền-thủ-công).
+- *Đợt nhập trực tiếp số lượng & chặn vượt tồn (commit cục bộ `9fd3436`, 9 tệp Flutter):*
+  - *Kiểm thử Flutter theo phạm vi (HTTP giả):* **178/178** ca đạt — gồm **15/15** ca mới tại [cart_quantity_stock_test.dart](test/cart_quantity_stock_test.dart), **64/64** hồi quy 7 bộ C03/QR/checkout/đơn và **99/99** hồi quy 9 bộ giỏ/sạp khóa/Demo/UX; `dart format` và `dart analyze` phạm vi 9 tệp đạt `0` lỗi.
+  - *Nghiệm thu E2E trên `Medium_Phone` với Express/PGlite cục bộ (gói APK thử tách biệt):* **5/5** ca đạt (nhập hợp lệ giữ ghi chú/cập nhật tổng; chặn `0`/sai/vượt tồn nhiều dòng và áp mức tối đa chạm đúng tồn; hạ tồn DB chặn trước gửi với **`0 POST`** rồi sửa đúng mức đặt thành công đối chiếu đúng **`1` đơn trong DB** và trừ tồn khớp; tồn `0` giữ giỏ/khóa gửi với `0 POST` mới; race `409` thật giữ giỏ, khóa gửi lặp, làm mới `GET /api/stalls` + `GET /api/products/{id}` và không tự gửi lại).
+  - *Giới hạn đợt này:* các ca sản phẩm tạm ẩn `404`, mất mạng và Demo màn hẹp bàn phím mới xác minh qua widget/mock HTTP (chưa chạy trên UI AVD); đợt này chưa nghiệm thu với Render/Supabase thật hoặc thiết bị vật lý. Xem tổng hợp C03 và nhập số lượng/tồn kho tại [điểm tiếp nối cuối PLAN.md](PLAN.md#điểm-tiếp-nối-hiện-hành-đồng-bộ-tài-liệu-c03-và-kiểm-tra-tồn-kho-giỏ-hàng).
+
+**Mốc kiểm chứng toàn bộ gần nhất (bản bàn giao `9dfb393`, ngày 27/12/2026):** Toàn bộ `flutter test --no-pub -r compact` đạt **516/516** (`FULL_TEST_EXIT=0`, bao gồm 44/44 ca chọn chợ & định vị, 10/10 ca Đợt 2 + đo hình học thanh lọc đơn & `NavigationBar` `320×568` chữ `145%`, kiểm thử khiếu nại 1–3 ảnh khóa gửi, khóa sạp/409 và Demo `0 HTTP`). Bản APK release Render UI khóa gửi mặc định (`build/render-ui/outputs/apk/release/app-release.apk`, `SHA-256 = 5007C7FBA31D1BCFF11F2C371362BADFA9B67ABEFF1E569669FC1BCCBF073B0A`, gói `com.minhco5nguoi.dichoho.renderui`) đã được cài đè `-r` và nghiệm thu trên `Medium_Phone` (API 37): định vị GPS chuẩn máy ảo thành công ở cả 2 điểm công khai Chợ Bến Thành (`~78 m`, `4,23s`) và Chợ Tân Định (`~78 m`, `4,14s`), khóa tạo đơn `enabled=false` (0 POST), giữ nguyên phiên và bảo toàn gói Demo (`1F3798CF…`). `flutter analyze --no-pub` không còn lỗi/cảnh báo/info trên toàn bộ mã bàn giao (chỉ còn 26 `info` tồn đọng trên workspace local do 5 tệp nháp 15.3 chưa track và fixture tạm trong `build/`). Các đoạn dưới đây là mốc lịch sử theo từng giai đoạn trước đó.
 
 **Kiểm tra màn hình nhỏ ngày 25/12/2026.** Cả 347 bài đạt khi chạy `flutter --no-version-check --suppress-analytics test --no-pub --reporter expanded`. Bảy bài mới dùng HTTP giả, mô phỏng 320 × 568 và 568 × 320. Sáu tệp Dart đã kiểm tra format. `flutter --no-version-check --suppress-analytics analyze --no-pub` trả mã 1 do 25 thông tin lint trong nháp 15.3. Không có lỗi hoặc cảnh báo. Bàn phím Android và nút Back vật lý của luồng này còn chờ thử trên thiết bị.
 
@@ -512,6 +586,7 @@ flutter test test/market_directory_test.dart
 flutter test test/product_test.dart
 flutter test test/cart_controller_test.dart
 flutter test test/cart_widget_test.dart
+flutter test test/cart_quantity_stock_test.dart
 flutter test test/catalog_service_test.dart
 flutter test test/catalog_widget_test.dart
 flutter test test/catalog_pagination_test.dart
@@ -536,6 +611,7 @@ flutter test test/socket_exception_test.dart
 
 - [cart_controller_test.dart](test/cart_controller_test.dart): quan hệ chợ/gian hàng, gộp dòng và ghi chú, số lượng, tổng tiền, hoàn tác/ID/vị trí, giới hạn kỹ thuật.
 - [cart_widget_test.dart](test/cart_widget_test.dart): thêm hàng, giữ giỏ khi điều hướng, đổi chợ Hủy/Back/xác nhận, sửa ghi chú và bàn phím, xóa/hoàn tác kể cả sau khi Back khỏi màn hình giỏ.
+- [cart_quantity_stock_test.dart](test/cart_quantity_stock_test.dart): 15 bài bằng HTTP giả kiểm tra nhập trực tiếp số lượng (lỗi inline rỗng/`0`/âm/lẻ/ký tự rác/số lớn, Hủy giữ số cũ, giữ ghi chú, tách Xóa, Demo màn hẹp bàn phím), chốt tồn kho chung qua nhiều dòng ghi chú, áp mức tối đa có xác nhận, làm mới tồn kho khi mở giỏ/trước POST (`0 POST` khi thiếu/hết/`404`/mất mạng) và xử lý `409` làm mới không tự gửi lại.
 
 - [demo_checkout_ux_test.dart](test/demo_checkout_ux_test.dart): 13 bài kiểm tra giữ nội dung nhập dở/báo phí qua Back, giỏ đổi, đổi chợ, tạo đơn thành công, không khôi phục nháp của phiên cũ, giờ hết hạn, focus khi Back từ khung giờ và ô ghi chú đủ vùng nhập ở 320 × 568 với bàn phím. Bao phủ xoay giữ người nhận/giờ/báo phí/giỏ và con trỏ địa chỉ nằm trên bàn phím ở màn ngang thấp.
 - [checkout_test.dart](test/checkout_test.dart): giờ UTC+7 và mốc 30 phút, phí mẫu/giới hạn số nguyên, form, điều hướng, loading/rỗng/lỗi/thử lại, snapshot giỏ, Hủy giữ giỏ/tạo local thành công xóa giỏ và màn hình nhỏ có bàn phím.
