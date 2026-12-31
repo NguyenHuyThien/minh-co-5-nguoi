@@ -572,9 +572,29 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     );
   }
 
+  Widget _buildManualReviewBanner(BuildContext context, ApiOrder order) {
+    final reason = order.manualReviewReason?.trim();
+    final message = reason != null && reason.isNotEmpty
+        ? 'Có gian hàng bị khóa trong lúc đang đi chợ/giao hàng. Không tự hoàn hàng đã mua lại sạp; '
+              'tiếp tục giao phần đã lấy nếu giao được hoặc liên hệ BQL xử lý thủ công. Lý do: $reason'
+        : 'Có gian hàng bị khóa trong lúc đang đi chợ/giao hàng. Không tự hoàn hàng đã mua lại sạp; '
+              'tiếp tục giao phần đã lấy nếu giao được hoặc liên hệ BQL xử lý thủ công.';
+    return RenderInfoBanner(
+      key: const ValueKey('shopper_order_manual_review_banner'),
+      icon: Icons.warning_amber_rounded,
+      backgroundColor: RenderDesignTokens.warningSurface,
+      borderColor: RenderDesignTokens.warningBorder,
+      iconColor: RenderDesignTokens.warningForeground,
+      textColor: RenderDesignTokens.warningForeground,
+      message: message,
+    );
+  }
+
   Widget _buildItemTile(BuildContext context, ApiOrderItem item, bool isLast) {
     final theme = Theme.of(context);
     final note = item.note?.trim();
+    final excluded = item.isExcludedStallLocked;
+    final excludedReason = item.excludedReason?.trim();
     final stallParts = <String>[
       if (item.stallCode != null && item.stallCode!.isNotEmpty)
         'Mã ${item.stallCode}',
@@ -586,23 +606,45 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
       key: ValueKey('shopper_order_item_${item.id}'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          item.productName,
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: RenderDesignTokens.inkPrimary,
-            fontWeight: FontWeight.w700,
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              item.productName,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: excluded
+                    ? RenderDesignTokens.inkSecondary
+                    : RenderDesignTokens.inkPrimary,
+                fontWeight: FontWeight.w700,
+                decoration: excluded ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            if (excluded)
+              const RenderStatusPill(
+                label: 'Không mua · Sạp bị khóa',
+                icon: Icons.block_outlined,
+                backgroundColor: RenderDesignTokens.errorSurface,
+                borderColor: RenderDesignTokens.errorBorder,
+                foregroundColor: RenderDesignTokens.errorForeground,
+                compact: true,
+              ),
+          ],
         ),
         const SizedBox(height: 4),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(top: 1),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
               child: Icon(
                 Icons.store_mall_directory_outlined,
                 size: 15,
-                color: RenderDesignTokens.deepGreen,
+                color: excluded
+                    ? RenderDesignTokens.inkSecondary
+                    : RenderDesignTokens.deepGreen,
               ),
             ),
             const SizedBox(width: 5),
@@ -631,19 +673,45 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: RenderDesignTokens.inkSecondary,
                   fontFeatures: RenderDesignTokens.tabularFigures,
+                  decoration: excluded ? TextDecoration.lineThrough : null,
                 ),
               ),
               Text(
                 formatOrderMoneyMinor(item.lineTotalMinor),
                 style: theme.textTheme.titleSmall?.copyWith(
-                  color: RenderDesignTokens.deepGreen,
+                  color: excluded
+                      ? RenderDesignTokens.inkSecondary
+                      : RenderDesignTokens.deepGreen,
                   fontWeight: FontWeight.w700,
                   fontFeatures: RenderDesignTokens.tabularFigures,
+                  decoration: excluded ? TextDecoration.lineThrough : null,
                 ),
               ),
             ],
           ),
         ),
+        if (excluded &&
+            excludedReason != null &&
+            excludedReason.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: RenderDesignTokens.errorSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: RenderDesignTokens.errorBorder),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Text(
+                'Lý do loại món: $excludedReason',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: RenderDesignTokens.errorForeground,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ),
+        ],
         if (note != null && note.isNotEmpty) ...[
           const SizedBox(height: 8),
           DecoratedBox(
@@ -692,6 +760,83 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     );
   }
 
+  Widget _buildItemsSections(BuildContext context, List<ApiOrderItem> items) {
+    final activeItems = items
+        .where((item) => !item.isExcludedStallLocked)
+        .toList();
+    final excludedItems = items
+        .where((item) => item.isExcludedStallLocked)
+        .toList();
+
+    if (excludedItems.isEmpty) {
+      return CustomerOrderSectionCard(
+        title: 'Món cần đi chợ (${items.length})',
+        icon: Icons.shopping_bag_outlined,
+        child: items.isEmpty
+            ? Text(
+                'Đơn hàng chưa có thông tin món.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: RenderDesignTokens.inkSecondary,
+                ),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    _buildItemTile(context, items[i], i == items.length - 1),
+                ],
+              ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CustomerOrderSectionCard(
+          key: const ValueKey('shopper_active_items_section'),
+          title: 'Món cần đi chợ (${activeItems.length})',
+          icon: Icons.shopping_bag_outlined,
+          child: activeItems.isEmpty
+              ? Text(
+                  'Không còn món cần mua do toàn bộ gian hàng thuộc đơn đã bị khóa.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: RenderDesignTokens.inkSecondary,
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < activeItems.length; i++)
+                      _buildItemTile(
+                        context,
+                        activeItems[i],
+                        i == activeItems.length - 1,
+                      ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 12),
+        CustomerOrderSectionCard(
+          key: const ValueKey('shopper_excluded_items_section'),
+          title:
+              'Món đã loại do sạp khóa — Không mua (${excludedItems.length})',
+          icon: Icons.block_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < excludedItems.length; i++)
+                _buildItemTile(
+                  context,
+                  excludedItems[i],
+                  i == excludedItems.length - 1,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildMoneySection(BuildContext context, ApiOrder order) {
     final paymentVisual = resolvePaymentStatusVisual(order.paymentStatus);
     final collectLabel = order.isBankTransfer
@@ -709,6 +854,16 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (order.hasAdjustedTotal) ...[
+            KeyedSubtree(
+              key: const ValueKey('shopper_order_original_total_row'),
+              child: CustomerOrderMoneyRow(
+                label: 'Tổng gốc trước điều chỉnh',
+                amountText: formatOrderMoneyMinor(order.originalTotalMinor!),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           CustomerOrderMoneyRow(
             label: 'Tiền hàng',
             amountText: formatOrderMoneyMinor(order.subtotalMinor),
@@ -802,6 +957,16 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
               icon: Icons.warning_amber_outlined,
               message:
                   'Đơn chuyển khoản QR chưa được BQL xác nhận đã nhận tiền.',
+            ),
+          ],
+          if (order.refundSummary != null && order.refundSummary!.hasAny) ...[
+            const SizedBox(height: 10),
+            RenderInfoBanner(
+              key: const ValueKey('shopper_order_refund_info'),
+              icon: Icons.currency_exchange_outlined,
+              message:
+                  'Khoản hoàn tiền chuyển khoản (${formatOrderMoneyMinor(order.refundSummary!.pendingAmountMinor + order.refundSummary!.completedAmountMinor)}) '
+                  'do BQL xử lý thủ công với khách; người đi chợ không tự hoàn tiền mặt.',
             ),
           ],
         ],
@@ -1036,31 +1201,14 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
         _buildActionCard(context, detail.order),
+        if (detail.order.manualReviewRequired) ...[
+          const SizedBox(height: 12),
+          _buildManualReviewBanner(context, detail.order),
+        ],
         const SizedBox(height: 12),
         _buildSummaryCard(context, detail.order),
         const SizedBox(height: 12),
-        CustomerOrderSectionCard(
-          title: 'Món cần đi chợ (${detail.items.length})',
-          icon: Icons.shopping_bag_outlined,
-          child: detail.items.isEmpty
-              ? Text(
-                  'Đơn hàng chưa có thông tin món.',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: RenderDesignTokens.inkSecondary,
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < detail.items.length; i++)
-                      _buildItemTile(
-                        context,
-                        detail.items[i],
-                        i == detail.items.length - 1,
-                      ),
-                  ],
-                ),
-        ),
+        _buildItemsSections(context, detail.items),
         const SizedBox(height: 12),
         _buildMoneySection(context, detail.order),
         const SizedBox(height: 12),

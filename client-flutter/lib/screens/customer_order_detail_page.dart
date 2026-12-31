@@ -224,6 +224,7 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
     final methodVisual = resolvePaymentMethodVisual(order.paymentMethod);
     final shortCode = formatShortOrderCode(order.id);
     final deliveryNote = order.deliveryNote?.trim();
+    final cancelReason = order.cancellationReason?.trim();
     final recipient = widget.transport.session.user;
     final recipientPhone = recipient?.phone?.trim();
     final recipientText = recipient == null
@@ -347,6 +348,13 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
                     label: 'Ghi chú giao hàng',
                     value: deliveryNote,
                   ),
+                if (cancelReason != null && cancelReason.isNotEmpty)
+                  CustomerOrderInfoRow(
+                    key: const ValueKey('customer_order_cancel_reason'),
+                    icon: Icons.cancel_outlined,
+                    label: 'Lý do hủy',
+                    value: cancelReason,
+                  ),
               ],
             ),
           ),
@@ -355,20 +363,60 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
     );
   }
 
+  Widget _buildManualReviewBanner(BuildContext context, ApiOrder order) {
+    final reason = order.manualReviewReason?.trim();
+    final message = reason != null && reason.isNotEmpty
+        ? 'Đơn đang được Ban quản lý rà soát thủ công do có gian hàng bị khóa khi đang đi chợ/giao hàng. '
+              'Các món đã mua vẫn tiếp tục xử lý theo thông báo của BQL. Lý do: $reason'
+        : 'Đơn đang được Ban quản lý rà soát thủ công do có gian hàng bị khóa khi đang đi chợ/giao hàng. '
+              'Các món đã mua vẫn tiếp tục xử lý theo thông báo của BQL.';
+    return RenderInfoBanner(
+      key: const ValueKey('customer_order_manual_review_banner'),
+      icon: Icons.warning_amber_rounded,
+      backgroundColor: RenderDesignTokens.warningSurface,
+      borderColor: RenderDesignTokens.warningBorder,
+      iconColor: RenderDesignTokens.warningForeground,
+      textColor: RenderDesignTokens.warningForeground,
+      message: message,
+    );
+  }
+
   Widget _buildItemTile(BuildContext context, ApiOrderItem item, bool isLast) {
     final theme = Theme.of(context);
     final note = item.note?.trim();
+    final excluded = item.isExcludedStallLocked;
+    final excludedReason = item.excludedReason?.trim();
 
-    return Column(
+    final tileBody = Column(
       key: ValueKey('customer_order_item_${item.id}'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          item.productName,
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: RenderDesignTokens.inkPrimary,
-            fontWeight: FontWeight.w700,
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              item.productName,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: excluded
+                    ? RenderDesignTokens.inkSecondary
+                    : RenderDesignTokens.inkPrimary,
+                fontWeight: FontWeight.w700,
+                decoration: excluded ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            if (excluded)
+              const RenderStatusPill(
+                label: 'Đã loại (sạp khóa)',
+                icon: Icons.lock_outline_rounded,
+                backgroundColor: RenderDesignTokens.errorSurface,
+                borderColor: RenderDesignTokens.errorBorder,
+                foregroundColor: RenderDesignTokens.errorForeground,
+                compact: true,
+              ),
+          ],
         ),
         const SizedBox(height: 4),
         Row(
@@ -407,19 +455,45 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: RenderDesignTokens.inkSecondary,
                   fontFeatures: RenderDesignTokens.tabularFigures,
+                  decoration: excluded ? TextDecoration.lineThrough : null,
                 ),
               ),
               Text(
                 formatOrderMoneyMinor(item.lineTotalMinor),
                 style: theme.textTheme.titleSmall?.copyWith(
-                  color: RenderDesignTokens.deepGreen,
+                  color: excluded
+                      ? RenderDesignTokens.inkSecondary
+                      : RenderDesignTokens.deepGreen,
                   fontWeight: FontWeight.w700,
                   fontFeatures: RenderDesignTokens.tabularFigures,
+                  decoration: excluded ? TextDecoration.lineThrough : null,
                 ),
               ),
             ],
           ),
         ),
+        if (excluded &&
+            excludedReason != null &&
+            excludedReason.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: RenderDesignTokens.errorSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: RenderDesignTokens.errorBorder),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Text(
+                'Lý do loại món: $excludedReason',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: RenderDesignTokens.errorForeground,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ),
+        ],
         if (note != null && note.isNotEmpty) ...[
           const SizedBox(height: 8),
           DecoratedBox(
@@ -466,27 +540,89 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
           ),
       ],
     );
+
+    return tileBody;
   }
 
   Widget _buildItemsSection(BuildContext context, List<ApiOrderItem> items) {
     final theme = Theme.of(context);
-    return CustomerOrderSectionCard(
-      title: 'Món đã đặt (${items.length})',
-      icon: Icons.shopping_bag_outlined,
-      child: items.isEmpty
-          ? Text(
-              'Đơn hàng chưa có thông tin món.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: RenderDesignTokens.inkSecondary,
+    final activeItems = items
+        .where((item) => !item.isExcludedStallLocked)
+        .toList();
+    final excludedItems = items
+        .where((item) => item.isExcludedStallLocked)
+        .toList();
+
+    if (excludedItems.isEmpty) {
+      return CustomerOrderSectionCard(
+        title: 'Món đã đặt (${items.length})',
+        icon: Icons.shopping_bag_outlined,
+        child: items.isEmpty
+            ? Text(
+                'Đơn hàng chưa có thông tin món.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: RenderDesignTokens.inkSecondary,
+                ),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    _buildItemTile(context, items[i], i == items.length - 1),
+                ],
               ),
-            )
-          : Column(
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (activeItems.isNotEmpty) ...[
+          CustomerOrderSectionCard(
+            key: const ValueKey('customer_active_items_section'),
+            title: 'Món còn giao (${activeItems.length})',
+            icon: Icons.shopping_bag_outlined,
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = 0; i < items.length; i++)
-                  _buildItemTile(context, items[i], i == items.length - 1),
+                for (var i = 0; i < activeItems.length; i++)
+                  _buildItemTile(
+                    context,
+                    activeItems[i],
+                    i == activeItems.length - 1,
+                  ),
               ],
             ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        CustomerOrderSectionCard(
+          key: const ValueKey('customer_excluded_items_section'),
+          title: 'Món đã loại do sạp bị khóa (${excludedItems.length})',
+          icon: Icons.block_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const RenderInfoBanner(
+                icon: Icons.info_outline_rounded,
+                backgroundColor: RenderDesignTokens.errorSurface,
+                borderColor: RenderDesignTokens.errorBorder,
+                iconColor: RenderDesignTokens.errorForeground,
+                textColor: RenderDesignTokens.errorForeground,
+                message:
+                    'Các món sau thuộc gian hàng bị khóa trước khi đi chợ nên đã được loại khỏi phần giao và giữ lại làm lịch sử đối soát.',
+              ),
+              const SizedBox(height: 12),
+              for (var i = 0; i < excludedItems.length; i++)
+                _buildItemTile(
+                  context,
+                  excludedItems[i],
+                  i == excludedItems.length - 1,
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -562,7 +698,11 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
     );
   }
 
-  Widget _buildBankTransferSection(BuildContext context, ApiOrder order) {
+  Widget _buildBankTransferSection(
+    BuildContext context,
+    ApiOrder order, {
+    required bool hasRefunds,
+  }) {
     final theme = Theme.of(context);
     final info = order.bankTransferInfo;
     final reference =
@@ -570,6 +710,7 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
         order.paymentReference ??
         formatShortOrderCode(order.id);
     final exactAmountMinor = info?.amountMinor ?? order.totalMinor;
+    final paidDisplayMinor = order.paidAmountMinor ?? exactAmountMinor;
     final exactAmountVnd = exactAmountMinor ~/ 100;
     final exactAmountText = formatOrderMoneyMinor(exactAmountMinor);
 
@@ -616,7 +757,7 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Mã đối soát: $reference · Số tiền: $exactAmountText',
+                      'Mã đối soát: $reference · Số tiền: ${formatOrderMoneyMinor(paidDisplayMinor)}',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: RenderDesignTokens.inkPrimary,
                         fontWeight: FontWeight.w600,
@@ -648,18 +789,29 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
               ),
             ),
             const SizedBox(height: 10),
-            RenderInfoBanner(
-              key: const ValueKey('customer_order_paid_cancel_notice'),
-              icon: Icons.support_agent_outlined,
-              message:
-                  'Đơn chuyển khoản đã được xác nhận thanh toán không hỗ trợ tự hủy trên ứng dụng. '
-                  'Nếu cần hủy hoặc hoàn tiền, vui lòng liên hệ Ban quản lý chợ để xử lý thủ công.',
-            ),
+            if (order.isCancelled)
+              const RenderInfoBanner(
+                key: ValueKey('customer_order_paid_cancelled_refund_notice'),
+                icon: Icons.currency_exchange_outlined,
+                message:
+                    'Đơn hàng đã bị hủy sau khi thanh toán. Vui lòng theo dõi khoản hoàn tiền thủ công từ Ban quản lý ở mục bên dưới.',
+              )
+            else
+              const RenderInfoBanner(
+                key: ValueKey('customer_order_paid_cancel_notice'),
+                icon: Icons.support_agent_outlined,
+                message:
+                    'Đơn chuyển khoản đã được xác nhận thanh toán không hỗ trợ tự hủy trên ứng dụng. '
+                    'Nếu cần hủy hoặc hoàn tiền, vui lòng liên hệ Ban quản lý chợ để xử lý thủ công.',
+              ),
           ] else if (order.isCancelled) ...[
             RenderInfoBanner(
-              icon: Icons.cancel_outlined,
-              message:
-                  'Đơn hàng đã bị hủy nên không cần thực hiện chuyển khoản cho mã đối soát $reference.',
+              icon: hasRefunds
+                  ? Icons.currency_exchange_outlined
+                  : Icons.cancel_outlined,
+              message: hasRefunds
+                  ? 'Đơn hàng đã bị hủy. Xem mục Hoàn tiền thủ công bên dưới để theo dõi kết quả hoàn tiền từ Ban quản lý.'
+                  : 'Đơn hàng đã bị hủy nên không cần thực hiện chuyển khoản cho mã đối soát $reference.',
             ),
           ] else ...[
             RenderInfoBanner(
@@ -777,6 +929,16 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (order.hasAdjustedTotal) ...[
+            KeyedSubtree(
+              key: const ValueKey('customer_order_original_total_row'),
+              child: CustomerOrderMoneyRow(
+                label: 'Tổng gốc trước điều chỉnh',
+                amountText: formatOrderMoneyMinor(order.originalTotalMinor!),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           CustomerOrderMoneyRow(
             label: 'Tiền hàng',
             amountText: formatOrderMoneyMinor(order.subtotalMinor),
@@ -808,6 +970,16 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
               ),
             ),
           ),
+          if (order.paidAmountMinor != null) ...[
+            const SizedBox(height: 10),
+            KeyedSubtree(
+              key: const ValueKey('customer_order_paid_amount_row'),
+              child: CustomerOrderMoneyRow(
+                label: 'Đã thực nhận từ khách',
+                amountText: formatOrderMoneyMinor(order.paidAmountMinor!),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -855,6 +1027,178 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRefundsSection(
+    BuildContext context,
+    List<ApiOrderRefund> refunds,
+  ) {
+    final theme = Theme.of(context);
+    return CustomerOrderSectionCard(
+      key: const ValueKey('customer_order_refunds_card'),
+      title: 'Hoàn tiền thủ công (${refunds.length})',
+      icon: Icons.currency_exchange_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const RenderInfoBanner(
+            icon: Icons.support_agent_outlined,
+            message:
+                'Ban quản lý chợ thực hiện chuyển hoàn thủ công bên ngoài hệ thống và ghi nhận kết quả đối soát tại đây.',
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < refunds.length; i++)
+            _buildRefundTile(
+              context,
+              theme,
+              refunds[i],
+              i == refunds.length - 1,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRefundTile(
+    BuildContext context,
+    ThemeData theme,
+    ApiOrderRefund refund,
+    bool isLast,
+  ) {
+    final typeLabel = refund.isFull ? 'Hoàn toàn phần' : 'Hoàn một phần';
+    final (
+      statusLabel,
+      statusIcon,
+      bgColor,
+      borderColor,
+      fgColor,
+    ) = refund.isCompleted
+        ? (
+            'Đã hoàn tiền',
+            Icons.check_circle_outline_rounded,
+            RenderDesignTokens.softGreenSurface,
+            RenderDesignTokens.softGreenBorder,
+            RenderDesignTokens.deepGreen,
+          )
+        : refund.isPendingManual
+        ? (
+            'Chờ BQL hoàn thủ công',
+            Icons.schedule_outlined,
+            RenderDesignTokens.warningSurface,
+            RenderDesignTokens.warningBorder,
+            RenderDesignTokens.warningForeground,
+          )
+        : (
+            'Đã hủy yêu cầu hoàn',
+            Icons.cancel_outlined,
+            RenderDesignTokens.errorSurface,
+            RenderDesignTokens.errorBorder,
+            RenderDesignTokens.errorForeground,
+          );
+
+    final reason = refund.reason?.trim();
+    final refCode = refund.externalReference?.trim();
+    final completedBy = refund.completedByName?.trim();
+    final completionNote = refund.completionNote?.trim();
+
+    return Column(
+      key: ValueKey('customer_order_refund_${refund.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '$typeLabel · ${formatOrderMoneyMinor(refund.amountMinor)}',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: RenderDesignTokens.deepGreenDark,
+                fontWeight: FontWeight.w800,
+                fontFeatures: RenderDesignTokens.tabularFigures,
+              ),
+            ),
+            RenderStatusPill(
+              label: statusLabel,
+              icon: statusIcon,
+              backgroundColor: bgColor,
+              borderColor: borderColor,
+              foregroundColor: fgColor,
+              compact: true,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Tạo lúc: ${formatOrderDateTime(refund.createdAt, showTimezone: true)}',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: RenderDesignTokens.inkSecondary,
+            fontFeatures: RenderDesignTokens.tabularFigures,
+          ),
+        ),
+        if (reason != null && reason.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Lý do: $reason',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: RenderDesignTokens.inkPrimary,
+              height: 1.35,
+            ),
+          ),
+        ],
+        if (refund.isCompleted) ...[
+          if (refCode != null && refCode.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Mã tham chiếu hoàn: $refCode',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: RenderDesignTokens.deepGreenDark,
+                fontWeight: FontWeight.w700,
+                fontFeatures: RenderDesignTokens.tabularFigures,
+              ),
+            ),
+          ],
+          if (refund.completedAt != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Hoàn tất lúc: ${formatOrderDateTime(refund.completedAt!, showTimezone: true)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: RenderDesignTokens.inkSecondary,
+                fontFeatures: RenderDesignTokens.tabularFigures,
+              ),
+            ),
+          ],
+          if (completedBy != null && completedBy.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Người xác nhận: $completedBy',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: RenderDesignTokens.inkSecondary,
+              ),
+            ),
+          ],
+          if (completionNote != null && completionNote.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Ghi chú hoàn: $completionNote',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: RenderDesignTokens.inkPrimary,
+              ),
+            ),
+          ],
+        ],
+        if (!isLast)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Divider(
+              height: 1,
+              thickness: 1,
+              color: RenderDesignTokens.hairlineDivider,
+            ),
+          ),
+      ],
     );
   }
 
@@ -1146,14 +1490,26 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
         _buildSummaryCard(context, detail.order),
+        if (detail.order.manualReviewRequired) ...[
+          const SizedBox(height: 14),
+          _buildManualReviewBanner(context, detail.order),
+        ],
         if (detail.order.isBankTransfer) ...[
           const SizedBox(height: 14),
-          _buildBankTransferSection(context, detail.order),
+          _buildBankTransferSection(
+            context,
+            detail.order,
+            hasRefunds: detail.refunds.isNotEmpty,
+          ),
         ],
         const SizedBox(height: 14),
         _buildItemsSection(context, detail.items),
         const SizedBox(height: 14),
         _buildMoneySection(context, detail.order),
+        if (detail.refunds.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _buildRefundsSection(context, detail.refunds),
+        ],
         const SizedBox(height: 14),
         _buildHistorySection(context, detail.statusHistory),
         const SizedBox(height: 14),

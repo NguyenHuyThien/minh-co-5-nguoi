@@ -269,18 +269,23 @@ class OrderCreateService {
           .rows(data['status_history'])
           .map(ApiOrderStatusChange.fromJson)
           .toList();
+      final parsedRefunds = data['refunds'] == null
+          ? const <ApiOrderRefund>[]
+          : _client.rows(data['refunds']).map(ApiOrderRefund.fromJson).toList();
       if (parsedItems.isEmpty ||
           parsedItems.any(
             (line) =>
                 line.orderId != order.id || line.marketId != order.marketId,
           ) ||
-          parsedHistory.any((entry) => entry.orderId != order.id)) {
+          parsedHistory.any((entry) => entry.orderId != order.id) ||
+          parsedRefunds.any((refund) => refund.orderId != order.id)) {
         throw const FormatException();
       }
       return OrderReadDetail(
         order: order,
         items: parsedItems,
         statusHistory: parsedHistory,
+        refunds: parsedRefunds,
       );
     } catch (_) {
       // HTTP 201 đã về từ máy chủ nhưng payload lỗi/không khớp -> tuyệt đối không cho gửi mù lặp lại.

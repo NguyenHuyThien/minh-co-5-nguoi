@@ -389,13 +389,22 @@ class ShopperOrderService {
         .rows(json['status_history'])
         .map(ApiOrderStatusChange.fromJson)
         .toList();
+    final refunds = json['refunds'] == null
+        ? const <ApiOrderRefund>[]
+        : _client.rows(json['refunds']).map(ApiOrderRefund.fromJson).toList();
     if (items.any(
           (item) => item.orderId != order.id || item.marketId != order.marketId,
         ) ||
-        history.any((change) => change.orderId != order.id)) {
+        history.any((change) => change.orderId != order.id) ||
+        refunds.any((refund) => refund.orderId != order.id)) {
       throw CatalogFailure.scope;
     }
-    return OrderReadDetail(order: order, items: items, statusHistory: history);
+    return OrderReadDetail(
+      order: order,
+      items: items,
+      statusHistory: history,
+      refunds: refunds,
+    );
   }
 
   void _ensureUpdateAccess() {
