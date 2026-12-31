@@ -49,6 +49,7 @@ import retrofit2.Callback;
 import retrofit2.Response;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
+import vn.edu.vhu.ltdd.marketadmin.api.OrderPaymentActionHelper;
 import vn.edu.vhu.ltdd.marketadmin.api.OrderStatusActionHelper;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 
@@ -92,6 +93,9 @@ public class DonDiChoFragment extends Fragment {
     private final AtomicBoolean dangCapNhatTrangThaiDon = new AtomicBoolean(false);
     @Nullable
     private Call<ApiModels.ItemResponse<ApiModels.Order>> capNhatTrangThaiDangChay = null;
+    private final AtomicBoolean dangXacNhanThanhToan = new AtomicBoolean(false);
+    @Nullable
+    private Call<ApiModels.ItemResponse<ApiModels.Order>> xacNhanThanhToanDangChay = null;
     @Nullable
     private AlertDialog dialogChiTietDangMo = null;
     @Nullable
@@ -130,13 +134,20 @@ public class DonDiChoFragment extends Fragment {
         public String sdtNguoiDiCho;
         public String trangThai;
         public String lyDoHuy;
+        public String paymentMethod;
+        public String paymentStatus;
+        public String paymentReference;
+        public String paymentConfirmedAt;
+        public String paymentConfirmationNote;
 
         public DonDiCho(String id, String maDon, String marketId, String tenCho,
                         String customerId, String tenKhachHang, String sdtKhachHang,
                         String diaChiGiao, String khungGio, String tomTatMon,
                         long phiDichVu, long tongTien, String nguoiDiChoId,
                         String tenNguoiDiCho, String sdtNguoiDiCho,
-                        String trangThai, String lyDoHuy) {
+                        String trangThai, String lyDoHuy,
+                        String paymentMethod, String paymentStatus, String paymentReference,
+                        String paymentConfirmedAt, String paymentConfirmationNote) {
             this.id = id;
             this.maDon = maDon;
             this.marketId = marketId;
@@ -154,6 +165,11 @@ public class DonDiChoFragment extends Fragment {
             this.sdtNguoiDiCho = sdtNguoiDiCho;
             this.trangThai = trangThai;
             this.lyDoHuy = lyDoHuy;
+            this.paymentMethod = OrderPaymentActionHelper.normalizePaymentMethod(paymentMethod);
+            this.paymentStatus = OrderPaymentActionHelper.normalizePaymentStatus(paymentStatus);
+            this.paymentReference = paymentReference != null ? paymentReference.trim() : "";
+            this.paymentConfirmedAt = paymentConfirmedAt != null ? paymentConfirmedAt.trim() : "";
+            this.paymentConfirmationNote = paymentConfirmationNote != null ? paymentConfirmationNote.trim() : "";
         }
     }
 
@@ -441,6 +457,11 @@ public class DonDiChoFragment extends Fragment {
             capNhatTrangThaiDangChay = null;
         }
         dangCapNhatTrangThaiDon.set(false);
+        if (xacNhanThanhToanDangChay != null) {
+            xacNhanThanhToanDangChay.cancel();
+            xacNhanThanhToanDangChay = null;
+        }
+        dangXacNhanThanhToan.set(false);
     }
 
     private void dongDialogChiTietNeuDangMo() {
@@ -687,7 +708,12 @@ public class DonDiChoFragment extends Fragment {
                                             tenShopperHienThi,
                                             "",
                                             o.status != null ? o.status.trim().toLowerCase(Locale.ROOT) : "pending",
-                                            ""
+                                            o.cancellationReason != null ? o.cancellationReason.trim() : "",
+                                            o.paymentMethod,
+                                            o.paymentStatus,
+                                            o.paymentReference,
+                                            o.paymentConfirmedAt,
+                                            o.paymentConfirmationNote
                                     ));
                                 }
                             }
@@ -746,9 +772,11 @@ public class DonDiChoFragment extends Fragment {
                                     Toast.LENGTH_SHORT).show();
                             taiDonTheoCho(MarketRepository.currentMarketId, MarketRepository.currentMarketName);
                         } else {
-                            Toast.makeText(appCtx,
-                                    "Gán người đi chợ thất bại (" + response.code() + ")",
-                                    Toast.LENGTH_SHORT).show();
+                            String errMsg = response.code() == 409
+                                    ? "Không thể gán người đi chợ (409): cần xác nhận nhận tiền cho đơn QR hoặc kiểm tra trạng thái đơn."
+                                    : "Gán người đi chợ thất bại (" + response.code() + ")";
+                            Toast.makeText(appCtx, errMsg, Toast.LENGTH_LONG).show();
+                            taiDonTheoCho(MarketRepository.currentMarketId, MarketRepository.currentMarketName);
                         }
                     }
 
@@ -870,6 +898,7 @@ public class DonDiChoFragment extends Fragment {
 
             boolean hopTuKhoa = TextUtils.isEmpty(tuKhoaTimKiem)
                     || boDauTiengViet(don.maDon).contains(tuKhoaTimKiem)
+                    || boDauTiengViet(don.paymentReference).contains(tuKhoaTimKiem)
                     || boDauTiengViet(don.tenKhachHang).contains(tuKhoaTimKiem)
                     || boDauTiengViet(don.sdtKhachHang).contains(tuKhoaTimKiem)
                     || boDauTiengViet(don.tenNguoiDiCho).contains(tuKhoaTimKiem)
@@ -951,6 +980,21 @@ public class DonDiChoFragment extends Fragment {
             ghiChuTrangThai = " (do người đi chợ hộ cập nhật)";
         }
 
+        boolean laDonQr = OrderPaymentActionHelper.isBankTransfer(don.paymentMethod);
+        boolean daThanhToan = OrderPaymentActionHelper.isPaid(don.paymentStatus);
+        String thongTinThanhToan = "\nPhương thức thanh toán: "
+                + OrderPaymentActionHelper.paymentMethodLabel(don.paymentMethod)
+                + "\nTrạng thái thanh toán: "
+                + OrderPaymentActionHelper.paymentStatusLabel(don.paymentStatus)
+                + (laDonQr && !TextUtils.isEmpty(don.paymentReference)
+                    ? "\nMã đối soát QR: " + don.paymentReference : "")
+                + (!TextUtils.isEmpty(don.paymentConfirmedAt)
+                    ? "\nXác nhận nhận tiền lúc: " + dinhDangThoiGian(don.paymentConfirmedAt) : "")
+                + (!TextUtils.isEmpty(don.paymentConfirmationNote)
+                    ? "\nGhi chú đối soát: " + don.paymentConfirmationNote : "")
+                + (laDonQr && !daThanhToan && !laTrangThaiKetThuc(don.trangThai)
+                    ? "\nLưu ý: BQL cần đối soát sao kê và xác nhận đã nhận tiền trước khi phân công người đi chợ hộ." : "");
+
         return "Mã đơn: " + don.maDon
                 + "\nChợ: " + don.tenCho
                 + "\nKhách hàng: " + rutGonKhachHang(don.tenKhachHang)
@@ -960,6 +1004,7 @@ public class DonDiChoFragment extends Fragment {
                 + "\nMặt hàng: " + don.tomTatMon
                 + "\nPhí đi chợ hộ: " + dinhDangTien(don.phiDichVu)
                 + "\nTổng tiền: " + dinhDangTien(don.tongTien)
+                + thongTinThanhToan
                 + "\nNgười đi chợ hộ: " + nguoiDiCho
                 + "\nTrạng thái: " + layNhanTrangThai(don.trangThai, chuaCoNguoi) + ghiChuTrangThai
                 + (soKn > 0 ? "\nKhiếu nại liên quan: " + soKn + " đơn" : "")
@@ -988,6 +1033,7 @@ public class DonDiChoFragment extends Fragment {
         TextView tvNoiDung = dialogView.findViewById(R.id.tvChiTietDonNoiDung);
         TextView tvThongBao = dialogView.findViewById(R.id.tvChiTietDonThongBao);
         ProgressBar progress = dialogView.findViewById(R.id.progressCapNhatTrangThai);
+        Button btnXacNhanThanhToan = dialogView.findViewById(R.id.btnXacNhanThanhToan);
         Button btnSanSang = dialogView.findViewById(R.id.btnSanSangLayHang);
         Button btnTaiLai = dialogView.findViewById(R.id.btnTaiLaiChiTietDon);
         Button btnXemKhieuNai = dialogView.findViewById(R.id.btnXemKhieuNaiDon);
@@ -1002,13 +1048,22 @@ public class DonDiChoFragment extends Fragment {
             tvTieuDe.setText("Chi tiết đơn " + cur.maDon);
             tvNoiDung.setText(taoNoiDungChiTietDon(cur));
 
+            boolean duDieuKienXacNhanTien = OrderPaymentActionHelper.canConfirmBankTransferPayment(
+                    cur.id, cur.paymentMethod, cur.paymentStatus, cur.trangThai);
+            boolean dangXacNhanTien = dangXacNhanThanhToan.get();
             boolean duDieuKienSanSang = OrderStatusActionHelper.canMarkOrderReady(
                     cur.id, cur.trangThai, cur.nguoiDiChoId);
             boolean dangGui = dangCapNhatTrangThaiDon.get();
+
+            if (btnXacNhanThanhToan != null) {
+                btnXacNhanThanhToan.setVisibility(duDieuKienXacNhanTien ? View.VISIBLE : View.GONE);
+                btnXacNhanThanhToan.setEnabled(duDieuKienXacNhanTien && !dangXacNhanTien && !dangGui && !canTaiLaiViCu[0]);
+                btnXacNhanThanhToan.setText(dangXacNhanTien ? "Đang xác nhận..." : "Xác nhận đã nhận tiền");
+            }
             btnSanSang.setVisibility(duDieuKienSanSang ? View.VISIBLE : View.GONE);
-            btnSanSang.setEnabled(duDieuKienSanSang && !dangGui && !canTaiLaiViCu[0]);
+            btnSanSang.setEnabled(duDieuKienSanSang && !dangGui && !dangXacNhanTien && !canTaiLaiViCu[0]);
             btnSanSang.setText(dangGui ? "Đang cập nhật..." : "Sẵn sàng lấy hàng");
-            progress.setVisibility(dangGui ? View.VISIBLE : View.GONE);
+            progress.setVisibility((dangGui || dangXacNhanTien) ? View.VISIBLE : View.GONE);
 
             List<KhieuNaiFragment.KhieuNai> dsKn = khieuNaiTheoDon.get(cur.id);
             if (dsKn != null && !dsKn.isEmpty()) {
@@ -1043,6 +1098,9 @@ public class DonDiChoFragment extends Fragment {
                 capNhatGiaoDienDialog.run();
             } else if (!dangTaiDon) {
                 canTaiLaiViCu[0] = true;
+                if (btnXacNhanThanhToan != null) {
+                    btnXacNhanThanhToan.setVisibility(View.GONE);
+                }
                 btnSanSang.setVisibility(View.GONE);
                 btnTaiLai.setVisibility(View.VISIBLE);
                 btnTaiLai.setEnabled(true);
@@ -1054,6 +1112,111 @@ public class DonDiChoFragment extends Fragment {
                         : loiTaiDon);
             }
         };
+
+        if (btnXacNhanThanhToan != null) {
+            btnXacNhanThanhToan.setOnClickListener(v -> {
+                if (!dialogActive.get() || !isAdded()) return;
+                DonDiCho cur = donHienTai[0];
+                if (!OrderPaymentActionHelper.canConfirmBankTransferPayment(
+                        cur.id, cur.paymentMethod, cur.paymentStatus, cur.trangThai)) {
+                    capNhatGiaoDienDialog.run();
+                    return;
+                }
+                EditText edtGhiChu = new EditText(ctx);
+                edtGhiChu.setHint("Ghi chú đối soát (không bắt buộc)");
+                int pad = Math.round(16f * getResources().getDisplayMetrics().density);
+                edtGhiChu.setPadding(pad, pad / 2, pad, pad / 2);
+
+                String moTaXacNhan = "Xác nhận BQL đã nhận đủ " + dinhDangTien(cur.tongTien)
+                        + " cho đơn " + cur.maDon
+                        + (TextUtils.isEmpty(cur.paymentReference) ? "" : "\nMã đối soát: " + cur.paymentReference)
+                        + "\n\nSau khi xác nhận, đơn có thể được phân công người đi chợ hộ.";
+
+                new AlertDialog.Builder(ctx)
+                        .setTitle("Xác nhận đã nhận tiền")
+                        .setMessage(moTaXacNhan)
+                        .setView(edtGhiChu)
+                        .setNegativeButton("Hủy", null)
+                        .setPositiveButton("Xác nhận", (confirmDialog, which) -> {
+                            if (!dialogActive.get() || !isAdded()) return;
+                            Context appCtx = requireContext().getApplicationContext();
+                            String ghiChu = edtGhiChu.getText() != null ? edtGhiChu.getText().toString() : null;
+                            tvThongBao.setVisibility(View.GONE);
+                            btnTaiLai.setVisibility(View.GONE);
+                            canTaiLaiViCu[0] = false;
+
+                            Call<ApiModels.ItemResponse<ApiModels.Order>> call =
+                                    OrderPaymentActionHelper.submitConfirmPayment(
+                                            ApiClient.get(appCtx),
+                                            cur.id,
+                                            cur.paymentMethod,
+                                            cur.paymentStatus,
+                                            cur.trangThai,
+                                            ghiChu,
+                                            dangXacNhanThanhToan,
+                                            new OrderPaymentActionHelper.ConfirmPaymentCallback() {
+                                                @Override
+                                                public void onSuccess(ApiModels.Order updatedOrder) {
+                                                    xacNhanThanhToanDangChay = null;
+                                                    if (!isAdded()) return;
+
+                                                    cur.paymentStatus = OrderPaymentActionHelper.normalizePaymentStatus(updatedOrder.paymentStatus);
+                                                    if (!OrderPaymentActionHelper.isBlank(updatedOrder.paymentConfirmedAt)) {
+                                                        cur.paymentConfirmedAt = updatedOrder.paymentConfirmedAt.trim();
+                                                    }
+                                                    if (updatedOrder.paymentConfirmationNote != null) {
+                                                        cur.paymentConfirmationNote = updatedOrder.paymentConfirmationNote.trim();
+                                                    }
+                                                    DonDiCho trongDs = timDonTheoId(cur.id);
+                                                    if (trongDs != null && trongDs != cur) {
+                                                        trongDs.paymentStatus = cur.paymentStatus;
+                                                        trongDs.paymentConfirmedAt = cur.paymentConfirmedAt;
+                                                        trongDs.paymentConfirmationNote = cur.paymentConfirmationNote;
+                                                    }
+                                                    apDungBoLoc();
+
+                                                    if (dialogActive.get()) {
+                                                        canTaiLaiViCu[0] = false;
+                                                        btnTaiLai.setVisibility(View.GONE);
+                                                        tvThongBao.setVisibility(View.VISIBLE);
+                                                        tvThongBao.setBackgroundColor(Color.parseColor("#ECFDF5"));
+                                                        tvThongBao.setTextColor(Color.parseColor("#166534"));
+                                                        tvThongBao.setText("Đã xác nhận nhận tiền chuyển khoản. Đơn hiện có thể phân công người đi chợ hộ.");
+                                                        capNhatGiaoDienDialog.run();
+                                                    }
+
+                                                    Toast.makeText(appCtx,
+                                                            "Đã xác nhận thanh toán cho " + cur.maDon,
+                                                            Toast.LENGTH_SHORT).show();
+                                                    taiDonTheoCho(MarketRepository.currentMarketId, MarketRepository.currentMarketName);
+                                                }
+
+                                                @Override
+                                                public void onError(OrderPaymentActionHelper.ErrorFeedback feedback) {
+                                                    xacNhanThanhToanDangChay = null;
+                                                    if (!isAdded()) return;
+                                                    if (dialogActive.get()) {
+                                                        canTaiLaiViCu[0] = feedback.staleState;
+                                                        tvThongBao.setVisibility(View.VISIBLE);
+                                                        tvThongBao.setBackgroundColor(Color.parseColor("#FEF2F2"));
+                                                        tvThongBao.setTextColor(Color.parseColor("#B91C1C"));
+                                                        tvThongBao.setText(feedback.message);
+                                                        btnTaiLai.setVisibility(feedback.shouldOfferReload ? View.VISIBLE : View.GONE);
+                                                        btnTaiLai.setEnabled(true);
+                                                        capNhatGiaoDienDialog.run();
+                                                    }
+                                                    Toast.makeText(appCtx, feedback.message, Toast.LENGTH_LONG).show();
+                                                }
+                                            });
+
+                            if (call != null) {
+                                xacNhanThanhToanDangChay = call;
+                                capNhatGiaoDienDialog.run();
+                            }
+                        })
+                        .show();
+            });
+        }
 
         btnSanSang.setOnClickListener(v -> {
             if (!dialogActive.get() || !isAdded()) return;
@@ -1178,6 +1341,13 @@ public class DonDiChoFragment extends Fragment {
     private void moDialogGanNguoi(DonDiCho don, boolean choPhepGiuDangTim) {
         if (getContext() == null) return;
 
+        if (!OrderPaymentActionHelper.canAssignShopper(don.trangThai, don.paymentMethod, don.paymentStatus)) {
+            Toast.makeText(getContext(),
+                    "Đơn chuyển khoản QR cần BQL mở chi tiết và xác nhận đã nhận tiền trước khi phân công.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+
         if (danhSachNguoiDiCho.isEmpty()) {
             String thongBao = !TextUtils.isEmpty(thongBaoLoiShopper)
                     ? thongBaoLoiShopper
@@ -1279,6 +1449,17 @@ public class DonDiChoFragment extends Fragment {
                     + (TextUtils.isEmpty(don.khungGio) ? "" : "\n" + don.khungGio));
             holder.tvDanhSachMonTomTat.setText("Địa chỉ: " + don.diaChiGiao);
             holder.tvTongTienDon.setText("Tổng tiền: " + dinhDangTien(don.tongTien));
+            if (holder.tvThanhToanDon != null) {
+                holder.tvThanhToanDon.setText(OrderPaymentActionHelper.buildListPaymentSummary(
+                        don.paymentMethod, don.paymentStatus, don.paymentReference));
+                if (OrderPaymentActionHelper.isPaid(don.paymentStatus)) {
+                    holder.tvThanhToanDon.setTextColor(Color.parseColor("#15803D"));
+                } else if (OrderPaymentActionHelper.isBankTransfer(don.paymentMethod)) {
+                    holder.tvThanhToanDon.setTextColor(Color.parseColor("#B45309"));
+                } else {
+                    holder.tvThanhToanDon.setTextColor(Color.parseColor("#475569"));
+                }
+            }
 
             boolean chuaCoNguoi = !daGanNguoiDiCho(don);
             if (chuaCoNguoi) {
@@ -1338,11 +1519,21 @@ public class DonDiChoFragment extends Fragment {
             }
 
             boolean daKetThuc = laTrangThaiKetThuc(don.trangThai);
+            boolean duocGan = OrderPaymentActionHelper.canAssignShopper(
+                    don.trangThai, don.paymentMethod, don.paymentStatus);
             holder.btnGanNguoiDiCho.setVisibility(daKetThuc ? View.GONE : View.VISIBLE);
-            if ("pending".equals(don.trangThai) && chuaCoNguoi) {
-                holder.btnGanNguoiDiCho.setText("Gán người ›");
+            if (!daKetThuc && !duocGan) {
+                holder.btnGanNguoiDiCho.setEnabled(false);
+                holder.btnGanNguoiDiCho.setAlpha(0.55f);
+                holder.btnGanNguoiDiCho.setText("Chờ nhận tiền");
             } else {
-                holder.btnGanNguoiDiCho.setText(chuaCoNguoi ? "Gán người ›" : "Đổi người ›");
+                holder.btnGanNguoiDiCho.setEnabled(true);
+                holder.btnGanNguoiDiCho.setAlpha(1.0f);
+                if ("pending".equals(don.trangThai) && chuaCoNguoi) {
+                    holder.btnGanNguoiDiCho.setText("Gán người ›");
+                } else {
+                    holder.btnGanNguoiDiCho.setText(chuaCoNguoi ? "Gán người ›" : "Đổi người ›");
+                }
             }
             holder.btnGanNguoiDiCho.setMaxLines(1);
             holder.btnGanNguoiDiCho.setEllipsize(TextUtils.TruncateAt.END);
@@ -1370,7 +1561,7 @@ public class DonDiChoFragment extends Fragment {
         static class DonViewHolder extends RecyclerView.ViewHolder {
             View viewTrangThaiStripe;
             TextView tvMaDonHang, tvBadgeTrangThaiDon, tvKhachHangDon, tvDanhSachMonTomTat,
-                    tvTongTienDon, tvNguoiDiChoDon, tvGhiChuHuyDon;
+                    tvTongTienDon, tvThanhToanDon, tvNguoiDiChoDon, tvGhiChuHuyDon;
             Button btnChiTietDon, btnGanNguoiDiCho;
 
             DonViewHolder(@NonNull View itemView) {
@@ -1381,6 +1572,7 @@ public class DonDiChoFragment extends Fragment {
                 tvKhachHangDon = itemView.findViewById(R.id.tvKhachHangDon);
                 tvDanhSachMonTomTat = itemView.findViewById(R.id.tvDanhSachMonTomTat);
                 tvTongTienDon = itemView.findViewById(R.id.tvTongTienDon);
+                tvThanhToanDon = itemView.findViewById(R.id.tvThanhToanDon);
                 tvNguoiDiChoDon = itemView.findViewById(R.id.tvNguoiDiChoDon);
                 tvGhiChuHuyDon = itemView.findViewById(R.id.tvGhiChuHuyDon);
                 btnChiTietDon = itemView.findViewById(R.id.btnChiTietDon);

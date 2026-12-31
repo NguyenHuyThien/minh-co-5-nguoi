@@ -116,6 +116,12 @@ public interface ApiService {
             @Body ApiModels.AssignShopperRequest body
     );
 
+    @PATCH("orders/{id}/payment/confirm")
+    Call<ApiModels.ItemResponse<ApiModels.Order>> confirmOrderPayment(
+            @Path("id") String id,
+            @Body ApiModels.ConfirmPaymentRequest body
+    );
+
     @GET("complaints")
     Call<ApiModels.ListResponse<ApiModels.Complaint>> getComplaints(
             @Query("status") String status,

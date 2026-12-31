@@ -58,10 +58,23 @@
     </ScrollView>
 
     <Button
-        android:id="@+id/btnSanSangLayHang"
+        android:id="@+id/btnXacNhanThanhToan"
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:layout_marginTop="14dp"
+        android:backgroundTint="#0369A1"
+        android:text="Xác nhận đã nhận tiền"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:cornerRadius="10dp" />
+
+    <Button
+        android:id="@+id/btnSanSangLayHang"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="10dp"
         android:backgroundTint="#15803D"
         android:text="Sẵn sàng lấy hàng"
         android:textAllCaps="false"

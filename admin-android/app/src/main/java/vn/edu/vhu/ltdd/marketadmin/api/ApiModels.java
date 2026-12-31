@@ -207,6 +207,22 @@ public class ApiModels {
         public double deliveryFee;
         @SerializedName("total_amount")
         public double totalAmount;
+        @SerializedName("payment_method")
+        public String paymentMethod;
+        @SerializedName("payment_status")
+        public String paymentStatus;
+        @SerializedName("payment_reference")
+        public String paymentReference;
+        @SerializedName("payment_confirmed_by")
+        public String paymentConfirmedBy;
+        @SerializedName("payment_confirmed_by_name")
+        public String paymentConfirmedByName;
+        @SerializedName("payment_confirmed_at")
+        public String paymentConfirmedAt;
+        @SerializedName("payment_confirmation_note")
+        public String paymentConfirmationNote;
+        @SerializedName("cancellation_reason")
+        public String cancellationReason;
         public String status;
         @SerializedName("created_at")
         public String createdAt;
@@ -247,6 +263,14 @@ public class ApiModels {
 
         public UpdateStatusRequest(String status) {
             this.status = status;
+        }
+    }
+
+    public static class ConfirmPaymentRequest {
+        public String note;
+
+        public ConfirmPaymentRequest(String note) {
+            this.note = note;
         }
     }
 
