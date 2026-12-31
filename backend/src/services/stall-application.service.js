@@ -1,7 +1,6 @@
 // stall-application.service.js
 // Service xử lý nghiệp vụ đăng ký mở sạp, xét duyệt và từ chối đơn
 
-const { randomUUID } = require('crypto');
 const authRepository = require('../repositories/auth.repository');
 const applicationRepository = require('../repositories/stall-application.repository');
 const { USER_ROLES } = require('../constants/roles');
@@ -101,17 +100,6 @@ function normalizePagination({ page, limit } = {}) {
     page: Number(page) || DEFAULT_PAGE,
     limit: Number(limit) || DEFAULT_LIMIT,
   };
-}
-// Sinh mã sạp ngẫu nhiên, duy nhất trong chợ
-async function generateUniqueStallCode(marketId, db) {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const stallCode = `S-${randomUUID().slice(0, 8).toUpperCase()}`;
-    const exists = await applicationRepository.stallCodeExists(marketId, stallCode, db);
-    if (!exists) {
-      return stallCode;
-    }
-  }
-  throw createError('Unable to generate a unique stall code', 500, 'STALL_CODE_GENERATION_FAILED');
 }
 // Merchant gửi đơn đăng ký mở sạp (tối đa 2 sạp không bị từ chối trong cùng 1 chợ, tối đa 1 đơn chờ duyệt đồng thời)
 async function submitApplication(userId, data) {
@@ -262,9 +250,21 @@ async function getApplicationById(reviewerId, applicationId) {
   }
   return application;
 }
-// Admin duyệt đơn: cập nhật vị trí trống nếu có stall_id, ngược lại tạo sạp mới (tự cấp owner_slot 1 hoặc 2)
-async function approveApplication(reviewerId, applicationId) {
+// Admin duyệt đơn: gán đúng ô sạp trống có sẵn (từ stallId Admin chọn hoặc stall_id có sẵn ở hồ sơ cũ),
+// không tự tạo mới sạp hay tự chọn ô khi hồ sơ chưa có vị trí.
+async function approveApplication(reviewerId, applicationId, options = {}) {
   await requireActiveUser(reviewerId, USER_ROLES.ADMIN);
+
+  const rawRequestedStallId =
+    typeof options === 'string'
+      ? options
+      : options && (options.stallId !== undefined ? options.stallId : options.stall_id);
+  const requestedStallId =
+    rawRequestedStallId !== undefined &&
+    rawRequestedStallId !== null &&
+    String(rawRequestedStallId).trim() !== ''
+      ? String(rawRequestedStallId).trim()
+      : null;
 
   let applicationIdValue;
   try {
@@ -277,7 +277,18 @@ async function approveApplication(reviewerId, applicationId) {
         throw createError('Application has already been processed', 409, 'APPLICATION_PROCESSED');
       }
 
-      // Khóa dòng người nộp đơn để tuần tự hóa đếm sạp và gán owner_slot (1 hoặc 2) khi có nhiều duyệt đồng thời
+      // Hồ sơ cũ đã gắn sẵn stall_id: giữ tương thích khi Admin không truyền stallId mới;
+      // hồ sơ mới chưa gắn stall_id: bắt buộc Admin chọn rõ một ô sạp trống có sẵn.
+      const targetStallId = requestedStallId || application.stall_id || null;
+      if (!targetStallId) {
+        throw createError(
+          'A vacant stallId in the application market and area is required to approve this application',
+          400,
+          'STALL_POSITION_REQUIRED'
+        );
+      }
+
+      // Khóa dòng người nộp đơn trước khi khóa sạp (khớp thứ tự khóa với submitApplication)
       await applicationRepository.lockUserForUpdate(application.applicant_id, client);
 
       const activeStallCount = await applicationRepository.countActiveStallsForOwner(
@@ -293,73 +304,73 @@ async function approveApplication(reviewerId, applicationId) {
         );
       }
 
-      if (application.stall_id) {
-        const position = await applicationRepository.findStallByIdForUpdate(application.stall_id, client);
-        if (
-          !position ||
-          position.market_id !== application.market_id ||
-          position.area_id !== application.area_id ||
-          position.owner_id !== null ||
-          position.status !== 'pending'
-        ) {
-          throw createError(
-            'The requested stall position is not available',
-            409,
-            'STALL_POSITION_UNAVAILABLE'
-          );
-        }
-
-        // Cập nhật đơn sang approved trước để trigger trg_apply_position không xử lý trùng lặp khi cập nhật sạp
-        await applicationRepository.updateDecision(
-          applicationId,
-          { status: 'approved', adminNote: null, reviewedAt: new Date() },
-          client
+      // Khóa dòng vị trí sạp đích (FOR UPDATE) để hai lượt duyệt tranh cùng một ô chỉ có một lượt thành công
+      const position = await applicationRepository.findStallByIdForUpdate(targetStallId, client);
+      if (!position) {
+        throw createError('Stall position not found', 404, 'STALL_NOT_FOUND');
+      }
+      if (position.market_id !== application.market_id || position.area_id !== application.area_id) {
+        throw createError(
+          'The selected stall position does not belong to the application market and area',
+          400,
+          'STALL_LOCATION_MISMATCH'
         );
-
-        const assigned = await applicationRepository.assignVacantStall(
-          application.stall_id,
-          {
-            ownerId: application.applicant_id,
-            name: application.requested_stall_name,
-            description: application.business_description,
-            contactPhone: application.contact_phone,
-          },
-          client
+      }
+      if (position.owner_id !== null || position.status !== 'pending') {
+        throw createError(
+          'The requested stall position is not available',
+          409,
+          'STALL_POSITION_UNAVAILABLE'
         );
-        if (!assigned) {
-          throw createError(
-            'The requested stall position is not available',
-            409,
-            'STALL_POSITION_UNAVAILABLE'
-          );
-        }
-      } else {
-        const stallCode = await generateUniqueStallCode(application.market_id, client);
-        await applicationRepository.createStall(
-          {
-            marketId: application.market_id,
-            areaId: application.area_id,
-            stallCode,
-            name: application.requested_stall_name,
-            description: application.business_description,
-            ownerId: application.applicant_id,
-            contactPhone: application.contact_phone,
-            status: 'approved',
-          },
-          client
-        );
+      }
 
-        await applicationRepository.updateDecision(
-          applicationId,
-          { status: 'approved', adminNote: null, reviewedAt: new Date() },
-          client
+      // Tránh ghi đè ô đã gắn với một hồ sơ chờ duyệt khác (và tránh trigger trg_apply_position tự duyệt nhầm)
+      const pendingPositionApp = await applicationRepository.findPendingByStallId(
+        targetStallId,
+        client
+      );
+      if (pendingPositionApp && pendingPositionApp.id !== application.id) {
+        throw createError(
+          'This stall position already has a pending application',
+          409,
+          'STALL_POSITION_TAKEN'
+        );
+      }
+
+      // Cập nhật hồ sơ sang approved và gắn stall_id trước khi cập nhật sạp
+      await applicationRepository.updateDecision(
+        applicationId,
+        {
+          status: 'approved',
+          stallId: targetStallId,
+          adminNote: null,
+          reviewedAt: new Date(),
+        },
+        client
+      );
+
+      const assigned = await applicationRepository.assignVacantStall(
+        targetStallId,
+        {
+          ownerId: application.applicant_id,
+          name: application.requested_stall_name,
+          description: application.business_description,
+          contactPhone: application.contact_phone,
+        },
+        client
+      );
+      if (!assigned) {
+        throw createError(
+          'The requested stall position is not available',
+          409,
+          'STALL_POSITION_UNAVAILABLE'
         );
       }
 
       return application.id;
     });
   } catch (dbError) {
-    // Chuyển lỗi unique index / trigger (uq_owner_slot, CHECK) thành lỗi HTTP 409/400
+    // Chuyển lỗi unique index / trigger (uq_owner_slot, fk_requested_position, CHECK) thành lỗi HTTP 409/400
     throw mapOwnershipConflict(dbError);
   }
 

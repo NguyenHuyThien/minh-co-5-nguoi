@@ -66,6 +66,51 @@ function validateApplicationStatus(req, res, next) {
   }
   next();
 }
+// Kiểm tra dữ liệu duyệt đơn đăng ký mở sạp (nhận stallId/stall_id tùy chọn để gán ô sạp trống)
+function validateApproveBody(req, res, next) {
+  const rawBody = req.body;
+  if (rawBody === undefined || rawBody === null) {
+    req.validatedApproveStallId = null;
+    return next();
+  }
+  if (typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['stallId', 'stall_id']);
+  for (const key of Object.keys(rawBody)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+
+  if (
+    rawBody.stallId !== undefined &&
+    rawBody.stall_id !== undefined &&
+    rawBody.stallId !== rawBody.stall_id
+  ) {
+    errors.push('Conflicting stallId and stall_id values');
+  }
+
+  const rawStallId = rawBody.stallId !== undefined ? rawBody.stallId : rawBody.stall_id;
+  let validatedStallId = null;
+  if (rawStallId !== undefined && rawStallId !== null && String(rawStallId).trim() !== '') {
+    const trimmed = String(rawStallId).trim();
+    if (!UUID_REGEX.test(trimmed)) {
+      errors.push('Invalid stallId format');
+    } else {
+      validatedStallId = trimmed;
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedApproveStallId = validatedStallId;
+  return next();
+}
 // Kiểm tra lý do từ chối do admin gửi lên
 function validateRejectBody(req, res, next) {
   const reason = String((req.body && req.body.reason) || '').trim();
@@ -81,5 +126,6 @@ function validateRejectBody(req, res, next) {
 module.exports = {
   validateCreateApplication,
   validateApplicationStatus,
+  validateApproveBody,
   validateRejectBody,
 };

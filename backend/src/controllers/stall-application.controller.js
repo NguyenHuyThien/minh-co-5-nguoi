@@ -47,10 +47,16 @@ async function getById(req, res, next) {
     next(error);
   }
 }
-// Admin duyệt đơn và tạo sạp tương ứng
+// Admin duyệt đơn và gán vị trí sạp trống tương ứng
 async function approveApplication(req, res, next) {
   try {
-    const application = await applicationService.approveApplication(req.user.id, req.params.id);
+    const stallId =
+      req.validatedApproveStallId !== undefined
+        ? req.validatedApproveStallId
+        : req.body && (req.body.stallId || req.body.stall_id);
+    const application = await applicationService.approveApplication(req.user.id, req.params.id, {
+      stallId,
+    });
     res.json({ data: application });
   } catch (error) {
     next(error);

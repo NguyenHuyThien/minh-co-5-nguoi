@@ -47,6 +47,26 @@ public interface ApiService {
             @Body Map<String, String> body
     );
 
+    @GET("stall-applications")
+    Call<ApiModels.ListResponse<ApiModels.StallApplication>> getStallApplications(
+            @Query("marketId") String marketId,
+            @Query("status") String status,
+            @Query("page") int page,
+            @Query("limit") int limit
+    );
+
+    @PATCH("stall-applications/{id}/approve")
+    Call<ApiModels.ItemResponse<ApiModels.StallApplication>> approveStallApplication(
+            @Path("id") String id,
+            @Body Map<String, String> body
+    );
+
+    @PATCH("stall-applications/{id}/reject")
+    Call<ApiModels.ItemResponse<ApiModels.StallApplication>> rejectStallApplication(
+            @Path("id") String id,
+            @Body Map<String, String> body
+    );
+
     @GET("products")
     Call<ApiModels.ListResponse<ApiModels.Product>> getProducts(
             @Query("stallId") String stallId,

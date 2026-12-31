@@ -8,6 +8,7 @@ const roleMiddleware = require('../middleware/role.middleware');
 const {
   validateCreateApplication,
   validateApplicationStatus,
+  validateApproveBody,
   validateRejectBody,
 } = require('../validators/stall-application.validator');
 const {
@@ -70,6 +71,7 @@ router.patch(
   authMiddleware,
   roleMiddleware([USER_ROLES.ADMIN]),
   validateIdParam,
+  validateApproveBody,
   controller.approveApplication
 );
 

@@ -135,16 +135,6 @@
                 android:text="Từ chối"
                 android:textAllCaps="false"
                 android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnLocLocked"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Đã khóa"
-                android:textAllCaps="false"
-                android:textSize="12sp" />
         </LinearLayout>
     </HorizontalScrollView>
 

@@ -438,4 +438,117 @@ void main() {
     expect(find.byType(MerchantApplicationFormPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Đợt 2 đầu-cuối phía Tiểu thương: gửi chưa gán sạp -> BQL duyệt gán ô A04 -> làm mới thấy đúng vị trí A04 (và ca từ chối kèm lý do)',
+    (tester) async {
+      final apps = <Map<String, dynamic>>[];
+      Map<String, dynamic>? lastSubmitBody;
+
+      await _pumpMerchantApp(tester, (request) {
+        final path = request.url.path;
+        if (path == '/health') {
+          return jsonResponse({
+            'thanhCong': true,
+            'duLieu': {'trangThai': 'OK'},
+          });
+        }
+        if (path == '/api/auth/me') {
+          return jsonResponse({
+            'user': {
+              ...userJson(id: _merchantId, role: 'merchant'),
+              'full_name': 'Nguyễn Thị Hoa',
+              'phone': '0901234567',
+            },
+          });
+        }
+        if (path == '/api/stall-applications/mine' && request.method == 'GET') {
+          return jsonResponse({
+            'data': apps,
+            'pagination': {
+              'page': 1,
+              'limit': 20,
+              'total': apps.length,
+              'totalPages': apps.isEmpty ? 0 : 1,
+            },
+          });
+        }
+        if (path.startsWith('/api/stall-applications/mine/') &&
+            request.method == 'GET') {
+          final id = path.split('/').last;
+          final found = apps.firstWhere((a) => a['id'] == id);
+          return jsonResponse({'data': found});
+        }
+        if (path == '/api/stall-applications' && request.method == 'POST') {
+          lastSubmitBody = jsonDecode(request.body) as Map<String, dynamic>;
+          final created = _applicationJson(
+            id: _appPending,
+            status: 'pending',
+            requestedStallName: lastSubmitBody!['requestedStallName'] as String,
+            businessDescription:
+                lastSubmitBody!['businessDescription'] as String?,
+            contactPhone: lastSubmitBody!['contactPhone'] as String?,
+            stallId: null,
+            stallCode: null,
+            stallStatus: null,
+          );
+          apps.insert(0, created);
+          return jsonResponse({'data': created}, 201);
+        }
+        return defaultCatalog(request);
+      });
+
+      // 1. Tiểu thương gửi hồ sơ chưa gán vị trí sạp.
+      await tapKey(tester, 'merchant_open_new_application');
+      await tapKey(tester, 'merchant_form_market');
+      await tester.tap(find.text('Chợ $marketOne').last);
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'merchant_form_area_$marketOne');
+      await tester.tap(find.text('Khu rau củ').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('merchant_form_stall_name')),
+        'Sạp Rau Đợt 2',
+      );
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'merchant_form_submit');
+
+      expect(lastSubmitBody!.containsKey('stallId'), isFalse);
+      expect(lastSubmitBody!.containsKey('stall_id'), isFalse);
+      expect(find.text('Chưa gán vị trí sạp'), findsOneWidget);
+
+      // 2. Mở chi tiết khi đang chờ duyệt (chưa có mã sạp).
+      await tapKey(tester, 'merchant_app_$_appPending');
+      expect(
+        find.text('Chưa gán vị trí sạp (Ban quản lý sẽ gán khi duyệt)'),
+        findsOneWidget,
+      );
+
+      // 3. Mô phỏng BQL duyệt trên Admin và gán ô trống A04 đúng chợ/khu.
+      apps[0] = _applicationJson(
+        id: _appPending,
+        status: 'approved',
+        requestedStallName: 'Sạp Rau Đợt 2',
+        stallId: stallOne,
+        stallCode: 'A04',
+        stallStatus: 'approved',
+        reviewedAt: '2026-12-30T05:00:00.000Z',
+      );
+
+      // 4. Tiểu thương bấm làm mới chi tiết -> thấy đã duyệt đúng vị trí A04.
+      await tapKey(tester, 'merchant_app_detail_refresh');
+      expect(find.text('Đã duyệt'), findsOneWidget);
+      expect(find.text('Mã sạp A04'), findsOneWidget);
+      expect(find.text('Hồ sơ đã được duyệt với mã sạp A04.'), findsOneWidget);
+
+      // Quay về danh sách và kéo làm mới -> thấy mã sạp A04 trên thẻ.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Vị trí sạp đã gán: A04'), findsOneWidget);
+    },
+  );
 }

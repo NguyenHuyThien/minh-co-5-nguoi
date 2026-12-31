@@ -40,6 +40,8 @@ import retrofit2.Response;
 import vn.edu.vhu.ltdd.marketadmin.adapter.SapHangAdapter;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiClient;
 import vn.edu.vhu.ltdd.marketadmin.api.ApiModels;
+import vn.edu.vhu.ltdd.marketadmin.api.StallApplicationLoader;
+import vn.edu.vhu.ltdd.marketadmin.api.StallPositionSelectionHelper;
 import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 import vn.edu.vhu.ltdd.marketadmin.model.SapHang;
 import vn.edu.vhu.ltdd.marketadmin.model.TieuThuong;
@@ -58,6 +60,7 @@ public class SoDoChoFragment extends Fragment {
     private TextView tvChuThichCotD;
 
     private final Set<String> dangCapNhatStallIds = new HashSet<>();
+    private int mapRequestVersion;
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuSapTheoCho(marketId);
@@ -67,8 +70,12 @@ public class SoDoChoFragment extends Fragment {
                 if (!isAdded() || getActivity() == null) return;
                 getActivity().runOnUiThread(() -> {
                     if (!isAdded()) return;
-                    capNhatChuThichCot();
-                    locVaHienThiDanhSach();
+                    if (TextUtils.isEmpty(stallId)) {
+                        taiDuLieuSapTheoCho(MarketRepository.currentMarketId);
+                    } else {
+                        capNhatChuThichCot();
+                        locVaHienThiDanhSach();
+                    }
                 });
             };
 
@@ -127,6 +134,7 @@ public class SoDoChoFragment extends Fragment {
     @Override
     public void onStop() {
         super.onStop();
+        mapRequestVersion++;
         dangCapNhatStallIds.clear();
         MarketRepository.removeMarketChangeListener(marketListener);
         MarketRepository.removeStallStatusChangeListener(stallStatusListener);
@@ -177,18 +185,9 @@ public class SoDoChoFragment extends Fragment {
     private void locVaHienThiDanhSach() {
         if (adapter == null) return;
         List<SapHang> ketQua = new ArrayList<>();
-        int demChoDuyet = 0;
-
         for (SapHang sap : MarketRepository.dsSap) {
             if (sap == null) continue;
-            if (sap.trangThai == 1) {
-                demChoDuyet++;
-            }
             ketQua.add(sap);
-        }
-
-        if (tvBadgeKiemDuyetCho != null) {
-            tvBadgeKiemDuyetCho.setText(demChoDuyet + " chờ duyệt");
         }
 
         adapter.setData(sapXepLuoiCotCoDinh(ketQua));
@@ -710,7 +709,10 @@ public class SoDoChoFragment extends Fragment {
     }
 
     private void taiDuLieuSapTheoCho(String marketId) {
+        int currentVersion = ++mapRequestVersion;
+        if (tvBadgeKiemDuyetCho != null) tvBadgeKiemDuyetCho.setText("Đang tải…");
         if (getContext() == null || marketId == null || marketId.trim().isEmpty()) {
+            if (tvBadgeKiemDuyetCho != null) tvBadgeKiemDuyetCho.setText("—");
             capNhatChuThichCot();
             locVaHienThiDanhSach();
             return;
@@ -723,23 +725,46 @@ public class SoDoChoFragment extends Fragment {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Area>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Area>> response) {
-                        if (!isAdded()) return;
+                        if (!yeuCauSoDoConHieuLuc(currentVersion)) return;
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
                             MarketRepository.capNhatDanhSachKhuVuc(response.body().data);
                         }
-                        taiDanhSachSap(targetMarketId);
+                        taiHoSoVaDanhSachSap(targetMarketId, currentVersion);
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Area>> call,
                                           @NonNull Throwable t) {
-                        if (!isAdded()) return;
-                        taiDanhSachSap(targetMarketId);
+                        if (!yeuCauSoDoConHieuLuc(currentVersion)) return;
+                        taiHoSoVaDanhSachSap(targetMarketId, currentVersion);
                     }
                 });
     }
 
-    private void taiDanhSachSap(String targetMarketId) {
+    private boolean yeuCauSoDoConHieuLuc(int version) {
+        return isAdded() && adapter != null && version == mapRequestVersion;
+    }
+
+    private void taiHoSoVaDanhSachSap(String marketId, int version) {
+        StallApplicationLoader.load(ApiClient.get(requireContext()), marketId, "pending",
+                () -> yeuCauSoDoConHieuLuc(version),
+                applications -> {
+                    Set<String> sapCoHoSo = StallPositionSelectionHelper.collectPendingStallIds(
+                            applications, null);
+                    if (tvBadgeKiemDuyetCho != null) {
+                        tvBadgeKiemDuyetCho.setText(applications.size() + " chờ duyệt");
+                    }
+                    taiDanhSachSap(marketId, version, sapCoHoSo);
+                },
+                message -> {
+                    if (tvBadgeKiemDuyetCho != null) {
+                        tvBadgeKiemDuyetCho.setText("Không tải được");
+                    }
+                    taiDanhSachSap(marketId, version, Collections.emptySet());
+                });
+    }
+
+    private void taiDanhSachSap(String targetMarketId, int version, Set<String> sapCoHoSo) {
         if (getContext() == null) return;
 
         ApiClient.get(getContext()).getStalls(targetMarketId, null, null)
@@ -747,7 +772,7 @@ public class SoDoChoFragment extends Fragment {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {
-                        if (!isAdded()) return;
+                        if (!yeuCauSoDoConHieuLuc(version)) return;
 
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
                             List<SapHang> danhSachMoi = new ArrayList<>();
@@ -762,8 +787,11 @@ public class SoDoChoFragment extends Fragment {
                                 String itemMarketId = st.marketId != null ? st.marketId.trim() : "";
                                 if (!targetMarketId.equals(itemMarketId)) continue;
 
-                                int trangThaiSo = quyDoiTrangThaiSap(st.status);
                                 String stallId = st.id != null ? st.id.trim() : "";
+                                int trangThaiSo = quyDoiTrangThaiSap(
+                                        st.status,
+                                        sapCoHoSo.contains(StallPositionSelectionHelper.normalizeId(stallId))
+                                );
                                 String maSap = (st.stallCode != null && !st.stallCode.trim().isEmpty())
                                         ? st.stallCode.trim() : stallId;
                                 String khuVuc = MarketRepository.layTenKhuVuc(st.areaId);
@@ -823,7 +851,7 @@ public class SoDoChoFragment extends Fragment {
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                           @NonNull Throwable t) {
-                        if (!isAdded()) return;
+                        if (!yeuCauSoDoConHieuLuc(version)) return;
                         Toast.makeText(getContext(),
                                 "Lỗi kết nối khi tải sơ đồ sạp",
                                 Toast.LENGTH_SHORT).show();
@@ -833,14 +861,14 @@ public class SoDoChoFragment extends Fragment {
                 });
     }
 
-    private int quyDoiTrangThaiSap(String status) {
+    private int quyDoiTrangThaiSap(String status, boolean coHoSoChoDuyet) {
         if (status == null) return 0;
         switch (status.toLowerCase(Locale.ROOT)) {
             case "approved":
             case "active":
                 return 2;
             case "pending":
-                return 1;
+                return coHoSoChoDuyet ? 1 : 0;
             case "locked":
                 return -2;
             case "rejected":

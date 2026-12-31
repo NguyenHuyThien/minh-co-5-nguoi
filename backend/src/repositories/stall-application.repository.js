@@ -194,17 +194,24 @@ async function findByIdForUpdate(id, db = pool) {
   const { rows } = await db.query(`${APPLICATION_SELECT} WHERE sa.id = $1 FOR UPDATE OF sa`, [id]);
   return rows[0] || null;
 }
-// Cập nhật trạng thái xử lý đơn đăng ký
-async function updateDecision(id, { status, adminNote, reviewedAt }, db = pool) {
+// Cập nhật trạng thái xử lý đơn đăng ký và gắn stall_id nếu BQL chọn vị trí trống khi duyệt
+async function updateDecision(id, { status, adminNote, reviewedAt, stallId }, db = pool) {
   const query = `
     UPDATE stall_applications
     SET status = $2,
         admin_note = COALESCE($3, admin_note),
-        reviewed_at = $4
+        reviewed_at = $4,
+        stall_id = COALESCE($5, stall_id)
     WHERE id = $1
     RETURNING *
   `;
-  const { rows } = await db.query(query, [id, status, adminNote || null, reviewedAt]);
+  const { rows } = await db.query(query, [
+    id,
+    status,
+    adminNote || null,
+    reviewedAt,
+    stallId || null,
+  ]);
   return rows[0] || null;
 }
 // Tạo sạp mới trong database

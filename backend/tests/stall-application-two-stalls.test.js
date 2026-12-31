@@ -63,12 +63,15 @@ const fakeApplicationRepository = {
   },
   findById: async (id) => state.applications.find((a) => a.id === id) || null,
   findByIdForUpdate: async (id) => state.applications.find((a) => a.id === id) || null,
-  updateDecision: async (id, { status, adminNote, reviewedAt }) => {
+  updateDecision: async (id, { status, adminNote, reviewedAt, stallId }) => {
     const record = state.applications.find((a) => a.id === id);
     if (!record) return null;
     record.status = status;
     record.admin_note = adminNote || null;
     record.reviewed_at = reviewedAt;
+    if (stallId) {
+      record.stall_id = stallId;
+    }
     return record;
   },
   createStall: async (data) => {

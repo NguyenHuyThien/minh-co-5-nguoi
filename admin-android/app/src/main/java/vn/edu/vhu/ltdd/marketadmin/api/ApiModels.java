@@ -105,6 +105,41 @@ public class ApiModels {
         public String rejectionReason;
     }
 
+    public static class StallApplication {
+        public String id;
+        public String status;
+        @SerializedName("market_id")
+        public String marketId;
+        @SerializedName("area_id")
+        public String areaId;
+        @SerializedName("stall_id")
+        public String stallId;
+        @SerializedName("stall_code")
+        public String stallCode;
+        @SerializedName("stall_status")
+        public String stallStatus;
+        @SerializedName("market_name")
+        public String marketName;
+        @SerializedName("area_name")
+        public String areaName;
+        @SerializedName("applicant_id")
+        public String applicantId;
+        @SerializedName("applicant_name")
+        public String applicantName;
+        @SerializedName("requested_stall_name")
+        public String requestedStallName;
+        @SerializedName("business_description")
+        public String businessDescription;
+        @SerializedName("contact_phone")
+        public String contactPhone;
+        @SerializedName("admin_note")
+        public String adminNote;
+        @SerializedName("created_at")
+        public String createdAt;
+        @SerializedName("reviewed_at")
+        public String reviewedAt;
+    }
+
     public static class Product {
         public String id;
         @SerializedName("stall_id")

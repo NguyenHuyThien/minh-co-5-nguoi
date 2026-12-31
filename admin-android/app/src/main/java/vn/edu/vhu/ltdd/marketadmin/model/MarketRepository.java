@@ -104,6 +104,18 @@ public class MarketRepository {
         }
     }
 
+    public static Map<String, String> layBanDoTenKhuVuc() {
+        return new HashMap<>(areaNameMap);
+    }
+
+    public static void thongBaoCapNhatSoDo() {
+        for (OnStallStatusChangeListener l : new ArrayList<>(stallListeners)) {
+            if (l != null) {
+                l.onStallStatusChanged("", 2, "");
+            }
+        }
+    }
+
     public static String layTenKhuVuc(String areaId) {
         if (areaId != null && !areaId.trim().isEmpty()) {
             String mapped = areaNameMap.get(areaId.trim());
