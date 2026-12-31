@@ -1,38 +1,45 @@
--- Migration 006: Bổ sung cột phân loại khiếu nại (category) và chỉ mục lọc trạng thái cho bảng complaints.
--- Lưu ý:
---   - Cột category cho phép NULL để an toàn tuyệt đối với toàn bộ dữ liệu khiếu nại hiện có.
---   - Không chỉnh sửa các migration cũ (001..005) và không làm thay đổi trạng thái đơn hàng/thanh toán.
---   - An toàn và có thể chạy lại nhiều lần (idempotent).
---   - Không chạy trực tiếp trên Supabase production từ mã nguồn backend; người phụ trách Database rà soát và áp dụng.
+-- Migration 006: Bổ sung phân loại khiếu nại và chỉ mục hỗ trợ Admin/BQL.
+-- An toàn với dữ liệu cũ: category cho phép NULL; không thay đổi đơn hàng/thanh toán.
+-- Có thể chạy lại nhiều lần (idempotent).
+-- Rà soát tên bảng/cột với schema hiện tại trước khi chạy trên production.
 
 BEGIN;
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = public, pg_catalog;
 
--- 1. Bổ sung cột phân loại khiếu nại (có thể để trống với các khiếu nại chưa được Admin/BQL phân loại).
-ALTER TABLE complaints
+-- 1. Thêm trường phân loại khiếu nại.
+-- Dùng VARCHAR(100) để lưu tên/mã phân loại do Admin/BQL thống nhất.
+-- Không áp đặt danh sách cố định khi chưa có danh mục chính thức.
+ALTER TABLE public.complaints
     ADD COLUMN IF NOT EXISTS category VARCHAR(100);
 
--- 2. Chặn giá trị category chỉ chứa khoảng trắng nếu đã được gán.
+COMMENT ON COLUMN public.complaints.category IS
+    'Phân loại khiếu nại do Admin/BQL gán; NULL nghĩa là chưa phân loại.';
+
+-- 2. Không cho phép category chỉ chứa khoảng trắng.
 DO $do$
 BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conrelid = 'complaints'::regclass
+        WHERE conrelid = 'public.complaints'::regclass
           AND conname = 'ck_complaint_category_nonblank'
     ) THEN
-        ALTER TABLE complaints
+        ALTER TABLE public.complaints
             ADD CONSTRAINT ck_complaint_category_nonblank
             CHECK (category IS NULL OR btrim(category) <> '');
     END IF;
 END
 $do$;
 
--- 3. Bổ sung chỉ mục hỗ trợ Admin/BQL lọc theo trạng thái và sắp xếp mới nhất trước.
--- Ghi chú: trên bảng production rất lớn, có thể tạo index ngoài transaction bằng CREATE INDEX CONCURRENTLY.
+-- 3. Hỗ trợ lọc khiếu nại theo trạng thái và xem mới nhất trước.
 CREATE INDEX IF NOT EXISTS idx_complaints_status_created_at
-    ON complaints (status, created_at DESC);
+    ON public.complaints (status, created_at DESC);
+
+-- 4. Hỗ trợ Admin/BQL lọc khiếu nại theo phân loại.
+CREATE INDEX IF NOT EXISTS idx_complaints_category
+    ON public.complaints (category)
+    WHERE category IS NOT NULL;
 
 COMMIT;
