@@ -105,7 +105,7 @@ public interface ApiService {
     Call<ApiModels.Order> getOrderById(@Path("id") String id);
 
     @PATCH("orders/{id}/status")
-    Call<ApiModels.Order> updateOrderStatus(
+    Call<ApiModels.ItemResponse<ApiModels.Order>> updateOrderStatus(
             @Path("id") String id,
             @Body ApiModels.UpdateStatusRequest body
     );
