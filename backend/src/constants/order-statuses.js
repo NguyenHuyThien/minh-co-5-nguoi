@@ -33,6 +33,13 @@ const ALLOWED_ORDER_STATUS_TRANSITIONS = Object.freeze({
   cancelled: [],
 });
 
+// Chỉ cho shopper cập nhật các trạng thái thuộc tiến độ đi chợ và giao hàng
+const ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS = Object.freeze({
+  ready: ['shopping'],
+  shopping: ['delivering'],
+  delivering: ['delivered'],
+});
+
 // Kiểm tra việc chuyển đổi từ trạng thái hiện tại sang trạng thái mới có hợp lệ hay không
 function canTransitionOrderStatus(fromStatus, toStatus) {
   const allowedNext = ALLOWED_ORDER_STATUS_TRANSITIONS[fromStatus];
@@ -47,5 +54,6 @@ module.exports = {
   TERMINAL_ORDER_STATUSES,
   NON_ASSIGNABLE_ORDER_STATUSES,
   ALLOWED_ORDER_STATUS_TRANSITIONS,
+  ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS,
   canTransitionOrderStatus,
 };

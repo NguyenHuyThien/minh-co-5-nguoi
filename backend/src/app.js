@@ -48,7 +48,6 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/merchants', adminList('merchantList', [['marketId', 'market_id']]));
 app.use('/api/shoppers', shopperRoutes);
 app.use('/api/admin/statistics', adminStatisticsRoutes);
-app.use('/api/complaints', adminList('complaints', [['marketId', 'market_id'], ['orderId', 'order_id'], ['customerId', 'customer_id']]));
 app.use('/api/complaints', complaintRoutes);
 
 // Endpoint gốc - thông tin API

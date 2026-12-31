@@ -771,6 +771,8 @@ Xem chi tiết một đơn hàng (kèm thông tin chợ, khách hàng, shopper, 
 
 ### PATCH /api/orders/:id/status
 Cập nhật trạng thái đơn hàng theo quy trình chuẩn 9 trạng thái trong `constants/order-statuses.js` (giữ riêng `delivered` và `completed`, **không** tự gộp `completed` thành `delivered`). Mọi thay đổi đều chạy trong transaction (`FOR UPDATE`) và ghi vào `order_status_history`.
+
+- **Phân quyền trạng thái:** Shopper được phân công chỉ cập nhật `ready → shopping → delivering → delivered`; không được cập nhật các trạng thái Admin (`confirmed`, `preparing`, `ready`), không được bỏ qua bước `shopping`, không được chuyển `delivered → completed` và không được hủy đơn. Admin tiếp tục dùng các chuyển trạng thái quản trị theo quy tắc bên dưới.
 - **Quyền:**
   - Chuyển trạng thái xử lý: `admin` (`active`) hoặc `shopper` (`active`, được phân công cho đơn). `customer` bị từ chối `403`.
   - Chuyển sang `cancelled`: `admin` (`active`) hoặc `customer` (`active`, là chủ đơn). `shopper` bị từ chối `403`.
@@ -1011,18 +1013,78 @@ Thống kê tình trạng đơn hàng theo đầy đủ 9 trạng thái (giữ r
 
 Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
 
-**Lưu ý kiến trúc dữ liệu:** Theo `database/schema.sql`, bảng `complaints` không có cột `image_url`; ảnh khiếu nại được lưu trong bảng `complaint_images (id, complaint_id, image_url, created_at)` gắn khóa ngoại `complaint_id -> complaints(id)`. Do đó không cần tạo migration mới.
+**Lưu ý kiến trúc dữ liệu:**
+- Theo `database/schema.sql`, bảng `complaints` không có cột `image_url`; ảnh khiếu nại được lưu trong bảng `complaint_images (id, complaint_id, image_url, created_at)` gắn khóa ngoại `complaint_id -> complaints(id)`.
+- Migration mới [database/migrations/006_complaint_category.sql](../database/migrations/006_complaint_category.sql) bổ sung cột `category VARCHAR(100)` (cho phép `NULL`, không ảnh hưởng dữ liệu hiện có) phục vụ phân loại khiếu nại và chỉ mục `idx_complaints_status_created_at`. Cần người phụ trách Database áp dụng migration trước khi dùng trên Supabase.
+- Xử lý khiếu nại **không tự động thay đổi** `orders.status` hoặc `orders.payment_status`.
 
-**Quy trình chuẩn trên Client:**
-1. Gọi `POST /api/complaints` với JSON `{ orderId, title, content }` → nhận về `complaintId` (HTTP `201`).
-2. Nếu khách hàng có đính kèm ảnh, gọi `PUT /api/complaints/:complaintId/image` bằng `multipart/form-data` (kèm 1 file ảnh trường `image` hoặc `file`) để tải ảnh lên Supabase Storage và gắn vào đúng khiếu nại đó (HTTP `200`). Gọi lại endpoint này trên cùng `complaintId` sẽ **thay thế ảnh cũ** (xóa ảnh cũ trên Storage sau khi DB commit), không tạo khiếu nại mới.
-3. Gọi `GET /api/complaints/:id` để xem chi tiết khiếu nại (kèm `image_url`, `images` và thông tin tóm tắt đơn hàng).
+**Trạng thái khiếu nại & quy tắc chuyển đổi:**
+- `pending`: mới tạo, chờ Admin/BQL tiếp nhận (`pending → processing`, `pending → rejected`).
+- `processing`: Admin/BQL đã tiếp nhận và đang xử lý (`processing → resolved`, `processing → rejected`).
+- `resolved`: đã giải quyết và **đóng** (không được sửa đổi hay đổi trạng thái).
+- `rejected`: đã từ chối và **đóng** (không được sửa đổi hay đổi trạng thái).
+
+**Quy trình chuẩn trên Client / Admin:**
+1. Khách hàng gọi `POST /api/complaints` với JSON `{ orderId, title, content }` → nhận về `complaintId` (`status = 'pending'`, HTTP `201`).
+2. Nếu khách hàng có đính kèm ảnh, gọi `PUT /api/complaints/:complaintId/image` bằng `multipart/form-data` (kèm 1 file ảnh trường `image` hoặc `file`). Gọi lại trên cùng `complaintId` sẽ **thay thế ảnh cũ**, không tạo khiếu nại mới.
+3. Khách hàng hoặc Admin gọi `GET /api/complaints/:id` để xem chi tiết khiếu nại (kèm ảnh, thông tin khách hàng, người xử lý và thông tin đơn hàng).
+4. Admin/BQL gọi `GET /api/complaints` để lọc danh sách theo trạng thái, phân loại, chợ, khách hàng hoặc mã đơn hàng.
+5. Admin/BQL gọi `PATCH /api/complaints/:id/accept` để tiếp nhận khiếu nại (`pending → processing`).
+6. Admin/BQL gọi `PATCH /api/complaints/:id` để phân loại (`category`), ghi hướng xử lý (`resolution_method`) và gửi phản hồi khách hàng (`admin_response`).
+7. Admin/BQL gọi `PATCH /api/complaints/:id/status` với `status = 'resolved'` (hoặc `'rejected'`) để cập nhật kết quả và đóng khiếu nại. Sau khi đóng, mọi chỉnh sửa hoặc tải ảnh tiếp theo đều bị chặn (`409`).
 
 ### GET /api/complaints
-Admin xem danh sách toàn bộ khiếu nại (giữ nguyên route `adminList` hiện có).
+Admin/BQL xem danh sách toàn bộ khiếu nại kèm bộ lọc, phân trang, thông tin khách hàng, người xử lý, ảnh đại diện và tóm tắt đơn hàng.
 - **Quyền:** `admin` (`active`)
-- **Query Parameters:** `marketId` (hoặc `market_id`), `orderId` (hoặc `order_id`), `customerId` (hoặc `customer_id`), `status` (`pending|processing|resolved|rejected|all`), `page` (mặc định `1`), `limit` (mặc định `100`, tối đa `100`).
-- **Response (200):** `{ "data": [...], "pagination": { "page": 1, "limit": 100, "total": ..., "totalPages": ... } }`.
+- **Query Parameters:**
+  - `marketId` (hoặc `market_id`, UUID)
+  - `orderId` (hoặc `order_id`, UUID chính xác)
+  - `customerId` (hoặc `customer_id`, UUID)
+  - `status` (`pending|processing|resolved|rejected|all`)
+  - `category` (chuỗi phân loại tối đa 100 ký tự)
+  - `search` (hoặc `q`, `orderCode`, `order_code`, tối đa 200 ký tự — tìm theo mã/chuỗi `order_id`, `title`, hoặc `content`)
+  - `page` (số nguyên dương, mặc định `1`)
+  - `limit` (số nguyên `1..100`, mặc định `100`)
+- **Response (200):**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "order_id": "uuid",
+      "customer_id": "uuid",
+      "title": "Hàng bị dập khi giao",
+      "content": "Bó rau muống bị dập nát, nhờ chợ hỗ trợ kiểm tra giúp.",
+      "status": "processing",
+      "category": "quality",
+      "admin_response": "BQL đã tiếp nhận và đang liên hệ tiểu thương.",
+      "handled_by": "uuid",
+      "resolution_method": "Đổi trả / hoàn tiền",
+      "created_at": "2026-12-26T12:00:00.000Z",
+      "processed_at": "2026-12-26T13:00:00.000Z",
+      "resolved_at": null,
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "order_status": "completed",
+      "order_payment_status": "paid",
+      "order_total_amount": "150000.00",
+      "customer_name": "Nguyễn Văn A",
+      "customer_phone": "0901000001",
+      "customer_email": "khach@example.com",
+      "handler_name": "Admin BQL",
+      "image_url": "https://.../complaints/<complaintId>/<uuid>.png",
+      "image_count": 1
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 100,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+- **Mã lỗi HTTP:** `400` (UUID sai, `status` sai, xung đột bộ lọc, phân trang sai), `401` (thiếu/sai JWT), `403` (không phải `admin` đang hoạt động), `500`.
 
 ### POST /api/complaints
 Khách hàng tạo khiếu nại mới cho đơn hàng thuộc quyền sở hữu của mình.
@@ -1037,7 +1099,7 @@ Khách hàng tạo khiếu nại mới cho đơn hàng thuộc quyền sở hữ
 }
 ```
 - **Trường bắt buộc:** `orderId` (hoặc `order_id`, UUID hợp lệ), `title` (không rỗng, tối đa 200 ký tự), `content` (không rỗng, tối đa 5000 ký tự).
-- **Bảo mật:** `customer_id` luôn lấy từ JWT và trạng thái khởi tạo luôn là `pending`. Từ chối (`400`) nếu client gửi `customer_id`/`customerId`/`user_id`/`userId`, `status`, `handled_by`, `processed_at`, `resolved_at`, `admin_response`, `resolution_method`, `id`, `image_url` hoặc trường không hợp lệ.
+- **Bảo mật:** `customer_id` luôn lấy từ JWT và trạng thái khởi tạo luôn là `pending`. Từ chối (`400`) nếu client gửi `customer_id`/`customerId`/`user_id`/`userId`, `status`, `category`, `handled_by`, `processed_at`, `resolved_at`, `admin_response`, `resolution_method`, `id`, `image_url` hoặc trường không hợp lệ.
 - **Response (201):**
 ```json
 {
@@ -1050,6 +1112,7 @@ Khách hàng tạo khiếu nại mới cho đơn hàng thuộc quyền sở hữ
     "title": "Hàng bị dập khi giao",
     "content": "Bó rau muống bị dập nát, nhờ chợ hỗ trợ kiểm tra giúp.",
     "status": "pending",
+    "category": null,
     "image_url": null,
     "images": [],
     "admin_response": null,
@@ -1085,7 +1148,7 @@ Chủ sở hữu khiếu nại tải lên lần đầu hoặc thay thế ảnh m
 - **Mã lỗi HTTP:** `400` (sai `complaintId`, thiếu file, gửi nhiều hơn 1 file, file rỗng, nội dung tệp không khớp chữ ký ảnh, boundary sai), `401` (thiếu/sai JWT), `403` (không phải `customer`, tài khoản bị khóa, hoặc khiếu nại thuộc người khác), `404` (không tìm thấy khiếu nại), `409` (khiếu nại đã `resolved` hoặc `rejected`), `413` (vượt quá 5MB), `415` (không phải `multipart/form-data` hoặc MIME không phải JPG/PNG/WEBP), `502` (lỗi Supabase Storage), `500`.
 
 ### GET /api/complaints/:id
-Xem chi tiết một khiếu nại kèm ảnh (`image_url`, `images`) và tóm tắt đơn hàng liên quan.
+Xem chi tiết một khiếu nại kèm ảnh (`image_url`, `images`), thông tin khách hàng, người xử lý, hướng xử lý, phản hồi và tóm tắt đơn hàng liên quan.
 - **Quyền:** `admin` (`active`) xem được mọi khiếu nại; `customer` (`active`) chỉ xem được khiếu nại của chính mình.
 - **Response (200):**
 ```json
@@ -1097,7 +1160,8 @@ Xem chi tiết một khiếu nại kèm ảnh (`image_url`, `images`) và tóm t
     "customer_id": "uuid",
     "title": "Hàng bị dập khi giao",
     "content": "Bó rau muống bị dập nát, nhờ chợ hỗ trợ kiểm tra giúp.",
-    "status": "pending",
+    "status": "processing",
+    "category": "quality",
     "image_url": "https://.../complaints/<complaintId>/<uuid>.png",
     "images": [
       {
@@ -1106,12 +1170,22 @@ Xem chi tiết một khiếu nại kèm ảnh (`image_url`, `images`) và tóm t
         "created_at": "2026-12-26T12:01:00.000Z"
       }
     ],
-    "admin_response": null,
-    "handled_by": null,
-    "resolution_method": null,
+    "admin_response": "BQL đã tiếp nhận.",
+    "handled_by": "uuid",
+    "resolution_method": "Liên hệ tiểu thương đổi hàng",
     "created_at": "2026-12-26T12:00:00.000Z",
-    "processed_at": null,
+    "processed_at": "2026-12-26T13:00:00.000Z",
     "resolved_at": null,
+    "customer": {
+      "id": "uuid",
+      "full_name": "Nguyễn Văn A",
+      "phone": "0901000001",
+      "email": "khach@example.com"
+    },
+    "handler": {
+      "id": "uuid",
+      "full_name": "Admin BQL"
+    },
     "order": {
       "id": "uuid",
       "market_id": "uuid",
@@ -1120,12 +1194,61 @@ Xem chi tiết một khiếu nại kèm ảnh (`image_url`, `images`) và tóm t
       "payment_status": "paid",
       "total_amount": "150000.00",
       "delivery_address": "123 Nguyễn Trãi, Quận 1, TP.HCM",
+      "delivery_note": "Giao giờ hành chính",
       "created_at": "2026-12-25T10:00:00.000Z"
     }
   }
 }
 ```
 - **Mã lỗi HTTP:** `400` (ID không phải UUID), `401` (thiếu/sai JWT), `403` (role không hợp lệ, tài khoản bị khóa, hoặc khách hàng xem khiếu nại của người khác), `404` (không tìm thấy khiếu nại), `500`.
+
+### PATCH /api/complaints/:id/accept
+Admin/BQL tiếp nhận khiếu nại đang chờ (`pending → processing`), ghi nhận `handled_by` từ JWT và `processed_at`.
+- **Quyền:** `admin` (`active`)
+- **Request Body:** rỗng (hoặc `{}`). Từ chối (`400`) nếu gửi trường bất kỳ.
+- **Response (200):** `{ "message": "Tiếp nhận khiếu nại thành công", "data": { ...chi tiết khiếu nại... } }`.
+- **Mã lỗi HTTP:** `400` (ID sai UUID hoặc gửi field thừa), `401`, `403` (không phải `admin` đang hoạt động), `404` (không tìm thấy khiếu nại), `409` (khiếu nại không ở `pending` hoặc đã đóng `resolved`/`rejected`), `500`.
+
+### PATCH /api/complaints/:id
+Admin/BQL phân loại khiếu nại, ghi hướng xử lý hoặc gửi phản hồi khách hàng (khi khiếu nại chưa đóng).
+- **Quyền:** `admin` (`active`)
+- **Content-Type:** `application/json`
+- **Request Body** (phải có ít nhất 1 trường):
+```json
+{
+  "category": "quality",
+  "resolution_method": "Liên hệ tiểu thương đổi hàng hoặc hoàn tiền",
+  "admin_response": "BQL đã kiểm tra hình ảnh và đang làm việc với tiểu thương."
+}
+```
+- Hỗ trợ cả camelCase (`resolutionMethod`, `adminResponse`) và snake_case (`resolution_method`, `admin_response`), chặn xung đột (`400`).
+- **Bảo mật:** `handled_by` luôn lấy từ JWT; `processed_at` tự ghi nhận (`COALESCE(processed_at, NOW())`). Chặn (`400`) nếu client gửi `status`, `handled_by`, `processed_at`, `resolved_at`, `customer_id`, `order_id`, `title`, `content`, `id`, `image_url`, `images` hoặc trường lạ. Chặn (`409`) nếu khiếu nại đã đóng (`resolved`/`rejected`).
+- **Response (200):** `{ "message": "Cập nhật xử lý khiếu nại thành công", "data": { ...chi tiết khiếu nại... } }`.
+- **Mã lỗi HTTP:** `400`, `401`, `403`, `404`, `409` (`COMPLAINT_CLOSED`), `500`.
+
+### PATCH /api/complaints/:id/status
+Admin/BQL cập nhật kết quả xử lý hoặc đóng khiếu nại (`resolved` / `rejected`).
+- **Quyền:** `admin` (`active`)
+- **Content-Type:** `application/json`
+- **Request Body:**
+```json
+{
+  "status": "resolved",
+  "category": "quality",
+  "resolution_method": "Hoàn tiền mặt cho khách hàng",
+  "admin_response": "BQL đã hoàn tất xử lý và bồi hoàn cho bạn."
+}
+```
+- **Quy tắc chuyển đổi & đóng khiếu nại:**
+  - `pending → processing | rejected`
+  - `processing → resolved | rejected`
+  - `resolved` / `rejected` là trạng thái đã đóng, không cho phép chuyển tiếp (`409 COMPLAINT_CLOSED`).
+  - Khi chuyển sang `resolved`: bắt buộc có `resolution_method` và `admin_response` (đã lưu trước đó hoặc truyền trong request).
+  - Khi chuyển sang `rejected`: bắt buộc có `admin_response` (đã lưu trước đó hoặc truyền trong request).
+  - Tự động ghi `handled_by = admin.id`, `processed_at = COALESCE(processed_at, NOW())`, và `resolved_at = NOW()` khi đóng (`resolved`/`rejected`).
+  - Không tự động thay đổi `orders.status` hoặc `orders.payment_status`.
+- **Response (200):** `{ "message": "Cập nhật trạng thái khiếu nại thành công", "data": { ...chi tiết khiếu nại... } }`.
+- **Mã lỗi HTTP:** `400` (thiếu/sai `status`, thiếu `resolution_method`/`admin_response` khi đóng, gửi trường bị cấm), `401`, `403`, `404`, `409` (`INVALID_STATUS_TRANSITION` hoặc `COMPLAINT_CLOSED`), `500`.
 
 ---
 

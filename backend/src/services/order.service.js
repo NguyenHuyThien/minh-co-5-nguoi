@@ -9,6 +9,7 @@ const {
   NON_ASSIGNABLE_ORDER_STATUSES,
   TERMINAL_ORDER_STATUSES,
   canTransitionOrderStatus,
+  ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS,
 } = require('../constants/order-statuses');
 const { parsePositiveQuantity } = require('../validators/order.validator');
 
@@ -556,6 +557,17 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
 
     if (user.role === USER_ROLES.SHOPPER && order.shopper_id !== user.id) {
       throw createError('You do not have permission to update this order', 403, 'FORBIDDEN');
+    }
+
+    if (
+      user.role === USER_ROLES.SHOPPER &&
+      !(ALLOWED_SHOPPER_ORDER_STATUS_TRANSITIONS[order.status] || []).includes(targetStatus)
+    ) {
+      throw createError(
+        'Shopper can only move the assigned order through shopping, delivering, and delivered',
+        409,
+        'INVALID_STATUS_TRANSITION'
+      );
     }
 
     if (TERMINAL_ORDER_STATUSES.includes(order.status)) {

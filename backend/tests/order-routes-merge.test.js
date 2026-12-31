@@ -304,14 +304,15 @@ describe('Hợp nhất order.routes.js (mock repository, không cần DB)', () =
       403
     );
 
-    // Không cho nhảy cóc từ pending -> ready
-    assert.equal(
-      (await app.call('PATCH', `/api/orders/${ORDER_1}/status`, {
+    // Shopper không được cập nhật các trạng thái thuộc Admin
+    for (const status of ['confirmed', 'preparing', 'ready']) {
+      const res = await app.call('PATCH', `/api/orders/${ORDER_1}/status`, {
         token: tokenFor('shopper1'),
-        body: { status: 'ready' },
-      })).status,
-      409
-    );
+        body: { status },
+      });
+      assert.equal(res.status, 409);
+      assert.match(res.json.error, /Shopper can only move/i);
+    }
 
     // Chưa phân công shopper thì không thể vào trạng thái shopping
     assert.equal(
@@ -322,7 +323,25 @@ describe('Hợp nhất order.routes.js (mock repository, không cần DB)', () =
       409
     );
 
-    for (const nextStatus of ['confirmed', 'preparing', 'ready', 'shopping', 'delivering']) {
+    for (const nextStatus of ['confirmed', 'preparing', 'ready']) {
+      const res = await app.call('PATCH', `/api/orders/${ORDER_1}/status`, {
+        token: tokenFor('admin'),
+        body: { status: nextStatus },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.json.data.status, nextStatus);
+      assert.equal(res.json.data.payment_status, 'pending');
+    }
+
+    // Shopper phải theo đúng thứ tự công việc, không thể bỏ qua shopping
+    assert.equal(
+      (await app.call('PATCH', `/api/orders/${ORDER_1}/status`, {
+        token: tokenFor('shopper1'),
+        body: { status: 'delivering' },
+      })).status,
+      409
+    );
+    for (const nextStatus of ['shopping', 'delivering']) {
       const res = await app.call('PATCH', `/api/orders/${ORDER_1}/status`, {
         token: tokenFor('shopper1'),
         body: { status: nextStatus },
@@ -349,6 +368,16 @@ describe('Hợp nhất order.routes.js (mock repository, không cần DB)', () =
     assert.equal(delivered.status, 200);
     assert.equal(delivered.json.data.status, 'delivered');
     assert.equal(delivered.json.data.payment_status, 'paid');
+
+    const customerTracking = await app.call('GET', `/api/orders/mine/${ORDER_1}`, {
+      token: tokenFor('customer1'),
+    });
+    assert.equal(customerTracking.status, 200);
+    assert.equal(customerTracking.json.data.status, 'delivered');
+    assert.deepEqual(
+      customerTracking.json.data.status_history.slice(-3).map((entry) => entry.new_status),
+      ['shopping', 'delivering', 'delivered']
+    );
 
     // Không được hủy sau khi đã delivered
     assert.equal(
