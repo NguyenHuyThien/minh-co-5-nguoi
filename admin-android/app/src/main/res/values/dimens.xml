@@ -1,0 +1,7 @@
+<resources>
+    <dimen name="screen_padding">14dp</dimen>
+    <dimen name="card_radius">14dp</dimen>
+    <dimen name="text_title">16sp</dimen>
+    <dimen name="text_body">13.5sp</dimen>
+    <dimen name="stall_item_height">76dp</dimen>
+</resources>

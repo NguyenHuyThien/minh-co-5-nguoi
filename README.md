@@ -19,7 +19,7 @@
 | 3 | **Võ Phan Thanh Ngân** | `231A010596` | [@thanhngan10211-spec](https://github.com/thanhngan10211-spec) | Android Admin (Quản lý chợ) + Support Vận hành | 
 | 4 | **Trịnh Thanh Toàn** | `221A010953` | [@TrinhToan-0410](https://github.com/TrinhToan-0410)| Flutter Client (Ứng dụng khách hàng)| 
 
----
+
 
 ## 2. Cấu trúc thư mục dự án
 
@@ -31,6 +31,10 @@ minh-co-5-nguoi/
 ├── database/         # Script khởi tạo CSDL (schema.sql) và dữ liệu mẫu (seed.sql)
 └── docs/             # Tài liệu phân tích thiết kế & báo cáo đồ án
 ```
----
+## 3. Link Render
 
-## 3. Link Render `https://minh-co-5-nguoi.onrender.com`
+https://minh-co-5-nguoi.onrender.com
+
+## 4. Tài khoản kiểm thử
+
+Liên hệ nhóm để nhận tài khoản thử phù hợp với vai trò BQL, khách hàng, tiểu thương hoặc người đi chợ hộ.
