@@ -7,6 +7,8 @@ import '../theme/app_theme.dart';
 import '../widgets/render_ui_surfaces.dart';
 import 'api_session_page.dart';
 import 'login_page.dart';
+import 'merchant_session_page.dart';
+import 'shopper_session_page.dart';
 
 class SessionGate extends StatelessWidget {
   const SessionGate({
@@ -30,18 +32,60 @@ class SessionGate extends StatelessWidget {
       return LoginPage(options: loginOptions);
     }
     if (session.status == SessionStatus.signedIn) {
+      final user = session.user!;
       if (catalogClientFactory != null) {
-        return ApiSessionPage(
-          key: ValueKey((session, session.sessionRevision)),
-          session: session,
-          catalogClientFactory: catalogClientFactory!,
-          locationService: marketLocationService,
-          enableCart: loginOptions != null,
-          allowOrderCreation: allowOrderCreation,
-          now: now,
+        final sessionKey = ValueKey((session, session.sessionRevision));
+        if (user.role == 'shopper') {
+          return ShopperSessionPage(
+            key: sessionKey,
+            session: session,
+            catalogClientFactory: catalogClientFactory!,
+          );
+        }
+        if (user.role == 'merchant') {
+          return MerchantSessionPage(
+            key: sessionKey,
+            session: session,
+            catalogClientFactory: catalogClientFactory!,
+          );
+        }
+        if (user.role == 'customer') {
+          return ApiSessionPage(
+            key: sessionKey,
+            session: session,
+            catalogClientFactory: catalogClientFactory!,
+            locationService: marketLocationService,
+            enableCart: loginOptions != null,
+            allowOrderCreation: allowOrderCreation,
+            now: now,
+          );
+        }
+        return Scaffold(
+          appBar: AppBar(title: const Text('Vai trò không được hỗ trợ')),
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Tài khoản này không hỗ trợ trên ứng dụng Đi Chợ Hộ.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      key: const ValueKey('session_logout'),
+                      onPressed: session.busy ? null : session.logout,
+                      child: const Text('Đăng xuất'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         );
       }
-      final user = session.user!;
       return Scaffold(
         appBar: AppBar(title: const Text('Tài khoản khách hàng')),
         body: SafeArea(

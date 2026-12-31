@@ -36,13 +36,25 @@ class _RenderProfileTabState extends State<RenderProfileTab> {
   bool _rechecking = false;
   bool _confirmingLogout = false;
 
+  String _roleLabel(String role) => switch (role) {
+    'shopper' => 'Tài khoản người đi chợ hộ',
+    'merchant' => 'Tài khoản tiểu thương',
+    _ => 'Tài khoản khách hàng',
+  };
+
   String _initials(String fullName) {
     final parts = fullName
         .trim()
         .split(RegExp(r'\s+'))
         .where((p) => p.isNotEmpty)
         .toList();
-    if (parts.isEmpty) return 'KH';
+    if (parts.isEmpty) {
+      return switch (widget.user.role) {
+        'shopper' => 'DC',
+        'merchant' => 'TT',
+        _ => 'KH',
+      };
+    }
     if (parts.length == 1) return parts.first[0].toUpperCase();
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
@@ -106,8 +118,10 @@ class _RenderProfileTabState extends State<RenderProfileTab> {
               const Expanded(child: Text('Đăng xuất tài khoản?')),
             ],
           ),
-          content: const Text(
-            'Giỏ hàng tạm, lịch sử đã xem và tùy chọn trong phiên hiện tại sẽ được xóa khi bạn đăng xuất.',
+          content: Text(
+            widget.user.role == 'customer'
+                ? 'Giỏ hàng tạm, lịch sử đã xem và tùy chọn trong phiên hiện tại sẽ được xóa khi bạn đăng xuất.'
+                : 'Phiên đăng nhập trên thiết bị này sẽ được xóa khi bạn đăng xuất.',
           ),
           actions: [
             TextButton(
@@ -296,8 +310,8 @@ class _RenderProfileTabState extends State<RenderProfileTab> {
                                   spacing: 6,
                                   runSpacing: 6,
                                   children: [
-                                    const RenderStatusPill(
-                                      label: 'Tài khoản khách hàng',
+                                    RenderStatusPill(
+                                      label: _roleLabel(user.role),
                                       icon: Icons.verified_user_outlined,
                                       backgroundColor:
                                           RenderDesignTokens.softGreenSurface,
@@ -438,28 +452,68 @@ class _RenderProfileTabState extends State<RenderProfileTab> {
                         showDivider: false,
                       ),
                       const SizedBox(height: 10),
-                      _buildHelpRow(
-                        context,
-                        icon: Icons.location_on_outlined,
-                        title: 'Địa chỉ & khung giờ giao',
-                        description:
-                            'Chọn chợ tại Trang chủ, thêm sản phẩm vào giỏ rồi nhập địa chỉ và chọn khung giờ giao theo giờ Việt Nam ở bước Xác nhận đặt đơn.',
-                      ),
-                      const SizedBox(height: 10),
-                      _buildHelpRow(
-                        context,
-                        icon: Icons.receipt_long_outlined,
-                        title: 'Theo dõi đơn & khiếu nại',
-                        description:
-                            'Xem trạng thái và lịch sử xử lý tại tab Đơn hàng. Với đơn đã giao, bạn có thể mở mục Khiếu nại ngay trong Chi tiết đơn.',
-                      ),
+                      if (user.role == 'shopper') ...[
+                        _buildHelpRow(
+                          context,
+                          icon: Icons.assignment_turned_in_outlined,
+                          title: 'Nhận và đi chợ cho đơn được gán',
+                          description:
+                              'Mở mục Đơn được gán để xem danh sách đơn của bạn. Khi đơn ở trạng thái Sẵn sàng lấy hàng, bạn có thể bắt đầu đi chợ.',
+                        ),
+                        const SizedBox(height: 10),
+                        _buildHelpRow(
+                          context,
+                          icon: Icons.local_shipping_outlined,
+                          title: 'Cập nhật tiến độ giao hàng',
+                          description:
+                              'Trong Chi tiết đơn, cập nhật tuần tự các bước Đang đi chợ → Đang giao → Đã giao theo đúng trạng thái máy chủ cho phép.',
+                        ),
+                      ] else if (user.role == 'merchant') ...[
+                        _buildHelpRow(
+                          context,
+                          icon: Icons.storefront_outlined,
+                          title: 'Gửi hồ sơ mở sạp',
+                          description:
+                              'Chọn chợ, khu vực và điền thông tin gian hàng dự kiến để gửi hồ sơ. Ban quản lý sẽ kiểm duyệt và gán vị trí sạp trống khi duyệt.',
+                        ),
+                        const SizedBox(height: 10),
+                        _buildHelpRow(
+                          context,
+                          icon: Icons.fact_check_outlined,
+                          title: 'Theo dõi kết quả xét duyệt',
+                          description:
+                              'Mở mục Hồ sơ của tôi để xem trạng thái Chờ duyệt, Đã duyệt (kèm mã sạp nếu đã gán) hoặc Từ chối cùng lý do từ Ban quản lý.',
+                        ),
+                      ] else ...[
+                        _buildHelpRow(
+                          context,
+                          icon: Icons.location_on_outlined,
+                          title: 'Địa chỉ & khung giờ giao',
+                          description:
+                              'Chọn chợ tại Trang chủ, thêm sản phẩm vào giỏ rồi nhập địa chỉ và chọn khung giờ giao theo giờ Việt Nam ở bước Xác nhận đặt đơn.',
+                        ),
+                        const SizedBox(height: 10),
+                        _buildHelpRow(
+                          context,
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Theo dõi đơn & khiếu nại',
+                          description:
+                              'Xem trạng thái và lịch sử xử lý tại tab Đơn hàng. Với đơn đã giao, bạn có thể mở mục Khiếu nại ngay trong Chi tiết đơn.',
+                        ),
+                      ],
                       if (widget.onOpenOrders != null) ...[
                         const SizedBox(height: RenderDesignTokens.spaceMd),
                         OutlinedButton.icon(
                           key: const ValueKey('profile_open_orders'),
                           onPressed: busy ? null : widget.onOpenOrders,
                           icon: const Icon(Icons.receipt_long_outlined),
-                          label: const Text('Mở Đơn hàng của tôi'),
+                          label: Text(
+                            user.role == 'shopper'
+                                ? 'Mở Đơn được gán'
+                                : user.role == 'merchant'
+                                ? 'Mở Hồ sơ của tôi'
+                                : 'Mở Đơn hàng của tôi',
+                          ),
                         ),
                       ],
                     ],

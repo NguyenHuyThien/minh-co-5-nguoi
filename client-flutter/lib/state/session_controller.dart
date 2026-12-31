@@ -11,11 +11,13 @@ class SessionController extends ChangeNotifier {
     required this.auth,
     required this.tokens,
     this.onClearApiState,
+    this.allowedRoles = const {'customer'},
   });
   final AuthService auth;
   final TokenStore tokens;
   // Dành cho dữ liệu API theo người dùng ở giai đoạn sau. Không xóa state demo.
   final VoidCallback? onClearApiState;
+  final Set<String> allowedRoles;
   SessionStatus _status = SessionStatus.checking;
   AuthUser? _user;
   String? _token;
@@ -77,11 +79,14 @@ class SessionController extends ChangeNotifier {
           AuthFailureKind.unknown,
           'Chưa xử lý được phiên đăng nhập. Vui lòng thử lại.',
         );
-  void _checkUser(AuthUser user) {
-    if (user.role != 'customer') {
-      throw const AuthFailure(
+  void _checkUser(AuthUser user, {bool forRegistration = false}) {
+    final roles = forRegistration ? const {'customer'} : allowedRoles;
+    if (!roles.contains(user.role)) {
+      throw AuthFailure(
         AuthFailureKind.forbidden,
-        'Tài khoản này không dành cho ứng dụng khách hàng.',
+        roles.length == 1 && roles.contains('customer')
+            ? 'Tài khoản này không dành cho ứng dụng khách hàng.'
+            : 'Tài khoản quản trị hoặc vai trò này không hỗ trợ trên ứng dụng Đi Chợ Hộ.',
       );
     }
     if (user.status != null && user.status != 'active') {
@@ -227,7 +232,7 @@ class SessionController extends ChangeNotifier {
         password: password,
       );
       if (!_current(epoch)) return null;
-      _checkUser(user);
+      _checkUser(user, forRegistration: true);
       return user; // Không tạo phiên và không lưu token.
     } catch (error) {
       if (_current(epoch)) _failure = _asFailure(error);

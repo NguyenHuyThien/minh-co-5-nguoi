@@ -101,6 +101,7 @@ class _RenderUiHostState extends State<_RenderUiHost> {
       config: renderUiApiConfig,
     ),
     tokens: _tokens,
+    allowedRoles: renderUiAllowedRoles,
   );
 
   CatalogHttpClient _createCatalogClient(SessionController session) =>
@@ -112,6 +113,7 @@ class _RenderUiHostState extends State<_RenderUiHost> {
         ),
         config: renderUiApiConfig,
         session: session,
+        allowedRoles: renderUiAllowedRoles,
       );
 
   @override

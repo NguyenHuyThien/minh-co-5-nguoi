@@ -284,7 +284,7 @@ class _LoginPageState extends State<LoginPage>
           ),
           const SizedBox(height: RenderDesignTokens.spaceXs),
           Text(
-            'Đi chợ truyền thống thuận tiện bằng tài khoản khách hàng.',
+            'Đăng nhập bằng tài khoản khách hàng, tiểu thương hoặc người đi chợ hộ.',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: RenderDesignTokens.inkSecondary,

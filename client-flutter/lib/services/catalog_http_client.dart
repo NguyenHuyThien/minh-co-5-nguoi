@@ -15,11 +15,13 @@ class CatalogApiPaths {
     this.stalls = 'api/stalls',
     this.products = 'api/products',
     this.orders = 'api/orders',
+    this.stallApplications = 'api/stall-applications',
   });
   final String markets;
   final String stalls;
   final String products;
   final String orders;
+  final String stallApplications;
 }
 
 class CatalogPostResponse {
@@ -38,19 +40,21 @@ class CatalogHttpClient {
     required this.config,
     required this.session,
     this.paths = const CatalogApiPaths(),
+    this.allowedRoles = const {'customer'},
   }) : _client = client,
        _ownerRevision = session.sessionRevision;
   final http.Client _client;
   final ApiConfig config;
   final SessionController session;
   final CatalogApiPaths paths;
+  final Set<String> allowedRoles;
   final int _ownerRevision;
   bool _closed = false;
   bool get hasAccess =>
       !_closed &&
       session.sessionRevision == _ownerRevision &&
       session.accessToken != null &&
-      session.user?.role == 'customer';
+      allowedRoles.contains(session.user?.role);
   void ensureAccess() => _checkSession();
   void _checkSession() {
     if (!hasAccess) throw CatalogFailure.stale;
@@ -178,6 +182,42 @@ class CatalogHttpClient {
     final encoded = utf8.encode(jsonEncode(body));
     final response = await _client
         .post(
+          uri,
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: encoded,
+        )
+        .timeout(config.timeout);
+    _checkSession();
+    if (response.statusCode == 401) {
+      await session.expireSession(expectedRevision: _ownerRevision);
+      throw const CatalogFailure(
+        CatalogFailureKind.unauthorized,
+        'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.',
+        statusCode: 401,
+      );
+    }
+    return CatalogPostResponse(
+      statusCode: response.statusCode,
+      bodyBytes: response.bodyBytes,
+    );
+  }
+
+  /// Gửi PATCH JSON có Bearer của đúng phiên hiện hành.
+  /// Không nuốt TimeoutException/SocketException/ClientException để tầng gọi tự xử lý lỗi.
+  Future<CatalogPostResponse> patchJsonRaw(
+    String path, {
+    required Map<String, Object?> body,
+  }) async {
+    _checkSession();
+    final token = session.accessToken!;
+    final uri = config.resolvePath(path);
+    final encoded = utf8.encode(jsonEncode(body));
+    final response = await _client
+        .patch(
           uri,
           headers: {
             'Accept': 'application/json',

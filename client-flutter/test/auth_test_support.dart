@@ -77,8 +77,10 @@ SessionController fixtureSession(
   FutureOr<http.Response> Function(http.Request) handler, {
   void Function()? clear,
   Duration timeout = const Duration(seconds: 1),
+  Set<String> allowedRoles = const {'customer'},
 }) => SessionController(
   auth: fixtureAuth(handler, timeout: timeout),
   tokens: tokens,
   onClearApiState: clear,
+  allowedRoles: allowedRoles,
 );

@@ -13,6 +13,9 @@ import 'token_store.dart';
 
 final Uri renderUiOrigin = Uri.parse('https://minh-co-5-nguoi.onrender.com');
 
+/// Các vai trò được phép sử dụng ứng dụng Flutter Render UI (chặn admin).
+const Set<String> renderUiAllowedRoles = {'customer', 'merchant', 'shopper'};
+
 final ApiConfig renderUiApiConfig = ApiConfig(
   baseUri: renderUiOrigin,
   timeout: const Duration(seconds: 60),
@@ -86,9 +89,11 @@ class RenderSessionTokenStore implements TokenStore {
   String? _boundToken;
   String? _boundId;
   String? _boundEmail;
+  String? _boundRole;
   String? _pendingToken;
   String? _pendingId;
   String? _pendingEmail;
+  String? _pendingRole;
 
   int get clearGeneration => _clearGeneration;
 
@@ -99,30 +104,39 @@ class RenderSessionTokenStore implements TokenStore {
     required String token,
     required String id,
     required String email,
-  }) => _boundToken == token && _boundId == id && _boundEmail == email;
+    String? role,
+  }) =>
+      _boundToken == token &&
+      _boundId == id &&
+      _boundEmail == email &&
+      (_boundRole == null || role == null || _boundRole == role);
 
   void stageVerifiedUser({
     required String token,
     required String id,
     required String email,
+    String? role,
     required int expectedGeneration,
   }) {
     if (_clearGeneration != expectedGeneration) return;
     _pendingToken = token;
     _pendingId = id;
     _pendingEmail = email;
+    _pendingRole = role;
   }
 
   void bindVerifiedUser({
     required String token,
     required String id,
     required String email,
+    String? role,
     required int expectedGeneration,
   }) {
     if (_clearGeneration != expectedGeneration) return;
     _boundToken = token;
     _boundId = id;
     _boundEmail = email;
+    _boundRole = role;
   }
 
   /// Chỉ dọn trạng thái danh tính tạm trong RAM khi hủy widget/đóng client;
@@ -132,9 +146,11 @@ class RenderSessionTokenStore implements TokenStore {
     _boundToken = null;
     _boundId = null;
     _boundEmail = null;
+    _boundRole = null;
     _pendingToken = null;
     _pendingId = null;
     _pendingEmail = null;
+    _pendingRole = null;
   }
 
   Future<T> _serialize<T>(Future<T> Function() operation) {
@@ -155,6 +171,7 @@ class RenderSessionTokenStore implements TokenStore {
         _pendingToken = null;
         _pendingId = null;
         _pendingEmail = null;
+        _pendingRole = null;
         return;
       }
       try {
@@ -163,26 +180,31 @@ class RenderSessionTokenStore implements TokenStore {
         _pendingToken = null;
         _pendingId = null;
         _pendingEmail = null;
+        _pendingRole = null;
         rethrow;
       }
       if (_clearGeneration != gen) {
         _pendingToken = null;
         _pendingId = null;
         _pendingEmail = null;
+        _pendingRole = null;
         return;
       }
       if (_pendingToken == token) {
         _boundToken = token;
         _boundId = _pendingId;
         _boundEmail = _pendingEmail;
+        _boundRole = _pendingRole;
       } else {
         _boundToken = null;
         _boundId = null;
         _boundEmail = null;
+        _boundRole = null;
       }
       _pendingToken = null;
       _pendingId = null;
       _pendingEmail = null;
+      _pendingRole = null;
     });
   }
 
@@ -207,6 +229,8 @@ class RenderUiHttpClient extends http.BaseClient {
   bool _loginInFlight = false;
   bool _registerInFlight = false;
   bool _orderCreateInFlight = false;
+  bool _orderStatusUpdateInFlight = false;
+  bool _stallApplicationCreateInFlight = false;
   String? _pendingBearer;
 
   static final RegExp _uuid = RegExp(
@@ -218,6 +242,33 @@ class RenderUiHttpClient extends http.BaseClient {
   static final RegExp _productDetailPath = RegExp(
     r'^/api/products/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   );
+  static final RegExp _orderDetailPath = RegExp(
+    r'^/api/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+  static final RegExp _orderStatusPath = RegExp(
+    r'^/api/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/status$',
+  );
+  static final RegExp _myStallApplicationDetailPath = RegExp(
+    r'^/api/stall-applications/mine/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+  static final RegExp _dateOnly = RegExp(r'^[1-9]\d{3}-\d{2}-\d{2}$');
+  static const Set<String> _orderStatuses = {
+    'all',
+    'pending',
+    'confirmed',
+    'preparing',
+    'ready',
+    'shopping',
+    'delivering',
+    'delivered',
+    'completed',
+    'cancelled',
+  };
+  static const Set<String> _applicationStatuses = {
+    'pending',
+    'approved',
+    'rejected',
+  };
 
   Future<T> withPendingMeBearer<T>(
     String token,
@@ -231,7 +282,19 @@ class RenderUiHttpClient extends http.BaseClient {
     }
   }
 
-  static bool _isAllowedCustomerGet(Uri uri) {
+  static bool _isValidPositivePageLimit(Map<String, String> params) {
+    final page = int.tryParse(params['page'] ?? '');
+    final limit = int.tryParse(params['limit'] ?? '');
+    return page != null &&
+        page > 0 &&
+        params['page'] == page.toString() &&
+        limit != null &&
+        limit > 0 &&
+        limit <= 100 &&
+        params['limit'] == limit.toString();
+  }
+
+  static bool _isAllowedAuthenticatedGet(Uri uri) {
     final allParams = uri.queryParametersAll;
     for (final values in allParams.values) {
       if (values.length != 1) return false;
@@ -240,19 +303,62 @@ class RenderUiHttpClient extends http.BaseClient {
     final path = uri.path;
     const orders = '/api/orders/mine';
     if (path == orders) {
-      final page = int.tryParse(params['page'] ?? '');
-      final limit = int.tryParse(params['limit'] ?? '');
-      return params.length == 2 &&
-          page != null &&
-          page > 0 &&
-          params['page'] == page.toString() &&
-          limit != null &&
-          limit > 0 &&
-          limit <= 100 &&
-          params['limit'] == limit.toString();
+      return params.length == 2 && _isValidPositivePageLimit(params);
     }
     if (path.startsWith('$orders/')) {
       return !uri.hasQuery && _uuid.hasMatch(path.substring(orders.length + 1));
+    }
+    if (path == '/api/orders/assigned') {
+      if (!_isValidPositivePageLimit(params)) return false;
+      for (final key in params.keys) {
+        if (key != 'page' &&
+            key != 'limit' &&
+            key != 'status' &&
+            key != 'marketId' &&
+            key != 'date' &&
+            key != 'keyword') {
+          return false;
+        }
+      }
+      final status = params['status'];
+      if (status != null && !_orderStatuses.contains(status)) return false;
+      final marketId = params['marketId'];
+      if (marketId != null && !_uuid.hasMatch(marketId)) return false;
+      final date = params['date'];
+      if (date != null && !_dateOnly.hasMatch(date)) return false;
+      final keyword = params['keyword'];
+      if (keyword != null &&
+          (keyword.trim().isEmpty || keyword.trim().length > 200)) {
+        return false;
+      }
+      return true;
+    }
+    if (_orderDetailPath.hasMatch(path)) {
+      return !uri.hasQuery;
+    }
+    if (path == '/api/stall-applications/mine') {
+      if (!_isValidPositivePageLimit(params)) return false;
+      for (final key in params.keys) {
+        if (key != 'page' &&
+            key != 'limit' &&
+            key != 'status' &&
+            key != 'marketId' &&
+            key != 'areaId') {
+          return false;
+        }
+      }
+      final status = params['status'];
+      if (status != null && !_applicationStatuses.contains(status)) {
+        return false;
+      }
+      final marketId = params['marketId'];
+      if (marketId != null && !_uuid.hasMatch(marketId)) return false;
+      final areaId = params['areaId'];
+      if (areaId != null && !_uuid.hasMatch(areaId)) return false;
+      return true;
+    }
+    if (_myStallApplicationDetailPath.hasMatch(path)) {
+      return !uri.hasQuery;
     }
     if (path == '/api/markets') {
       return params.length == 1 && params['status'] == 'active';
@@ -326,16 +432,27 @@ class RenderUiHttpClient extends http.BaseClient {
         request.method == 'POST' &&
         path == '/api/orders' &&
         !uri.hasQuery;
+    final isCreateStallApplication =
+        request.method == 'POST' &&
+        path == '/api/stall-applications' &&
+        !uri.hasQuery;
+    final isUpdateOrderStatus =
+        request.method == 'PATCH' &&
+        _orderStatusPath.hasMatch(path) &&
+        !uri.hasQuery;
     final isMe =
         request.method == 'GET' && path == '/api/auth/me' && !uri.hasQuery;
-    final isCustomerGet = request.method == 'GET' && _isAllowedCustomerGet(uri);
+    final isAuthenticatedGet =
+        request.method == 'GET' && _isAllowedAuthenticatedGet(uri);
 
     if (!(isHealth ||
         isLogin ||
         isRegister ||
         isCreateOrder ||
+        isCreateStallApplication ||
+        isUpdateOrderStatus ||
         isMe ||
-        isCustomerGet)) {
+        isAuthenticatedGet)) {
       throw StateError('Blocked route');
     }
 
@@ -392,6 +509,28 @@ class RenderUiHttpClient extends http.BaseClient {
         _orderCreateInFlight = false;
       }
     }
+    if (isCreateStallApplication) {
+      if (_stallApplicationCreateInFlight) {
+        throw StateError('Concurrent stall application create blocked');
+      }
+      _stallApplicationCreateInFlight = true;
+      try {
+        return await _inner.send(request);
+      } finally {
+        _stallApplicationCreateInFlight = false;
+      }
+    }
+    if (isUpdateOrderStatus) {
+      if (_orderStatusUpdateInFlight) {
+        throw StateError('Concurrent order status update blocked');
+      }
+      _orderStatusUpdateInFlight = true;
+      try {
+        return await _inner.send(request);
+      } finally {
+        _orderStatusUpdateInFlight = false;
+      }
+    }
     return _inner.send(request);
   }
 
@@ -415,11 +554,13 @@ class RenderUiAuthService extends AuthService {
   final RenderSessionTokenStore tokens;
   bool _closed = false;
 
-  void _requireCustomerActive(AuthUser user) {
-    if (user.role != 'customer') {
-      throw const AuthFailure(
+  void _requireActiveRole(AuthUser user, {required Set<String> roles}) {
+    if (!roles.contains(user.role)) {
+      throw AuthFailure(
         AuthFailureKind.forbidden,
-        'Tài khoản này không dành cho ứng dụng khách hàng.',
+        roles.length == 1 && roles.contains('customer')
+            ? 'Tài khoản này không dành cho ứng dụng khách hàng.'
+            : 'Tài khoản quản trị hoặc vai trò này không hỗ trợ trên ứng dụng Đi Chợ Hộ.',
       );
     }
     if (user.status != 'active') {
@@ -443,7 +584,7 @@ class RenderUiAuthService extends AuthService {
       phone: phone,
       password: password,
     );
-    _requireCustomerActive(user);
+    _requireActiveRole(user, roles: const {'customer'});
     if (_closed) throw AuthFailure.invalidResponse;
     return user;
   }
@@ -455,13 +596,15 @@ class RenderUiAuthService extends AuthService {
   }) async {
     final gen = tokens.clearGeneration;
     final result = await super.login(email: email, password: password);
-    _requireCustomerActive(result.user);
+    _requireActiveRole(result.user, roles: renderUiAllowedRoles);
     final me = await _lockedClient.withPendingMeBearer(
       result.token,
       () => super.getCurrentUser(result.token),
     );
-    _requireCustomerActive(me);
-    if (me.id != result.user.id || me.email != result.user.email) {
+    _requireActiveRole(me, roles: renderUiAllowedRoles);
+    if (me.id != result.user.id ||
+        me.email != result.user.email ||
+        me.role != result.user.role) {
       throw const AuthFailure(
         AuthFailureKind.invalidResponse,
         'Thông tin xác minh /me không khớp tài khoản đăng nhập.',
@@ -474,6 +617,7 @@ class RenderUiAuthService extends AuthService {
       token: result.token,
       id: me.id,
       email: me.email,
+      role: me.role,
       expectedGeneration: gen,
     );
     return LoginResult(token: result.token, user: me);
@@ -483,7 +627,8 @@ class RenderUiAuthService extends AuthService {
   Future<AuthUser> getCurrentUser(String token) async {
     final gen = tokens.clearGeneration;
     final me = await super.getCurrentUser(token);
-    if (me.role != 'customer' || (me.status != null && me.status != 'active')) {
+    if (!renderUiAllowedRoles.contains(me.role) ||
+        (me.status != null && me.status != 'active')) {
       return me;
     }
     if (me.status != 'active') {
@@ -497,6 +642,7 @@ class RenderUiAuthService extends AuthService {
         token: token,
         id: me.id,
         email: me.email,
+        role: me.role,
       )) {
         throw const AuthFailure(
           AuthFailureKind.unauthorized,
@@ -508,6 +654,7 @@ class RenderUiAuthService extends AuthService {
         token: token,
         id: me.id,
         email: me.email,
+        role: me.role,
         expectedGeneration: gen,
       );
     }

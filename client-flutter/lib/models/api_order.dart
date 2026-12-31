@@ -26,7 +26,11 @@ class ApiOrder {
     : id = CatalogJson.text(json, 'id'),
       marketId = CatalogJson.text(json, 'market_id'),
       customerId = CatalogJson.text(json, 'customer_id'),
+      shopperId = _nullableText(json, 'shopper_id'),
       marketName = CatalogJson.text(json, 'market_name'),
+      marketAddress = _nullableText(json, 'market_address'),
+      customerName = _nullableText(json, 'customer_name'),
+      customerPhone = _nullableText(json, 'customer_phone'),
       deliveryAddress = CatalogJson.text(json, 'delivery_address'),
       deliveryNote = _nullableText(json, 'delivery_note'),
       deliverySlot = json['delivery_slot'] == null
@@ -39,12 +43,18 @@ class ApiOrder {
       totalMinor = _minorUnits(json, 'total_amount'),
       status = CatalogJson.text(json, 'status'),
       paymentStatus = CatalogJson.text(json, 'payment_status'),
+      cancellationReason = _nullableText(json, 'cancellation_reason'),
       itemCount = json['item_count'] == null
           ? null
           : CatalogJson.quantity(json, 'item_count');
 
   final String id, marketId, customerId, marketName, deliveryAddress;
-  final String? deliveryNote;
+  final String? shopperId,
+      marketAddress,
+      customerName,
+      customerPhone,
+      deliveryNote,
+      cancellationReason;
   final DateTime? deliverySlot;
   final DateTime createdAt, updatedAt;
   final int subtotalMinor, deliveryFeeMinor, totalMinor;
@@ -61,6 +71,8 @@ class ApiOrderItem {
       stallId = CatalogJson.text(json, 'stall_id'),
       productName = CatalogJson.text(json, 'product_name'),
       stallName = CatalogJson.text(json, 'stall_name'),
+      stallCode = _nullableText(json, 'stall_code'),
+      areaName = _nullableText(json, 'area_name'),
       unit = CatalogJson.text(json, 'unit'),
       unitPriceMinor = _minorUnits(json, 'unit_price'),
       quantity = CatalogJson.quantity(json, 'quantity'),
@@ -71,6 +83,7 @@ class ApiOrderItem {
 
   final String id, orderId, marketId, productId, stallId;
   final String productName, stallName, unit;
+  final String? stallCode, areaName;
   final int unitPriceMinor, quantity, lineTotalMinor;
   final String? note;
 }
