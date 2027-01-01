@@ -23,22 +23,33 @@ describe('Admin khóa/mở khóa sạp', { skip }, () => {
   });
   after(() => app && app.close());
 
-  const setStatus = (id, status, token = admin.token, extra = {}) =>
-    app.call('PATCH', `/api/stalls/${id}/status`, { token, body: { status, ...extra } });
-  const stallRow = async (id) => (await fx.pool.query('SELECT status, updated_at, name FROM stalls WHERE id = $1', [id])).rows[0];
+  const setStatus = (id, status, token = admin.token, extra = {}) => {
+    const defaultBody = status === 'locked' && extra.reason === undefined ? { reason: 'Sạp vi phạm quy định kinh doanh.' } : {};
+    return app.call('PATCH', `/api/stalls/${id}/status`, { token, body: { status, ...defaultBody, ...extra } });
+  };
+  const stallRow = async (id) => (await fx.pool.query('SELECT status, rejection_reason, updated_at, name FROM stalls WHERE id = $1', [id])).rows[0];
 
-  it('khóa rồi mở khóa, cập nhật updated_at', async () => {
+  it('khóa rồi mở khóa, cập nhật updated_at, lưu và xóa rejection_reason, giữ merchant_violations', async () => {
     const c = await fx.fullChain();
     const before = await stallRow(c.stall.id);
-    const lock = await setStatus(c.stall.id, 'locked');
+    const lock = await setStatus(c.stall.id, 'locked', admin.token, { reason: 'Kinh doanh hàng không rõ nguồn gốc' });
     assert.equal(lock.status, 200);
     assert.equal(lock.json.data.status, 'locked');
+    assert.equal(lock.json.data.rejection_reason, 'Kinh doanh hàng không rõ nguồn gốc');
     const afterLock = await stallRow(c.stall.id);
     assert.equal(afterLock.status, 'locked');
+    assert.equal(afterLock.rejection_reason, 'Kinh doanh hàng không rõ nguồn gốc');
     assert.ok(afterLock.updated_at > before.updated_at);
+    const violationsAfterLock = await fx.pool.query('SELECT * FROM merchant_violations WHERE stall_id = $1', [c.stall.id]);
+    assert.equal(violationsAfterLock.rowCount, 1);
+    assert.equal(violationsAfterLock.rows[0].reason, 'Kinh doanh hàng không rõ nguồn gốc');
     const unlock = await setStatus(c.stall.id, 'approved');
     assert.equal(unlock.status, 200);
-    assert.equal((await stallRow(c.stall.id)).status, 'approved');
+    const afterUnlock = await stallRow(c.stall.id);
+    assert.equal(afterUnlock.status, 'approved');
+    assert.equal(afterUnlock.rejection_reason, null);
+    const violationsAfterUnlock = await fx.pool.query('SELECT * FROM merchant_violations WHERE stall_id = $1', [c.stall.id]);
+    assert.equal(violationsAfterUnlock.rowCount, 1);
   });
 
   it('trạng thái đã ở đích, sạp pending/rejected -> 409', async () => {
@@ -59,6 +70,8 @@ describe('Admin khóa/mở khóa sạp', { skip }, () => {
     const c = await fx.fullChain();
     assert.equal((await setStatus(c.stall.id, 'pending')).status, 400);
     assert.equal((await setStatus(c.stall.id, 'rejected')).status, 400);
+    assert.equal((await setStatus(c.stall.id, 'locked', admin.token, { reason: '   ' })).status, 400);
+    assert.equal((await setStatus(c.stall.id, 'locked', admin.token, { reason: '' })).status, 400);
     assert.equal((await setStatus(c.stall.id, 'locked', admin.token, { name: 'Hack', owner_id: admin.id })).status, 400);
     assert.equal((await app.call('PATCH', `/api/stalls/${c.stall.id}/status`, { token: admin.token })).status, 400);
     assert.equal((await setStatus('abc', 'locked')).status, 400);

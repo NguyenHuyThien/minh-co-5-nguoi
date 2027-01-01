@@ -263,6 +263,11 @@ const fakeOrderRepository = {
     }
     return state.orderItems[items[0].orderId];
   },
+  createStockDeductionMovement: async ({ orderItemId }) => ({ id: `mv-${orderItemId}` }),
+  recordRestoreMovementOnce: async ({ orderItemId }) => ({ id: `restore-${orderItemId}` }),
+  markOrderItemRestored: async (orderItemId) => ({ id: orderItemId }),
+  findLockedActiveItemsInOrder: async () => [],
+  countActiveItemsInOrder: async (orderId) => (state.orderItems[orderId] || []).length,
   createOrderStatusHistory: async ({ orderId, oldStatus, newStatus, changedBy, note }, client) => {
     state.txAudit.push({ op: 'createOrderStatusHistory', txId: client?.txId, orderId, oldStatus, newStatus });
     if (failHistoryInsert) {

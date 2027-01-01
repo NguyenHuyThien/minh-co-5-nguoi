@@ -17,6 +17,9 @@ const stallApplicationRoutes = require('./routes/stall-application.routes');
 const orderRoutes = require('./routes/order.routes');
 const shopperRoutes = require('./routes/shopper.routes');
 const adminStatisticsRoutes = require('./routes/admin-statistics.routes');
+const adminStallUnlockRoutes = require('./routes/admin-stall-unlock.routes');
+const cartRoutes = require('./routes/cart.routes');
+const notificationRoutes = require('./routes/notification.routes');
 const complaintRoutes = require('./routes/complaint.routes');
 const adminList = require('./routes/admin-list.routes');
 const errorMiddleware = require('./middleware/error.middleware');
@@ -48,6 +51,9 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/merchants', adminList('merchantList', [['marketId', 'market_id']]));
 app.use('/api/shoppers', shopperRoutes);
 app.use('/api/admin/statistics', adminStatisticsRoutes);
+app.use('/api/admin/stall-unlock-requests', adminStallUnlockRoutes);
+app.use('/api/cart', cartRoutes);
+app.use('/api/notifications', notificationRoutes);
 app.use('/api/complaints', complaintRoutes);
 
 // Endpoint gốc - thông tin API

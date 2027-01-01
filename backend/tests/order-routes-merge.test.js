@@ -152,14 +152,32 @@ const fakeOrderRepository = {
     return { rows, total: rows.length };
   },
   findOrderItemsForRestock: async (orderId) => {
-    const map = new Map();
-    for (const item of orderItems[orderId] || []) {
-      map.set(item.product_id, (map.get(item.product_id) || 0) + item.quantity);
-    }
-    return [...map.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([product_id, quantity]) => ({ product_id, quantity }));
+    return (orderItems[orderId] || [])
+      .filter((item) => item.item_status !== 'removed_stall_locked' && item.stock_deducted !== false && !item.stock_restored_at)
+      .map((item) => ({
+        id: item.id,
+        order_id: orderId,
+        product_id: item.product_id,
+        quantity: item.quantity,
+      }));
   },
+  recordRestoreMovementOnce: async ({ orderItemId }) => ({ id: `mv-${orderItemId}` }),
+  markOrderItemRestored: async (orderItemId, quantity) => {
+    for (const list of Object.values(orderItems)) {
+      const found = list.find((item) => item.id === orderItemId);
+      if (found) {
+        if (found.stock_restored_at) return null;
+        found.stock_restored_at = new Date().toISOString();
+        found.restored_quantity = quantity;
+        return { id: found.id };
+      }
+    }
+    return null;
+  },
+  createStockDeductionMovement: async ({ orderItemId }) => ({ id: `deduct-${orderItemId}` }),
+  findLockedActiveItemsInOrder: async () => [],
+  countActiveItemsInOrder: async (orderId) =>
+    (orderItems[orderId] || []).filter((item) => item.item_status !== 'removed_stall_locked').length,
   lockProductsForUpdate: async (productIds) => {
     lockedOrderIds.push([...productIds]);
     return productIds.map((id) => ({ ...products[id] }));

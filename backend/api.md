@@ -2,6 +2,56 @@
 ## Dự án: Chợ truyền thống - Nhóm 5
 
 Base URL: `/api`
+Tài liệu chuẩn hóa theo thực tế mã nguồn trên nhánh `backend` (đã đối chiếu toàn bộ route mount trong `backend/src/app.js`).
+> **Lưu ý:** File `API.md` ở thư mục gốc là bản cũ, không còn khớp mã nguồn. Frontend sử dụng **`backend/api.md`** làm tài liệu tham chiếu chính thức.
+
+### Mục lục phân nhóm theo chức năng & vai trò
+0. [Hệ thống (`/` và `/health`)](#0-hệ-thống--health-check)
+1. [AUTH – Xác thực người dùng](#1-auth--xác-thực-người-dùng)
+2. [MARKETS – Chợ](#2-markets--chợ)
+3. [AREAS – Khu vực trong chợ](#3-areas--khu-vực-trong-chợ)
+4. [STALLS – Sạp hàng, Khóa/Mở khóa & Yêu cầu mở khóa](#4-stalls--sạp-hàng)
+5. [PRODUCTS – Sản phẩm](#5-products--sản-phẩm)
+6. [STALL APPLICATIONS – Đăng ký và xét duyệt mở sạp](#6-stall-applications--đăng-ký-và-xét-duyệt-mở-sạp)
+7. [CART – Kiểm tra khả dụng giỏ hàng](#7-cart--kiểm-tra-khả-dụng-giỏ-hàng)
+8. [ORDERS – Đặt hàng, xử lý đơn hỗn hợp và theo dõi đơn hàng](#8-orders--đặt-hàng-và-theo-dõi-đơn-hàng)
+9. [MERCHANTS & SHOPPERS – Quản lý danh sách (Admin)](#9-shoppers--danh-sách-shopper-theo-chợ-admin)
+10. [ADMIN STATISTICS – Thống kê quản trị (Admin)](#10-admin-statistics--thống-kê-quản-trị-admin)
+11. [COMPLAINTS – Khiếu nại và hình ảnh khiếu nại](#11-complaints--khiếu-nại-và-hình-ảnh-khiếu-nại)
+12. [NOTIFICATIONS – Thông báo nội bộ (in-app DB)](#12-notifications--thông-báo-nội-bộ-in-app-db)
+13. [ADMIN STALL UNLOCK REQUESTS – Xét duyệt yêu cầu mở khóa sạp](#13-admin-stall-unlock-requests--xét-duyệt-yêu-cầu-mở-khóa-sạp)
+
+---
+
+## 0. HỆ THỐNG – Health check
+
+### GET /
+1. **Tên chức năng:** Lấy thông tin định danh API.
+2. **HTTP method & endpoint:** `GET /`
+3. **Quyền truy cập:** Public.
+4. **Điều kiện sử dụng:** Không có.
+5. **Path parameters:** Không có.
+6. **Query parameters:** Không có.
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "status": 200, "data": { "name": "Di Cho Ho API", "version": "1.0.0" } }`
+9. **Response lỗi:** Không có lỗi nghiệp vụ.
+10. **HTTP status code:** `200`.
+11. **Ví dụ sử dụng:** `curl http://localhost:3000/`
+12. **Ghi chú tích hợp Frontend:** Chỉ dùng kiểm tra nhanh địa chỉ server.
+
+### GET /health
+1. **Tên chức năng:** Kiểm tra tình trạng hoạt động của backend.
+2. **HTTP method & endpoint:** `GET /health`
+3. **Quyền truy cập:** Public.
+4. **Điều kiện sử dụng:** Không có.
+5. **Path parameters:** Không có.
+6. **Query parameters:** Không có.
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "thanhCong": true, "duLieu": { "trangThai": "OK", "thoiGian": "2027-01-01T10:00:00.000Z" } }`
+9. **Response lỗi:** Không có lỗi nghiệp vụ.
+10. **HTTP status code:** `200`.
+11. **Ví dụ sử dụng:** `curl http://localhost:3000/health`
+12. **Ghi chú tích hợp Frontend:** Dùng cho health check / wake-up Render.
 
 ---
 
@@ -242,32 +292,169 @@ Lấy chi tiết sạp.
 
 **Response (404):** `{ "error": "Stall not found" }`
 
-### PATCH /api/stalls/:id/status
-Admin khóa hoặc mở khóa sạp. Chỉ cho phép `approved` → `locked` (khóa) và `locked` → `approved` (mở khóa). Không áp dụng cho sạp `pending` hoặc `rejected`. Chỉ cập nhật `status` và `updated_at`.
-
-- **Headers:** `Authorization: Bearer <jwt>`
-- **Quyền:** `admin`
-- **Request Body** (chỉ nhận duy nhất trường `status`, giá trị `locked` hoặc `approved`):
+### GET /api/stalls/mine
+1. **Tên chức năng:** Tiểu thương xem danh sách sạp thuộc sở hữu của chính mình kèm trạng thái khóa, lý do khóa và yêu cầu mở khóa mới nhất.
+2. **HTTP method & endpoint:** `GET /api/stalls/mine`
+3. **Quyền truy cập:** `merchant` (`active`).
+4. **Điều kiện sử dụng:** Đã đăng nhập tài khoản tiểu thương đang hoạt động.
+5. **Path parameters:** Không có.
+6. **Query parameters:** Không có.
+7. **Request body:** Không có.
+8. **Response thành công (`200`):**
 ```json
 {
-  "status": "locked"
+  "data": [
+    {
+      "id": "uuid",
+      "market_id": "uuid",
+      "market_name": "Chợ Bến Thành",
+      "market_status": "active",
+      "area_id": "uuid",
+      "area_name": "Khu C",
+      "stall_code": "C03",
+      "name": "Sạp Hải Sản C03",
+      "owner_id": "uuid",
+      "status": "locked",
+      "rejection_reason": "Sạp vi phạm quy định kinh doanh.",
+      "product_count": 5,
+      "approved_product_count": 4,
+      "latest_unlock_request": {
+        "id": "uuid",
+        "status": "pending",
+        "explanation": "Đã khắc phục vi phạm.",
+        "evidence_image_url": "https://.../stall-unlock-requests/<stallId>/<uuid>.png",
+        "admin_note": null,
+        "lock_reason_snapshot": "Sạp vi phạm quy định kinh doanh.",
+        "reviewed_at": null,
+        "created_at": "2027-01-01T10:00:00.000Z"
+      }
+    }
+  ]
 }
 ```
-- **Response (200):**
+9. **Response lỗi:** `{ "error": "User is not authorized for this action" }` (`403`), `{ "error": "Unauthorized" }` (`401`).
+10. **HTTP status code:** `200`, `401`, `403`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <MERCHANT_JWT>" http://localhost:3000/api/stalls/mine`
+12. **Ghi chú tích hợp Frontend:** Hiển thị banner cảnh báo + `rejection_reason` khi `status === "locked"`. Ẩn nút "Gửi yêu cầu mở khóa" nếu `latest_unlock_request.status === "pending"`.
+
+### POST /api/stalls/:id/unlock-requests
+1. **Tên chức năng:** Tiểu thương gửi yêu cầu mở khóa cho sạp đang bị khóa kèm nội dung giải trình và ảnh minh chứng tùy chọn.
+2. **HTTP method & endpoint:** `POST /api/stalls/:id/unlock-requests`
+3. **Quyền truy cập:** `merchant` (`active`, chủ sở hữu sạp `:id`).
+4. **Điều kiện sử dụng:** Sạp tồn tại, thuộc quyền sở hữu người gửi, đang ở trạng thái `locked` và chưa có yêu cầu `pending` nào khác.
+5. **Path parameters:** `id` (UUID, bắt buộc) – ID sạp cần mở khóa.
+6. **Query parameters:** Không có.
+7. **Request body:** Hỗ trợ `application/json` (không ảnh) hoặc `multipart/form-data` (kèm tối đa 1 ảnh JPG/PNG/WEBP ≤ 5MB, kiểm tra magic bytes):
+   - `explanation` (string, bắt buộc, không rỗng sau trim, tối đa 2000 ký tự).
+   - File ảnh tùy chọn (khuyến nghị field `evidence` hoặc `image`).
+   - Không cho gửi thêm trường hệ thống (`merchant_id`, `status`, `stall_id`, `reviewed_by`).
+8. **Response thành công (`201`):**
+```json
+{
+  "message": "Unlock request submitted successfully",
+  "data": {
+    "id": "uuid",
+    "stall_id": "uuid",
+    "market_id": "uuid",
+    "merchant_id": "uuid",
+    "lock_reason_snapshot": "Sạp vi phạm quy định kinh doanh.",
+    "explanation": "Đã khắc phục toàn bộ vi phạm và bổ sung giấy tờ.",
+    "evidence_image_url": "https://.../stall-unlock-requests/<stallId>/<uuid>.png",
+    "status": "pending",
+    "admin_note": null,
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "stall_code": "C03",
+    "stall_name": "Sạp Hải Sản C03",
+    "stall_status": "locked",
+    "created_at": "2027-01-01T10:05:00.000Z"
+  }
+}
+```
+9. **Response lỗi:** `{ "error": "..." }` với `400`, `401`, `403`, `404`, `409`, `413`, `415`, `502`, `500`.
+10. **HTTP status code & mã lỗi nghiệp vụ:** `400` (`VALIDATION_ERROR` / ảnh sai chữ ký), `401`, `403` (`FORBIDDEN`: không sở hữu sạp), `404` (`STALL_NOT_FOUND`), `409` (`STALL_NOT_LOCKED` hoặc `UNLOCK_REQUEST_EXISTS` – chặn cả gửi đồng thời nhờ `uq_stall_unlock_one_pending`), `413` (`FILE_TOO_LARGE`), `415` (`INVALID_IMAGE_TYPE`), `502` (`STORAGE_UPLOAD_FAILED`), `500`.
+11. **Ví dụ sử dụng:**
+```json
+{
+  "explanation": "Đã bổ sung đầy đủ giấy chứng nhận kiểm dịch."
+}
+```
+12. **Ghi chú tích hợp Frontend:** Hiển thị trạng thái loading khi upload ảnh. Disable nút gửi khi request đang chạy để tránh bấm trùng; nếu nhận `409`, tải lại `GET /api/stalls/mine`.
+
+### GET /api/stalls/my-unlock-requests
+1. **Tên chức năng:** Tiểu thương xem lịch sử các yêu cầu mở khóa sạp của chính mình.
+2. **HTTP method & endpoint:** `GET /api/stalls/my-unlock-requests`
+3. **Quyền truy cập:** `merchant` (`active`).
+4. **Điều kiện sử dụng:** Đã đăng nhập tài khoản tiểu thương đang hoạt động.
+5. **Path parameters:** Không có.
+6. **Query parameters:** `stallId`/`stall_id` (UUID, tùy chọn), `status` (`pending|approved|rejected|all`, tùy chọn), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "data": [ ... ], "pagination": { "page": 1, "limit": 20, "total": 2, "totalPages": 1 } }`
+9. **Response lỗi:** `{ "error": "..." }` (`400`, `401`, `403`, `500`).
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <MERCHANT_JWT>" "http://localhost:3000/api/stalls/my-unlock-requests?status=all&page=1&limit=20"`
+12. **Ghi chú tích hợp Frontend:** Hiển thị `lock_reason_snapshot`, `explanation`, `evidence_image_url`, `status` và `admin_note` (lý do từ chối khi `rejected`).
+
+### GET /api/stalls/my-unlock-requests/:id
+1. **Tên chức năng:** Tiểu thương xem chi tiết một yêu cầu mở khóa thuộc quyền sở hữu của mình.
+2. **HTTP method & endpoint:** `GET /api/stalls/my-unlock-requests/:id`
+3. **Quyền truy cập:** `merchant` (`active`, chủ yêu cầu).
+4. **Điều kiện sử dụng:** Yêu cầu tồn tại và thuộc về người dùng trong JWT.
+5. **Path parameters:** `id` (UUID, bắt buộc).
+6. **Query parameters:** Không có.
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "data": { ...chi tiết yêu cầu... } }`
+9. **Response lỗi:** `400`, `401`, `403` (xem yêu cầu của tiểu thương khác), `404` (`UNLOCK_REQUEST_NOT_FOUND`), `500`.
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `404`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <MERCHANT_JWT>" http://localhost:3000/api/stalls/my-unlock-requests/<id>`
+12. **Ghi chú tích hợp Frontend:** Chặn truy cập khi nhận `403`/`404`.
+
+### PATCH /api/stalls/:id/status
+1. **Tên chức năng:** Admin khóa (`approved → locked`) hoặc mở khóa (`locked → approved`) sạp trong PostgreSQL transaction. Khi khóa: bắt buộc nhập lý do, lưu vào `stalls.rejection_reason`, trigger `trg_record_lock` tự ghi **1 lần** vào `merchant_violations`, ghi `stall_status_history`, tự động xử lý đơn hàng chưa hoàn tất (hủy đơn chỉ có sạp bị khóa; loại dòng sạp bị khóa trong đơn hỗn hợp giữ nguyên `delivery_fee`), hoàn tồn kho chống trùng qua `stock_movements` + `order_items.stock_restored_at`, cảnh báo đơn đang `delivering` (không tự ý hủy) và lưu thông báo nội bộ (`in_app_db`). Khi mở khóa: xóa `stalls.rejection_reason`, giữ nguyên `merchant_violations`, ghi `stall_status_history` và không tự duyệt lại sản phẩm đã `hidden`/`rejected`/`pending`.
+2. **HTTP method & endpoint:** `PATCH /api/stalls/:id/status`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Chỉ cho chuyển `approved ↔ locked` (từ chối `pending`/`rejected` hoặc khóa lại sạp đang `locked`).
+5. **Path parameters:** `id` (UUID, bắt buộc) – ID sạp.
+6. **Query parameters:** Không có.
+7. **Request body:**
+   - Khi khóa: `{ "status": "locked", "reason": "Sạp vi phạm quy định kinh doanh." }` (`reason` / `rejection_reason` / `rejectionReason` bắt buộc, không rỗng sau trim, tối đa 1000 ký tự).
+   - Khi mở khóa: `{ "status": "approved", "note": "Ghi chú tùy chọn" }`.
+   - Cấm gửi trường lạ (`name`, `owner_id`, ...).
+8. **Response thành công (`200`):**
 ```json
 {
   "message": "Stall status updated successfully",
-  "data": { "id": "uuid", "status": "locked", "updated_at": "..." }
+  "data": {
+    "id": "uuid",
+    "market_id": "uuid",
+    "stall_code": "C03",
+    "name": "Sạp Hải Sản C03",
+    "status": "locked",
+    "rejection_reason": "Sạp vi phạm quy định kinh doanh.",
+    "updated_at": "2027-01-01T10:00:00.000Z",
+    "affected_orders": {
+      "cancelled": [{ "order_id": "uuid", "previous_status": "pending", "cancellation_reason": "..." }],
+      "partially_updated": [{ "order_id": "uuid", "status": "shopping", "removed_item_ids": ["uuid"], "remaining_active_item_count": 1, "subtotal": "20000.00", "delivery_fee": "15000.00", "total_amount": "35000.00" }],
+      "requires_manual_review": [{ "order_id": "uuid", "status": "delivering", "reason_code": "DELIVERING_REQUIRES_MANUAL_REVIEW", "affected_item_ids": ["uuid"] }]
+    },
+    "restored_items_count": 4,
+    "notifications_saved_count": 6,
+    "notification_channel": "in_app_db",
+    "push_notification_enabled": false
+  }
 }
 ```
-- **Mã lỗi HTTP:** `400` (id không phải UUID, `status` không hợp lệ, thiếu body hoặc gửi thêm trường khác), `401` (thiếu/sai JWT), `403` (không phải admin hoặc tài khoản bị khóa), `404` (không tìm thấy sạp), `409` (sạp đang `pending`/`rejected`, đã ở trạng thái đích, hoặc vừa bị request khác đổi trạng thái), `500` (lỗi hệ thống).
+9. **Response lỗi:** `{ "error": "..." }`.
+10. **HTTP status code & mã lỗi nghiệp vụ:** `400` (`VALIDATION_ERROR`: thiếu `reason` khi khóa, lý do chỉ có khoảng trắng, vượt 1000 ký tự, xung đột alias hoặc trường lạ), `401`, `403` (`FORBIDDEN`), `404` (`STALL_NOT_FOUND`), `409` (`INVALID_STATUS_TRANSITION`, `STATUS_CONFLICT` khi gọi đồng thời), `500`.
+11. **Ví dụ sử dụng:** `curl -X PATCH http://localhost:3000/api/stalls/<id>/status -H "Authorization: Bearer <ADMIN_JWT>" -H "Content-Type: application/json" -d '{"status":"locked","reason":"Sạp vi phạm quy định kinh doanh."}'`
+12. **Ghi chú tích hợp Frontend:** Form khóa sạp bắt buộc validate ô lý do trước khi gửi. Sau khi khóa thành công, hiển thị cảnh báo rõ nếu `affected_orders.requires_manual_review` khác rỗng. Lưu ý `push_notification_enabled: false` (backend mới lưu thông báo nội bộ DB, chưa bắn push FCM/APNs).
 
 ---
 
 ## 5. PRODUCTS – Sản phẩm
 
 ### GET /api/products
-Lấy danh sách sản phẩm công khai. Chỉ trả sản phẩm thỏa **cả ba** điều kiện: sản phẩm `approved`, sạp chứa nó `approved`, và chợ chứa sạp `active`. Sản phẩm của sạp `locked`/`pending`/`rejected` hoặc của chợ `inactive` không xuất hiện. Danh sách, tổng số (`pagination.total`), tìm kiếm và phân trang đều dùng cùng điều kiện lọc ở tầng truy vấn database. Hỗ trợ lọc, tìm kiếm, phân trang.
+Lấy danh sách sản phẩm công khai (khách chưa đăng nhập hoặc non-admin chỉ thấy sản phẩm thỏa **cả ba** điều kiện: `products.status = 'approved'`, `stalls.status = 'approved'`, `markets.status = 'active'`; Admin gửi kèm JWT hợp lệ được xem và lọc mọi trạng thái `status=pending|approved|hidden|rejected|all`). Danh sách, tổng số (`pagination.total`), tìm kiếm và phân trang đều dùng cùng điều kiện lọc ở tầng truy vấn database.
 
 **Query Parameters:**
 | Param | Type | Mô tả |
@@ -316,7 +503,7 @@ Lấy danh sách sản phẩm công khai. Chỉ trả sản phẩm thỏa **cả
 - `{ "error": "limit must be an integer between 1 and 100" }` – limit ngoài phạm vi
 
 ### GET /api/products/:id
-Lấy chi tiết một sản phẩm công khai. Áp dụng cùng điều kiện hiển thị như danh sách: sản phẩm không đủ điều kiện (chưa duyệt, ẩn, bị từ chối, sạp bị khóa/chưa duyệt, chợ không hoạt động) trả `404`.
+Lấy chi tiết một sản phẩm. Khách công khai chỉ xem được sản phẩm đủ điều kiện (`p.status = 'approved'`, `s.status = 'approved'`, `m.status = 'active'`), nếu không trả `404`. Admin gửi kèm JWT hợp lệ được xem chi tiết mọi trạng thái.
 
 **Response (200):**
 ```json
@@ -488,18 +675,15 @@ Tiểu thương cập nhật giá sản phẩm trong transaction. Trigger databa
 - **Mã lỗi HTTP:** `400` (giá âm hoặc không hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant hoặc không sở hữu sản phẩm), `404` (không tìm thấy sản phẩm), `500` (lỗi hệ thống).
 
 ### PATCH /api/products/:id/status
-Tiểu thương cập nhật trạng thái sản phẩm hợp lệ (hiện cho phép chuyển `approved` → `hidden`). Chặn tự duyệt (`pending`/`rejected` → `approved`) và chặn tự từ chối (`rejected`). Chưa mở chuyển đổi `hidden` → `approved`/`pending` do chưa chốt quy tắc hiển thị lại.
+Cập nhật trạng thái sản phẩm:
+- **Merchant** (`active`, chủ sạp): hiện chỉ cho phép chuyển `approved → hidden`. Chặn tự duyệt (`pending`/`rejected → approved`) và chặn tự từ chối (`rejected`). Chưa mở chuyển `hidden → approved/pending`.
+- **Admin** (`active`): được cập nhật `pending | approved | hidden | rejected`. Khi đặt `rejected` bắt buộc gửi `reason`/`rejection_reason`/`rejectionReason`. Khi đặt `approved`, backend khóa chợ (`FOR SHARE`) → sạp (`FOR UPDATE`) → sản phẩm (`FOR UPDATE`) và từ chối `409` nếu sạp không `approved` hoặc chợ không `active`.
 
 - **Headers:** `Authorization: Bearer <jwt>`
-- **Quyền:** `merchant` (`active`, sở hữu sản phẩm qua sạp)
-- **Request Body:**
-```json
-{
-  "status": "hidden"
-}
-```
+- **Quyền:** `merchant` (chủ sản phẩm) hoặc `admin` (`active`)
+- **Request Body:** `{ "status": "hidden" }` (hoặc Admin gửi `{ "status": "rejected", "reason": "Không đạt chuẩn" }`)
 - **Response (200):** `{ "data": { "id": "uuid", "status": "hidden", "updated_at": "...", "...": "..." } }`
-- **Mã lỗi HTTP:** `400` (trạng thái không thuộc enum hợp lệ), `401` (thiếu/sai JWT), `403` (không phải merchant, không sở hữu sản phẩm, hoặc cố tự chuyển sang `approved`/`rejected`), `404` (không tìm thấy sản phẩm), `409` (chuyển đổi trạng thái không hợp lệ hoặc chưa được xác nhận nghiệp vụ), `500` (lỗi hệ thống).
+- **Mã lỗi HTTP:** `400` (sai trạng thái hoặc Admin thiếu lý do khi `rejected`), `401`, `403`, `404`, `409` (`STALL_NOT_APPROVED`, `MARKET_INACTIVE`, `INVALID_STATUS_TRANSITION`, `UNCONFIRMED_STATUS_TRANSITION`), `500`.
 
 ### GET /api/products/admin
 Admin xem danh sách sản phẩm ở **mọi trạng thái** (không lọc `status` thì trả tất cả). Dùng `status=pending` để xem hàng chờ duyệt.
@@ -534,7 +718,7 @@ Admin duyệt sản phẩm: `pending` → `approved`. Chỉ duyệt khi sạp ch
 - **Mã lỗi HTTP:** `400` (id không phải UUID hoặc body không rỗng), `401`, `403` (không phải admin), `404` (không tìm thấy sản phẩm), `409` (sản phẩm không ở trạng thái `pending`, sạp không ở trạng thái `approved`, hoặc chợ không `active`; trạng thái sản phẩm không bị thay đổi), `500`.
 
 ### PATCH /api/products/:id/reject
-Admin từ chối sản phẩm: `pending` → `rejected`. Bảng `products` hiện **chưa có cột lưu lý do từ chối**, nên API không nhận `reason` (gửi sẽ trả `400`).
+Admin từ chối sản phẩm: `pending` → `rejected`. Hiện `reviewProduct` trong `product.service.js` chỉ nhận body rỗng (nếu cần lưu lý do từ chối sản phẩm, Admin dùng `PATCH /api/products/:id/status` với `{ "status": "rejected", "reason": "..." }`).
 
 - **Headers:** `Authorization: Bearer <jwt>`
 - **Quyền:** `admin`
@@ -617,7 +801,70 @@ Admin từ chối đơn đang chờ xử lý. Chỉ cập nhật `stall_applicat
 
 ---
 
-## 7. ORDERS – Đặt hàng và theo dõi đơn hàng
+## 7. CART – Kiểm tra khả dụng giỏ hàng
+
+> **Lưu ý kiến trúc:** Database hiện **chưa có bảng giỏ hàng server-side** (`carts` / `cart_items`); giỏ hàng đang được giữ ở Frontend. API dưới đây là endpoint **stateless** đối chiếu trực tiếp dữ liệu từ PostgreSQL, không tự xóa sản phẩm khỏi giỏ hàng của khách.
+
+### POST /api/cart/validate
+1. **Tên chức năng:** Kiểm tra tính khả dụng của danh sách sản phẩm trong giỏ hàng client (phát hiện sạp bị khóa, chợ ngừng hoạt động, sản phẩm không còn mở bán, hết hàng hoặc vượt tồn kho).
+2. **HTTP method & endpoint:** `POST /api/cart/validate`
+3. **Quyền truy cập:** Public (chỉ đọc dữ liệu công khai và lý do khóa sạp để hiển thị cảnh báo; không lưu dữ liệu).
+4. **Điều kiện sử dụng:** Payload có mảng `items` không rỗng (tối đa 200 phần tử).
+5. **Path parameters:** Không có.
+6. **Query parameters:** Không có.
+7. **Request body:**
+```json
+{
+  "items": [
+    { "productId": "uuid", "quantity": 1 },
+    { "product_id": "uuid", "quantity": 2 }
+  ]
+}
+```
+8. **Response thành công (`200`):**
+```json
+{
+  "data": {
+    "can_checkout": false,
+    "multiple_markets": false,
+    "unavailable_count": 1,
+    "note": "API chỉ kiểm tra khả dụng từ database và không tự động xóa sản phẩm khỏi giỏ hàng phía client.",
+    "items": [
+      {
+        "product_id": "uuid",
+        "requested_quantity": 1,
+        "available": false,
+        "can_increase_quantity": false,
+        "max_orderable_quantity": 0,
+        "reason_code": "STALL_LOCKED",
+        "reason": "Sạp \"Sạp Hải Sản C03\" (C03) hiện đang bị khóa. Lý do: Tạm ngưng kiểm tra",
+        "product_name": "Tôm sú tươi",
+        "unit": "kg",
+        "price": "200000.00",
+        "image_url": null,
+        "product_status": "approved",
+        "stock_quantity": 10,
+        "stall_id": "uuid",
+        "stall_code": "C03",
+        "stall_name": "Sạp Hải Sản C03",
+        "stall_status": "locked",
+        "stall_lock_reason": "Tạm ngưng kiểm tra",
+        "market_id": "uuid",
+        "market_name": "Chợ Bến Thành",
+        "market_status": "active"
+      }
+    ]
+  }
+}
+```
+9. **Response lỗi:** `{ "error": "..." }` (`400` khi `items` rỗng/sai UUID/số lượng <= 0/vượt 200 dòng/trường lạ).
+10. **HTTP status code & `reason_code`:** `200`, `400`, `500`. Mã `reason_code` từng dòng: `PRODUCT_NOT_FOUND`, `MARKET_INACTIVE`, `STALL_LOCKED`, `STALL_NOT_APPROVED`, `PRODUCT_NOT_APPROVED`, `OUT_OF_STOCK`, `INSUFFICIENT_STOCK`.
+11. **Ví dụ sử dụng:** `curl -X POST http://localhost:3000/api/cart/validate -H "Content-Type: application/json" -d '{"items":[{"productId":"<UUID>","quantity":1}]}'`
+12. **Ghi chú tích hợp Frontend:** Gọi khi mở giỏ hàng và ngay trước khi xác nhận đặt đơn. Không tự xóa dòng có `available === false`; khóa nút `+` khi `can_increase_quantity === false`, hiển thị `reason` và cho phép khách giảm/xóa món thủ công.
+
+---
+
+## 8. ORDERS – Đặt hàng và theo dõi đơn hàng
 
 Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
 
@@ -650,7 +897,8 @@ Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một ch
 - **Lưu ý bảo mật & nghiệp vụ:**
   - `customer_id` luôn lấy từ JWT; từ chối (`400`) nếu client gửi `customer_id`, `customerId`, `user_id`, `userId`, `status`, `payment_status`, `subtotal`, `delivery_fee`, `total_amount`, `unit_price`, `price`, `line_total` hoặc các trường hệ thống.
   - Giá sản phẩm (`unit_price`), tên sản phẩm (`product_name`), đơn vị tính (`unit`) được chụp (snapshot) trực tiếp từ database tại thời điểm đặt hàng.
-  - `subtotal`, `delivery_fee` (tạm theo `DEFAULT 0` của schema do chưa chốt công thức phí giao hàng) và `total_amount` do backend tính toán.
+  - `subtotal`, `delivery_fee` (cố định `15000.00` VND cho đơn tạo mới; không đổi đơn cũ) và `total_amount` (`subtotal + delivery_fee`) do backend tính toán chính xác bằng `BigInt` (xu nguyên).
+  - Sau khi tạo `order_items`, backend ghi lịch sử trừ tồn kho (`deduct_order`) vào bảng `stock_movements`.
   - `orders.status` khởi tạo là `pending`; `orders.payment_status` khởi tạo là `pending`.
 - **Response (201):**
 ```json
@@ -667,8 +915,11 @@ Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một ch
     "delivery_note": "Giao giờ hành chính",
     "delivery_slot": "2026-12-19T09:00:00.000Z",
     "subtotal": "30000.00",
-    "delivery_fee": "0.00",
-    "total_amount": "30000.00",
+    "delivery_fee": "15000.00",
+    "total_amount": "45000.00",
+    "original_subtotal": "30000.00",
+    "active_item_count": 1,
+    "removed_item_count": 0,
     "payment_status": "pending",
     "status": "pending",
     "created_at": "...",
@@ -683,6 +934,7 @@ Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một ch
         "stall_name": "Sạp rau xanh",
         "stall_code": "B01",
         "stall_status": "approved",
+        "stall_lock_reason": null,
         "area_id": "uuid",
         "area_name": "Khu rau củ",
         "product_name": "Rau muống",
@@ -691,6 +943,14 @@ Khách hàng tạo đơn hàng mới. Một đơn hàng chỉ thuộc **một ch
         "quantity": 2,
         "note": "Chọn phần tươi",
         "line_total": "30000.00",
+        "item_status": "active",
+        "removal_reason": null,
+        "removed_at": null,
+        "removed_by": null,
+        "stock_deducted": true,
+        "stock_restored_at": null,
+        "restored_quantity": null,
+        "is_deliverable": true,
         "product_image_url": "..."
       }
     ],
@@ -787,10 +1047,10 @@ Cập nhật trạng thái đơn hàng theo quy trình chuẩn 9 trạng thái t
   - `completed`, `cancelled`: trạng thái kết thúc, không được chuyển sang trạng thái khác.
 - **Request Body:** `{ "status": "confirmed", "note": "tùy chọn" }` (nếu `status = "cancelled"`, bắt buộc gửi `cancelReason` / `cancel_reason` / `reason`).
 - **Response (200):** `{ "data": { "id": "uuid", "status": "...", "payment_status": "...", "items": [...], "status_history": [...] } }`
-- **Mã lỗi HTTP:** `400` (thiếu/sai `status`, thiếu lý do khi hủy, trường lạ), `401`, `403` (sai vai trò hoặc không sở hữu/không được phân công), `404` (không tìm thấy đơn), `409` (sai thứ tự trạng thái, đơn đã kết thúc, chưa gán shopper cho `shopping`), `500`.
+- **Mã lỗi HTTP:** `400` (thiếu/sai `status`, thiếu lý do khi hủy, trường lạ), `401`, `403` (sai vai trò hoặc không sở hữu/không được phân công), `404` (không tìm thấy đơn), `409` (sai thứ tự trạng thái, đơn đã kết thúc, chưa gán shopper cho `shopping`, `NO_DELIVERABLE_ITEMS` hoặc `STALL_LOCKED_ITEM_IN_ORDER` khi còn món `active` thuộc sạp bị khóa), `500`.
 
 ### PATCH /api/orders/:id/cancel
-Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm (khóa sản phẩm theo thứ tự ID tăng dần để tránh deadlock) và ghi lịch sử `order_status_history` trong cùng một PostgreSQL transaction.
+Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm **đúng một lần** (chỉ hoàn các dòng `item_status = 'active' AND stock_deducted = TRUE AND stock_restored_at IS NULL`, kiểm soát bằng unique index `stock_movements` để không cộng trùng với món đã loại do sạp bị khóa) và ghi lịch sử `order_status_history` trong cùng một PostgreSQL transaction.
 - **Quyền:** `admin` (`active`) hoặc `customer` (`active`, là chủ đơn). `shopper` bị từ chối `403`.
 - **Request Body:** `{ "cancelReason": "Đổi lịch nhận hàng" }` (chấp nhận `cancel_reason` hoặc `reason`, bắt buộc không rỗng, tối đa 2000 ký tự).
 - **Response (200):** `{ "data": { "id": "uuid", "status": "cancelled", "cancellation_reason": "Đổi lịch nhận hàng", "items": [...], "status_history": [...] } }`
@@ -800,7 +1060,21 @@ Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm (khóa sản phẩm 
 
 ---
 
-## 8. SHOPPERS – Danh sách shopper theo chợ (Admin)
+## 9. MERCHANTS & SHOPPERS – Danh sách quản trị (Admin)
+
+### GET /api/merchants
+1. **Tên chức năng:** Admin lấy danh sách tiểu thương kèm các sạp đang giữ (`status <> 'rejected'`) và lịch sử vi phạm (`merchant_violations`) theo từng chợ.
+2. **HTTP method & endpoint:** `GET /api/merchants`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Đã đăng nhập Admin đang hoạt động.
+5. **Path parameters:** Không có.
+6. **Query parameters:** `marketId` / `market_id` (UUID, tùy chọn), `status` (`active|locked|all`, tùy chọn), `page` (mặc định `1`), `limit` (mặc định `100`, tối đa `100`).
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "data": [{ "id": "uuid", "full_name": "...", "name": "...", "phone": "...", "status": "active", "market_id": "uuid", "stalls": [...], "violations": [...], "created_at": "..." }], "pagination": { "page": 1, "limit": 100, "total": 1, "totalPages": 1 } }` (không trả `password_hash`).
+9. **Response lỗi:** `{ "error": "Admin access required" }` (`403`), `{ "error": "..." }` (`400`, `401`, `500`).
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <ADMIN_JWT>" "http://localhost:3000/api/merchants?marketId=<MARKET_UUID>"`
+12. **Ghi chú tích hợp Frontend:** Dùng mảng `stalls[].rejection_reason` và `violations` để hiển thị lý do khóa và lịch sử vi phạm của tiểu thương.
 
 ### GET /api/shoppers?market_id={marketId}
 Ứng dụng admin lấy danh sách người đi chợ hộ đang hoạt động của **một chợ cụ thể** để phân công đơn hàng.
@@ -831,7 +1105,7 @@ curl -X GET "http://localhost:3000/api/shoppers?market_id=11111111-1111-4111-811
 
 ---
 
-## 9. ADMIN STATISTICS – Thống kê quản trị (Admin)
+## 10. ADMIN STATISTICS – Thống kê quản trị (Admin)
 
 Tất cả endpoint bên dưới **chỉ dành cho tài khoản `admin` đang `active`**. Người dùng chưa đăng nhập bị trả `401`; tài khoản `customer`, `merchant`, `shopper` hoặc `admin` bị khóa bị trả `403`.
 
@@ -1009,7 +1283,7 @@ Thống kê tình trạng đơn hàng theo đầy đủ 9 trạng thái (giữ r
 
 ---
 
-## 10. COMPLAINTS – Khiếu nại và hình ảnh khiếu nại
+## 11. COMPLAINTS – Khiếu nại và hình ảnh khiếu nại
 
 Tất cả endpoint trong mục này đều yêu cầu header `Authorization: Bearer <jwt>`.
 
@@ -1249,6 +1523,125 @@ Admin/BQL cập nhật kết quả xử lý hoặc đóng khiếu nại (`resolv
   - Không tự động thay đổi `orders.status` hoặc `orders.payment_status`.
 - **Response (200):** `{ "message": "Cập nhật trạng thái khiếu nại thành công", "data": { ...chi tiết khiếu nại... } }`.
 - **Mã lỗi HTTP:** `400` (thiếu/sai `status`, thiếu `resolution_method`/`admin_response` khi đóng, gửi trường bị cấm), `401`, `403`, `404`, `409` (`INVALID_STATUS_TRANSITION` hoặc `COMPLAINT_CLOSED`), `500`.
+
+---
+
+## 12. NOTIFICATIONS – Thông báo nội bộ (in-app DB)
+
+> **Giới hạn hiện tại:** Hệ thống **lưu thông báo vào bảng PostgreSQL `notifications`** để app tải về (`delivery_channel: "in_app_db"`). **Chưa tích hợp** Push Notification (FCM/APNs), email, SMS hay WebSocket real-time (`push_notification_enabled: false`).
+
+### GET /api/notifications
+1. **Tên chức năng:** Người dùng đã đăng nhập xem danh sách thông báo nội bộ của chính mình kèm số lượng chưa đọc.
+2. **HTTP method & endpoint:** `GET /api/notifications`
+3. **Quyền truy cập:** Mọi tài khoản đã xác thực (`customer`, `merchant`, `shopper`, `admin`).
+4. **Điều kiện sử dụng:** JWT hợp lệ, tài khoản `active`.
+5. **Path parameters:** Không có.
+6. **Query parameters:** `isRead` / `is_read` (`true|false`, tùy chọn), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+7. **Request body:** Không có.
+8. **Response thành công (`200`):**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "user_id": "uuid",
+      "type": "order_item_removed_stall_locked",
+      "title": "Một phần sản phẩm trong đơn không thể giao",
+      "message": "Đã loại 1 sản phẩm thuộc sạp bị khóa...",
+      "entity_type": "order",
+      "entity_id": "uuid",
+      "metadata": { "stall_id": "uuid", "stall_code": "C03" },
+      "is_read": false,
+      "read_at": null,
+      "created_at": "2027-01-01T10:00:00.000Z"
+    }
+  ],
+  "unread_count": 3,
+  "delivery_channel": "in_app_db",
+  "push_notification_enabled": false,
+  "pagination": { "page": 1, "limit": 20, "total": 3, "totalPages": 1 }
+}
+```
+9. **Response lỗi:** `{ "error": "..." }` (`400`, `401`, `403`, `500`).
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <JWT>" "http://localhost:3000/api/notifications?isRead=false"`
+12. **Ghi chú tích hợp Frontend:** Poll định kỳ hoặc refresh khi mở màn hình thông báo; dùng `unread_count` hiển thị badge.
+
+### PATCH /api/notifications/:id/read
+1. **Tên chức năng:** Đánh dấu một thông báo thuộc sở hữu của người dùng là đã đọc.
+2. **HTTP method & endpoint:** `PATCH /api/notifications/:id/read`
+3. **Quyền truy cập:** Chủ sở hữu thông báo.
+4. **Điều kiện sử dụng:** Thông báo tồn tại và thuộc `req.user.id`.
+5. **Path parameters:** `id` (UUID, bắt buộc).
+6. **Query parameters:** Không có.
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "data": { "id": "uuid", "is_read": true, "read_at": "..." } }`
+9. **Response lỗi:** `{ "error": "..." }` (`400`, `401`, `403`, `404`, `500`).
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `404`, `500`.
+11. **Ví dụ sử dụng:** `curl -X PATCH -H "Authorization: Bearer <JWT>" http://localhost:3000/api/notifications/<id>/read`
+12. **Ghi chú tích hợp Frontend:** Cập nhật badge `unread_count` sau khi thành công.
+
+---
+
+## 13. ADMIN STALL UNLOCK REQUESTS – Xét duyệt yêu cầu mở khóa sạp
+
+Tất cả endpoint trong mục này yêu cầu JWT của `admin` (`active`).
+
+### GET /api/admin/stall-unlock-requests
+1. **Tên chức năng:** Admin xem danh sách yêu cầu mở khóa sạp có lọc và phân trang.
+2. **HTTP method & endpoint:** `GET /api/admin/stall-unlock-requests`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Đã đăng nhập Admin đang hoạt động.
+5. **Path parameters:** Không có.
+6. **Query parameters:** `status` (`pending|approved|rejected|all`), `marketId`/`market_id` (UUID), `stallId`/`stall_id` (UUID), `page` (mặc định `1`), `limit` (mặc định `20`, tối đa `100`).
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "data": [ { "id": "uuid", "stall_id": "uuid", "stall_code": "C03", "stall_name": "...", "merchant_name": "...", "lock_reason_snapshot": "...", "explanation": "...", "evidence_image_url": null, "status": "pending", "admin_note": null, "reviewer_name": null, "created_at": "..." } ], "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1 } }`
+9. **Response lỗi:** `400`, `401`, `403`, `500`.
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <ADMIN_JWT>" "http://localhost:3000/api/admin/stall-unlock-requests?status=pending"`
+12. **Ghi chú tích hợp Frontend:** Tab mặc định `pending` để Admin ưu tiên xét duyệt.
+
+### GET /api/admin/stall-unlock-requests/:id
+1. **Tên chức năng:** Admin xem chi tiết một yêu cầu mở khóa sạp kèm thông tin sạp, chủ sạp, lý do khóa ban đầu, giải trình và ảnh minh chứng.
+2. **HTTP method & endpoint:** `GET /api/admin/stall-unlock-requests/:id`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Đã đăng nhập Admin đang hoạt động.
+5. **Path parameters:** `id` (UUID, bắt buộc).
+6. **Query parameters:** Không có.
+7. **Request body:** Không có.
+8. **Response thành công (`200`):** `{ "data": { ...chi tiết yêu cầu... } }`
+9. **Response lỗi:** `400`, `401`, `403`, `404` (`UNLOCK_REQUEST_NOT_FOUND`), `500`.
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `404`, `500`.
+11. **Ví dụ sử dụng:** `curl -H "Authorization: Bearer <ADMIN_JWT>" http://localhost:3000/api/admin/stall-unlock-requests/<id>`
+12. **Ghi chú tích hợp Frontend:** Hiển thị ảnh phóng to nếu `evidence_image_url !== null`; so sánh `lock_reason_snapshot` với `explanation`.
+
+### PATCH /api/admin/stall-unlock-requests/:id/approve
+1. **Tên chức năng:** Admin chấp thuận yêu cầu mở khóa đang `pending`: khóa `FOR UPDATE` chống 2 Admin duyệt đồng thời, chuyển yêu cầu và sạp sang `approved`, xóa `stalls.rejection_reason`, giữ nguyên `merchant_violations`, ghi `stall_status_history` (`unlock_approved`) và tạo thông báo nội bộ cho tiểu thương.
+2. **HTTP method & endpoint:** `PATCH /api/admin/stall-unlock-requests/:id/approve`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Yêu cầu đang `pending` và sạp tương ứng đang `locked`.
+5. **Path parameters:** `id` (UUID, bắt buộc).
+6. **Query parameters:** Không có.
+7. **Request body:** Rỗng hoặc `{ "note": "Ghi chú tùy chọn" }` (chấp nhận `adminNote`/`admin_note`, tối đa 1000 ký tự).
+8. **Response thành công (`200`):** `{ "message": "Unlock request approved and stall unlocked successfully", "data": { ...chi tiết yêu cầu status="approved", stall_status="approved"... } }`
+9. **Response lỗi:** `400`, `401`, `403`, `404` (`UNLOCK_REQUEST_NOT_FOUND`), `409` (`UNLOCK_REQUEST_ALREADY_PROCESSED`, `STALL_NOT_LOCKED`, `STATUS_CONFLICT`), `500`.
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `404`, `409`, `500`.
+11. **Ví dụ sử dụng:** `curl -X PATCH -H "Authorization: Bearer <ADMIN_JWT>" -H "Content-Type: application/json" -d '{}' http://localhost:3000/api/admin/stall-unlock-requests/<id>/approve`
+12. **Ghi chú tích hợp Frontend:** Disable hai nút Duyệt/Từ chối ngay khi đang gửi. Nếu nhận `409`, tải lại chi tiết yêu cầu.
+
+### PATCH /api/admin/stall-unlock-requests/:id/reject
+1. **Tên chức năng:** Admin từ chối yêu cầu mở khóa đang `pending` (bắt buộc nhập lý do). Sạp tiếp tục giữ trạng thái `locked` và lý do khóa ban đầu trong `stalls.rejection_reason`; lưu thông báo nội bộ cho tiểu thương.
+2. **HTTP method & endpoint:** `PATCH /api/admin/stall-unlock-requests/:id/reject`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Yêu cầu đang `pending`.
+5. **Path parameters:** `id` (UUID, bắt buộc).
+6. **Query parameters:** Không có.
+7. **Request body:** `{ "reason": "Ảnh minh chứng mờ, vui lòng gửi lại." }` (chấp nhận `adminNote`/`admin_note`, bắt buộc không rỗng sau trim, tối đa 1000 ký tự).
+8. **Response thành công (`200`):** `{ "message": "Unlock request rejected successfully", "data": { ...chi tiết yêu cầu status="rejected", stall_status="locked"... } }`
+9. **Response lỗi:** `400`, `401`, `403`, `404` (`UNLOCK_REQUEST_NOT_FOUND`), `409` (`UNLOCK_REQUEST_ALREADY_PROCESSED`), `500`.
+10. **HTTP status code:** `200`, `400`, `401`, `403`, `404`, `409`, `500`.
+11. **Ví dụ sử dụng:** `curl -X PATCH -H "Authorization: Bearer <ADMIN_JWT>" -H "Content-Type: application/json" -d '{"reason":"Ảnh minh chứng chưa rõ ràng"}' http://localhost:3000/api/admin/stall-unlock-requests/<id>/reject`
+12. **Ghi chú tích hợp Frontend:** Bắt buộc mở modal nhập lý do từ chối trước khi gọi API.
 
 ---
 

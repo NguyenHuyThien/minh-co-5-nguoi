@@ -400,10 +400,39 @@ async function updateProductStatus(id, status, db = pool, rejectionReason) {
   return rows[0] || null;
 }
 
+// Lấy thông tin khả dụng (kèm trạng thái và lý do khóa sạp, trạng thái chợ) của danh sách sản phẩm
+async function findAvailabilityByIds(productIds, db = pool) {
+  const query = `
+    SELECT p.id,
+           p.stall_id,
+           p.name,
+           p.unit,
+           p.price,
+           p.image_url,
+           p.stock_quantity,
+           p.is_in_stock,
+           p.status,
+           s.stall_code,
+           s.name AS stall_name,
+           s.status AS stall_status,
+           s.rejection_reason AS stall_rejection_reason,
+           s.market_id,
+           m.name AS market_name,
+           m.status AS market_status
+    FROM products p
+    JOIN stalls s ON s.id = p.stall_id
+    JOIN markets m ON m.id = s.market_id
+    WHERE p.id = ANY($1::uuid[])
+  `;
+  const { rows } = await db.query(query, [productIds]);
+  return rows;
+}
+
 module.exports = {
   withTransaction,
   findAll,
   findById,
+  findAvailabilityByIds,
   findStallWithMarketById,
   createProduct,
   findMine,

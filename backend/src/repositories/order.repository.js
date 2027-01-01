@@ -303,6 +303,8 @@ async function findAssignedToShopper(
            c.full_name AS customer_name,
            c.phone AS customer_phone,
            (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+           (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id AND oi.item_status = 'active') AS active_item_count,
+           (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id AND oi.item_status = 'removed_stall_locked') AS removed_item_count,
            (SELECT COUNT(*)::int FROM complaints cp WHERE cp.order_id = o.id) AS complaint_count
     FROM orders o
     JOIN markets m ON m.id = o.market_id
@@ -326,6 +328,9 @@ async function findOrderHeaderById(orderId, db = pool) {
            c.phone AS customer_phone,
            s.full_name AS shopper_name,
            s.phone AS shopper_phone,
+           (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id AND oi.item_status = 'active') AS active_item_count,
+           (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id AND oi.item_status = 'removed_stall_locked') AS removed_item_count,
+           COALESCE((SELECT SUM(oi.line_total) FROM order_items oi WHERE oi.order_id = o.id), 0)::numeric(12,2) AS original_subtotal,
            (SELECT COUNT(*)::int FROM complaints cp WHERE cp.order_id = o.id) AS complaint_count
     FROM orders o
     JOIN markets m ON m.id = o.market_id
@@ -337,16 +342,18 @@ async function findOrderHeaderById(orderId, db = pool) {
   return rows[0] || null;
 }
 
-// Lấy danh sách chi tiết mặt hàng của đơn hàng kèm thông tin sạp và khu vực
+// Lấy danh sách chi tiết mặt hàng của đơn hàng kèm thông tin sạp, khu vực và trạng thái giao hàng từng dòng
 async function findOrderItemsByOrderId(orderId, db = pool) {
   const query = `
     SELECT oi.*,
            s.name AS stall_name,
            s.stall_code,
            s.status AS stall_status,
+           s.rejection_reason AS stall_lock_reason,
            s.area_id,
            ma.name AS area_name,
-           p.image_url AS product_image_url
+           p.image_url AS product_image_url,
+           (oi.item_status = 'active' AND s.status <> 'locked') AS is_deliverable
     FROM order_items oi
     JOIN stalls s ON s.id = oi.stall_id
     LEFT JOIN market_areas ma ON ma.id = s.area_id AND ma.market_id = s.market_id
@@ -399,20 +406,117 @@ async function assignShopperToOrder(orderId, shopperId, adminId, db = pool) {
   return rows[0] || null;
 }
 
-// Lấy danh sách product_id và tổng số lượng cần hoàn tồn kho khi hủy đơn hàng
+// Lấy danh sách dòng đơn hàng đủ điều kiện hoàn tồn kho (đang active, đã trừ tồn và chưa hoàn)
 async function findOrderItemsForRestock(orderId, db = pool) {
   const query = `
-    SELECT product_id, SUM(quantity)::int AS quantity
+    SELECT id, order_id, product_id, stall_id, quantity
     FROM order_items
     WHERE order_id = $1
-    GROUP BY product_id
-    ORDER BY product_id ASC
+      AND item_status = 'active'
+      AND stock_deducted = TRUE
+      AND stock_restored_at IS NULL
+    ORDER BY product_id ASC, id ASC
+    FOR UPDATE
   `;
   const { rows } = await db.query(query, [orderId]);
   return rows;
 }
 
-// Hoàn lại tồn kho sản phẩm khi hủy đơn hàng (trigger DB tự đồng bộ is_in_stock)
+// Ghi nhận lịch sử trừ tồn kho khi khách hàng đặt đơn mới
+async function createStockDeductionMovement({ orderId, orderItemId, productId, quantity, performedBy, reason }, db) {
+  const query = `
+    INSERT INTO stock_movements (
+      order_id,
+      order_item_id,
+      product_id,
+      movement_type,
+      quantity_delta,
+      reason,
+      performed_by
+    )
+    VALUES ($1, $2, $3, 'deduct_order', $4, $5, $6)
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [
+    orderId,
+    orderItemId,
+    productId,
+    -Math.abs(quantity),
+    reason,
+    performedBy,
+  ]);
+  return rows[0];
+}
+
+// Ghi nhận lịch sử hoàn tồn kho duy nhất 1 lần cho mỗi dòng đơn hàng (nhờ unique index chống trùng)
+async function recordRestoreMovementOnce(
+  { orderId, orderItemId, productId, quantity, movementType, reason, performedBy },
+  db
+) {
+  const query = `
+    INSERT INTO stock_movements (
+      order_id,
+      order_item_id,
+      product_id,
+      movement_type,
+      quantity_delta,
+      reason,
+      performed_by
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    ON CONFLICT DO NOTHING
+    RETURNING id
+  `;
+  const { rows } = await db.query(query, [
+    orderId,
+    orderItemId,
+    productId,
+    movementType,
+    Math.abs(quantity),
+    reason,
+    performedBy,
+  ]);
+  return rows[0] || null;
+}
+
+// Đánh dấu dòng đơn hàng đã hoàn tồn kho đúng 1 lần
+async function markOrderItemRestored(orderItemId, quantity, db) {
+  const query = `
+    UPDATE order_items
+    SET stock_restored_at = NOW(),
+        restored_quantity = $2
+    WHERE id = $1
+      AND stock_restored_at IS NULL
+    RETURNING id
+  `;
+  const { rows } = await db.query(query, [orderItemId, quantity]);
+  return rows[0] || null;
+}
+
+// Kiểm tra đơn hàng còn dòng sản phẩm active thuộc sạp đang bị khóa hay không
+async function findLockedActiveItemsInOrder(orderId, db = pool) {
+  const query = `
+    SELECT oi.id, oi.product_name, oi.stall_id, s.stall_code, s.name AS stall_name
+    FROM order_items oi
+    JOIN stalls s ON s.id = oi.stall_id
+    WHERE oi.order_id = $1
+      AND oi.item_status = 'active'
+      AND s.status = 'locked'
+  `;
+  const { rows } = await db.query(query, [orderId]);
+  return rows;
+}
+
+// Đếm số dòng sản phẩm đang active (có thể giao) trong một đơn hàng
+async function countActiveItemsInOrder(orderId, db = pool) {
+  const { rows } = await db.query(
+    `SELECT COUNT(*)::int AS count FROM order_items WHERE order_id = $1 AND item_status = 'active'`,
+    [orderId]
+  );
+  return rows[0].count;
+}
+
+// Hoàn lại tồn kho sản phẩm khi hủy đơn hàng hoặc loại món khỏi đơn hỗn hợp (trigger DB tự đồng bộ is_in_stock)
 async function restockProduct(productId, quantity, db) {
   const query = `
     UPDATE products
@@ -467,6 +571,11 @@ module.exports = {
   lockProductsForUpdate,
   deductProductStock,
   restockProduct,
+  createStockDeductionMovement,
+  recordRestoreMovementOnce,
+  markOrderItemRestored,
+  findLockedActiveItemsInOrder,
+  countActiveItemsInOrder,
   createOrder,
   createOrderItems,
   createOrderStatusHistory,

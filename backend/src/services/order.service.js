@@ -327,7 +327,7 @@ async function createOrder(customerId, payload) {
       client
     );
 
-    await orderRepository.createOrderItems(
+    const createdItems = await orderRepository.createOrderItems(
       preparedItems.map((item) => ({
         ...item,
         orderId: order.id,
@@ -335,6 +335,21 @@ async function createOrder(customerId, payload) {
       })),
       client
     );
+
+    // Ghi nhận lịch sử trừ tồn kho cho từng dòng hàng vừa đặt
+    for (const createdItem of createdItems) {
+      await orderRepository.createStockDeductionMovement(
+        {
+          orderId: order.id,
+          orderItemId: createdItem.id,
+          productId: createdItem.product_id,
+          quantity: createdItem.quantity,
+          performedBy: customerId,
+          reason: 'Trừ tồn kho khi tạo đơn hàng',
+        },
+        client
+      );
+    }
 
     await orderRepository.createOrderStatusHistory(
       {
@@ -491,12 +506,32 @@ async function cancelOrderInTransaction(user, orderId, reason, client) {
     throw createError('Order can no longer be cancelled', 409, 'ORDER_CANNOT_BE_CANCELLED');
   }
 
-  // Khóa sản phẩm theo thứ tự ID tăng dần để hoàn tồn kho an toàn, tránh deadlock với createOrder
+  // Khóa sản phẩm theo thứ tự ID tăng dần để hoàn tồn kho an toàn, chống deadlock và chống cộng trùng
   const restockItems = await orderRepository.findOrderItemsForRestock(orderId, client);
   if (restockItems.length > 0) {
-    const productIdsSorted = restockItems.map((item) => item.product_id).sort();
+    const productIdsSorted = [...new Set(restockItems.map((item) => item.product_id))].sort();
     await orderRepository.lockProductsForUpdate(productIdsSorted, client);
     for (const item of restockItems) {
+      // Nếu dòng hàng có id (dữ liệu chuẩn sau migration 007), ghi nhận hoàn duy nhất 1 lần bằng unique index
+      const insertedMovement = await orderRepository.recordRestoreMovementOnce(
+        {
+          orderId,
+          orderItemId: item.id,
+          productId: item.product_id,
+          quantity: item.quantity,
+          movementType: 'restore_order_cancelled',
+          reason,
+          performedBy: user.id,
+        },
+        client
+      );
+      if (!insertedMovement) {
+        continue;
+      }
+      const marked = await orderRepository.markOrderItemRestored(item.id, item.quantity, client);
+      if (!marked) {
+        continue;
+      }
       await orderRepository.restockProduct(item.product_id, item.quantity, client);
     }
   }
@@ -584,6 +619,26 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
 
     if (targetStatus === 'shopping' && !order.shopper_id) {
       throw createError('Shopper must be assigned before shopping', 409, 'SHOPPER_REQUIRED');
+    }
+
+    // Không cho shopper tiếp tục đi chợ/giao hàng khi còn sản phẩm active thuộc sạp đang khóa hoặc hết món hợp lệ
+    if (targetStatus === 'shopping' || targetStatus === 'delivering') {
+      const activeCount = await orderRepository.countActiveItemsInOrder(orderId, client);
+      if (activeCount <= 0) {
+        throw createError(
+          'Order has no deliverable active items remaining',
+          409,
+          'NO_DELIVERABLE_ITEMS'
+        );
+      }
+      const lockedActiveItems = await orderRepository.findLockedActiveItemsInOrder(orderId, client);
+      if (lockedActiveItems.length > 0) {
+        throw createError(
+          'Order still contains active items from a locked stall',
+          409,
+          'STALL_LOCKED_ITEM_IN_ORDER'
+        );
+      }
     }
 
     const updated = await orderRepository.updateOrderStatusRow(

@@ -119,11 +119,12 @@ function parsePartHeaders(headerText) {
   return headers;
 }
 
-// Tách danh sách các phần tệp được gửi lên từ buffer multipart/form-data
-function parseMultipartFiles(bodyBuffer, boundary) {
+// Tách danh sách các phần tệp và trường văn bản được gửi lên từ buffer multipart/form-data
+function parseMultipartParts(bodyBuffer, boundary) {
   const delimiter = Buffer.from(`--${boundary}`);
   const headerSeparator = Buffer.from('\r\n\r\n');
   const files = [];
+  const fields = {};
 
   let position = bodyBuffer.indexOf(delimiter);
   if (position === -1) {
@@ -175,21 +176,93 @@ function parseMultipartFiles(bodyBuffer, boundary) {
 
     const fieldMatch = /;\s*name="([^"]*)"/i.exec(disposition);
     const filenameMatch = /;\s*filename="([^"]*)"/i.exec(disposition);
+    const fieldName = fieldMatch ? fieldMatch[1] : '';
 
     if (filenameMatch !== null) {
       const rawMime = (headers['content-type'] || '').split(';')[0].trim().toLowerCase();
       files.push({
-        fieldName: fieldMatch ? fieldMatch[1] : '',
+        fieldName,
         originalName: filenameMatch[1],
         mimeType: rawMime,
         buffer: contentBuffer,
       });
+    } else if (fieldName) {
+      fields[fieldName] = contentBuffer.toString('utf8');
     }
 
     position = nextBoundaryIndex;
   }
 
-  return files;
+  return { files, fields };
+}
+
+// Tách danh sách các phần tệp được gửi lên từ buffer multipart/form-data
+function parseMultipartFiles(bodyBuffer, boundary) {
+  return parseMultipartParts(bodyBuffer, boundary).files;
+}
+
+// Kiểm tra và chuẩn hóa thông tin tệp ảnh tải lên
+function validateImageFile(file) {
+  if (file.buffer.length === 0) {
+    throw createUploadError('File ảnh không được rỗng', 400, 'EMPTY_FILE');
+  }
+
+  if (file.buffer.length > MAX_IMAGE_SIZE_BYTES) {
+    throw createUploadError('Dung lượng ảnh vượt quá giới hạn 5MB', 413, 'FILE_TOO_LARGE');
+  }
+
+  const extension = MIME_TO_EXTENSION[file.mimeType];
+  if (!extension) {
+    throw createUploadError('Chỉ chấp nhận ảnh JPG, PNG hoặc WEBP', 415, 'INVALID_IMAGE_TYPE');
+  }
+
+  if (!hasValidImageSignature(file.buffer, file.mimeType)) {
+    throw createUploadError('Nội dung tệp không khớp định dạng ảnh', 400, 'INVALID_IMAGE_CONTENT');
+  }
+
+  return {
+    buffer: file.buffer,
+    mimeType: file.mimeType,
+    extension,
+    originalName: file.originalName,
+    size: file.buffer.length,
+  };
+}
+
+// Middleware hỗ trợ JSON hoặc multipart/form-data kèm tối đa 1 ảnh minh chứng không bắt buộc
+async function parseOptionalImageMultipart(req, res, next) {
+  try {
+    const contentType = req.headers['content-type'] || '';
+    if (!/^multipart\/form-data\b/i.test(contentType)) {
+      return next();
+    }
+
+    const boundary = extractBoundary(contentType);
+    if (!boundary) {
+      return next(
+        createUploadError('Thiếu hoặc sai boundary trong multipart/form-data', 400, 'INVALID_MULTIPART')
+      );
+    }
+
+    const bodyBuffer = await readRequestBuffer(req, MAX_IMAGE_SIZE_BYTES + MULTIPART_OVERHEAD_BYTES);
+    if (bodyBuffer.length === 0) {
+      return next(createUploadError('Dữ liệu multipart/form-data không được rỗng', 400, 'INVALID_MULTIPART'));
+    }
+
+    const { files, fields } = parseMultipartParts(bodyBuffer, boundary);
+    if (files.length > 1) {
+      return next(createUploadError('Chỉ được phép tải lên tối đa một file ảnh minh chứng', 400, 'TOO_MANY_FILES'));
+    }
+
+    req.body = fields;
+    if (files.length === 1) {
+      req.uploadedImage = validateImageFile(files[0]);
+    }
+
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 }
 
 // Middleware nhận đúng một file ảnh qua multipart/form-data và kiểm tra MIME, chữ ký ảnh, dung lượng
@@ -264,6 +337,8 @@ module.exports = {
   MIME_TO_EXTENSION,
   hasValidImageSignature,
   extractBoundary,
+  parseMultipartParts,
   parseMultipartFiles,
   parseSingleImageUpload,
+  parseOptionalImageMultipart,
 };
