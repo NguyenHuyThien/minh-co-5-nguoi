@@ -48,32 +48,40 @@ async function requireActiveAdmin(actor) {
 
 // Hoàn tồn kho đúng một lần cho một dòng chi tiết đơn hàng (dựa trên unique index stock_movements và stock_restored_at)
 async function restoreOrderItemStockOnce(item, movementType, reason, actorId, client) {
-  if (!item.stock_deducted || item.stock_restored_at) {
+  const lockedItem = typeof orderRepository.lockOrderItemForStockRestore === 'function'
+    ? await orderRepository.lockOrderItemForStockRestore(item.id, client)
+    : item;
+  if (!lockedItem || lockedItem.stock_deducted === false || lockedItem.stock_restored_at) {
     return false;
   }
 
   const inserted = await orderRepository.recordRestoreMovementOnce(
     {
-      orderId: item.order_id,
-      orderItemId: item.id,
-      productId: item.product_id,
-      quantity: item.quantity,
+      orderId: lockedItem.order_id,
+      orderItemId: lockedItem.id,
+      productId: lockedItem.product_id,
+      quantity: lockedItem.quantity,
       movementType,
       reason,
       performedBy: actorId,
     },
     client
   );
-  if (!inserted) {
+  const existingMovement = !inserted && typeof orderRepository.findRestoreMovement === 'function'
+    ? await orderRepository.findRestoreMovement(lockedItem.id, client)
+    : null;
+  if (!inserted && !existingMovement) {
     return false;
   }
 
-  const marked = await orderRepository.markOrderItemRestored(item.id, item.quantity, client);
+  const restocked = await orderRepository.restockProduct(lockedItem.product_id, lockedItem.quantity, client);
+  if (!restocked) {
+    throw new Error(`Failed to restock product for order item ${lockedItem.id}`);
+  }
+  const marked = await orderRepository.markOrderItemRestored(lockedItem.id, lockedItem.quantity, client);
   if (!marked) {
-    return false;
+    throw new Error(`Failed to mark order item ${lockedItem.id} as restored`);
   }
-
-  await orderRepository.restockProduct(item.product_id, item.quantity, client);
   return true;
 }
 

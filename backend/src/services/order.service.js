@@ -220,32 +220,42 @@ function sumNonCancelledRefundCents(refunds = []) {
 
 // Hoàn tồn kho đúng một lần cho một dòng chi tiết đơn hàng dựa trên stock_deducted, stock_restored_at và stock_movements
 async function restoreOrderItemStockOnce(item, movementType, reason, actorId, client) {
-  if (!item.stock_deducted || item.stock_restored_at) {
+  const lockedItem = typeof orderRepository.lockOrderItemForStockRestore === 'function'
+    ? await orderRepository.lockOrderItemForStockRestore(item.id, client)
+    : item;
+  if (!lockedItem || lockedItem.stock_deducted === false || lockedItem.stock_restored_at) {
     return false;
   }
 
   const inserted = await orderRepository.recordRestoreMovementOnce(
     {
-      orderId: item.order_id,
-      orderItemId: item.id,
-      productId: item.product_id,
-      quantity: item.quantity,
+      orderId: lockedItem.order_id,
+      orderItemId: lockedItem.id,
+      productId: lockedItem.product_id,
+      quantity: lockedItem.quantity,
       movementType,
       reason,
       performedBy: actorId,
     },
     client
   );
-  if (!inserted) {
+  const existingMovement = !inserted && typeof orderRepository.findRestoreMovement === 'function'
+    ? await orderRepository.findRestoreMovement(lockedItem.id, client)
+    : null;
+  if (!inserted && !existingMovement) {
     return false;
   }
 
-  const marked = await orderRepository.markOrderItemRestored(item.id, item.quantity, client);
+  // The movement and stock update share the caller's transaction. For a legacy
+  // movement with no restored marker, apply the missing stock update here.
+  const restocked = await orderRepository.restockProduct(lockedItem.product_id, lockedItem.quantity, client);
+  if (!restocked) {
+    throw new Error(`Failed to restock product for order item ${lockedItem.id}`);
+  }
+  const marked = await orderRepository.markOrderItemRestored(lockedItem.id, lockedItem.quantity, client);
   if (!marked) {
-    return false;
+    throw new Error(`Failed to mark order item ${lockedItem.id} as restored`);
   }
-
-  await orderRepository.restockProduct(item.product_id, item.quantity, client);
   return true;
 }
 
@@ -768,26 +778,7 @@ async function cancelOrderInTransaction(user, orderId, reason, client) {
       const productIdsSorted = [...new Set(restockItems.map((item) => item.product_id))].sort();
       await orderRepository.lockProductsForUpdate(productIdsSorted, client);
       for (const item of restockItems) {
-        const insertedMovement = await orderRepository.recordRestoreMovementOnce(
-          {
-            orderId,
-            orderItemId: item.id,
-            productId: item.product_id,
-            quantity: item.quantity,
-            movementType: 'restore_order_cancelled',
-            reason,
-            performedBy: user.id,
-          },
-          client
-        );
-        if (!insertedMovement) {
-          continue;
-        }
-        const marked = await orderRepository.markOrderItemRestored(item.id, item.quantity, client);
-        if (!marked) {
-          continue;
-        }
-        await orderRepository.restockProduct(item.product_id, item.quantity, client);
+        await restoreOrderItemStockOnce(item, 'restore_order_cancelled', reason, user.id, client);
       }
     }
   }
@@ -1809,4 +1800,5 @@ module.exports = {
   createOrderRefund,
   completeOrderRefund,
   removeLockedOrderItem,
+  restoreOrderItemStockOnce,
 };

@@ -51,6 +51,8 @@ let state;
 let seq;
 let failOnNextRefundInsert;
 let failOnNextLockHistory;
+let failOnNextRestock;
+let failOnNextRestoreMark;
 
 // Sinh UUID giả hợp lệ tăng dần cho các bản ghi trong bộ test
 function nextUuid(prefix = '81000000') {
@@ -84,6 +86,8 @@ function resetState() {
   seq = 0;
   failOnNextRefundInsert = false;
   failOnNextLockHistory = false;
+  failOnNextRestock = false;
+  failOnNextRestoreMark = false;
   setFakeBankEnv(true);
   state = {
     markets: {
@@ -258,6 +262,7 @@ const fakeOrderRepository = {
     return { id: p.id, stock_quantity: p.stock_quantity, is_in_stock: p.is_in_stock };
   },
   restockProduct: async (productId, qty) => {
+    if (failOnNextRestock) { failOnNextRestock = false; throw new Error('Simulated restock failure'); }
     const p = state.products[productId];
     if (!p) return null;
     p.stock_quantity += qty;
@@ -279,11 +284,20 @@ const fakeOrderRepository = {
     return { id: mv.id };
   },
   markOrderItemRestored: async (orderItemId, quantity) => {
+    if (failOnNextRestoreMark) { failOnNextRestoreMark = false; throw new Error('Simulated restored marker failure'); }
     const item = state.orderItems.find((i) => i.id === orderItemId);
     if (!item || item.stock_restored_at) return null;
     item.stock_restored_at = new Date().toISOString();
     item.restored_quantity = quantity;
     return { id: item.id };
+  },
+  lockOrderItemForStockRestore: async (orderItemId) => {
+    const item = state.orderItems.find((i) => i.id === orderItemId);
+    return item ? { ...item } : null;
+  },
+  findRestoreMovement: async (orderItemId) => {
+    const movement = state.stockMovements.find((m) => m.order_item_id === orderItemId && ['restore_order_cancelled', 'restore_item_removed_stall_locked'].includes(m.movement_type));
+    return movement ? { id: movement.id } : null;
   },
   findLockedActiveItemsInOrder: async (orderId) =>
     state.orderItems.filter((i) => i.order_id === orderId && i.item_status === 'active' && state.stalls[i.stall_id]?.status === 'locked'),
@@ -615,13 +629,43 @@ for (const key of Object.keys(require.cache)) {
 
 describe('Tích hợp thanh toán QR VietQR, xác nhận thanh toán, hoàn tiền & khóa sạp nhiều sạp', () => {
   let app;
+  let orderService;
 
   before(async () => {
     app = await t.startApp();
+    orderService = require('../src/services/order.service');
   });
 
   beforeEach(() => {
     resetState();
+  });
+
+  it('hoàn tồn kho rollback khi lỗi ở bước restock hoặc đánh dấu; tự sửa movement cũ và không hoàn lặp', async () => {
+    const item = {
+      id: '99000000-0000-4000-8000-000000000001', order_id: '99000000-0000-4000-8000-000000000002',
+      product_id: PROD_A, quantity: 2, stock_deducted: true, stock_restored_at: null,
+    };
+    state.orderItems.push(item);
+    const originalStock = state.products[PROD_A].stock_quantity;
+
+    failOnNextRestock = true;
+    await assert.rejects(runWithSnapshot((client) => orderService.restoreOrderItemStockOnce(item, 'restore_order_cancelled', 'test', users.admin1.id, client)), /restock failure/);
+    assert.equal(state.stockMovements.length, 0);
+    assert.equal(state.products[PROD_A].stock_quantity, originalStock);
+    assert.equal(state.orderItems.at(-1).stock_restored_at, null);
+
+    failOnNextRestoreMark = true;
+    await assert.rejects(runWithSnapshot((client) => orderService.restoreOrderItemStockOnce(item, 'restore_order_cancelled', 'test', users.admin1.id, client)), /marker failure/);
+    assert.equal(state.stockMovements.length, 0);
+    assert.equal(state.products[PROD_A].stock_quantity, originalStock);
+
+    state.stockMovements.push({ id: '99000000-0000-4000-8000-000000000003', order_item_id: item.id, movement_type: 'restore_order_cancelled' });
+    assert.equal(await orderService.restoreOrderItemStockOnce(item, 'restore_order_cancelled', 'repair', users.admin1.id, {}), true);
+    assert.equal(state.products[PROD_A].stock_quantity, originalStock + item.quantity);
+    assert.ok(state.orderItems.at(-1).stock_restored_at);
+    assert.equal(await orderService.restoreOrderItemStockOnce(item, 'restore_order_cancelled', 'repeat', users.admin1.id, {}), false);
+    assert.equal(state.products[PROD_A].stock_quantity, originalStock + item.quantity);
+    assert.equal(state.stockMovements.length, 1);
   });
 
   after(async () => {

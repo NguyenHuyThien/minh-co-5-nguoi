@@ -502,6 +502,26 @@ async function recordRestoreMovementOnce(
   return rows[0] || null;
 }
 
+async function findRestoreMovement(orderItemId, db) {
+  const { rows } = await db.query(
+    `SELECT id FROM stock_movements
+     WHERE order_item_id = $1
+       AND movement_type IN ('restore_order_cancelled', 'restore_item_removed_stall_locked')
+     LIMIT 1`,
+    [orderItemId]
+  );
+  return rows[0] || null;
+}
+
+async function lockOrderItemForStockRestore(orderItemId, db) {
+  const { rows } = await db.query(
+    `SELECT id, order_id, product_id, quantity, stock_deducted, stock_restored_at
+     FROM order_items WHERE id = $1 FOR UPDATE`,
+    [orderItemId]
+  );
+  return rows[0] || null;
+}
+
 // Đánh dấu dòng đơn hàng đã hoàn tồn kho đúng 1 lần
 async function markOrderItemRestored(orderItemId, quantity, db) {
   const query = `
@@ -813,6 +833,8 @@ module.exports = {
   restockProduct,
   createStockDeductionMovement,
   recordRestoreMovementOnce,
+  findRestoreMovement,
+  lockOrderItemForStockRestore,
   markOrderItemRestored,
   findLockedActiveItemsInOrder,
   countActiveItemsInOrder,
