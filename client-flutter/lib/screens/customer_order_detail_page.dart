@@ -366,10 +366,10 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
   Widget _buildManualReviewBanner(BuildContext context, ApiOrder order) {
     final reason = order.manualReviewReason?.trim();
     final message = reason != null && reason.isNotEmpty
-        ? 'Đơn đang được Ban quản lý rà soát thủ công do có gian hàng bị khóa khi đang đi chợ/giao hàng. '
-              'Các món đã mua vẫn tiếp tục xử lý theo thông báo của BQL. Lý do: $reason'
-        : 'Đơn đang được Ban quản lý rà soát thủ công do có gian hàng bị khóa khi đang đi chợ/giao hàng. '
-              'Các món đã mua vẫn tiếp tục xử lý theo thông báo của BQL.';
+        ? 'Đơn đang chờ Ban quản lý rà soát thủ công do có gian hàng bị khóa trong quá trình xử lý. '
+              'Tiến độ đơn tạm dừng cho đến khi BQL xác nhận hoặc xử lý xong. Lý do: $reason'
+        : 'Đơn đang chờ Ban quản lý rà soát thủ công do có gian hàng bị khóa trong quá trình xử lý. '
+              'Tiến độ đơn tạm dừng cho đến khi BQL xác nhận hoặc xử lý xong.';
     return RenderInfoBanner(
       key: const ValueKey('customer_order_manual_review_banner'),
       icon: Icons.warning_amber_rounded,
@@ -384,8 +384,10 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
   Widget _buildItemTile(BuildContext context, ApiOrderItem item, bool isLast) {
     final theme = Theme.of(context);
     final note = item.note?.trim();
-    final excluded = item.isExcludedStallLocked;
-    final excludedReason = item.excludedReason?.trim();
+    final removed = item.isRemovedStallLocked;
+    final pendingReview = item.isActivePendingManualReview;
+    final removalReason = item.removalReason?.trim();
+    final stallLockReason = item.stallLockReason?.trim();
 
     final tileBody = Column(
       key: ValueKey('customer_order_item_${item.id}'),
@@ -400,20 +402,30 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
             Text(
               item.productName,
               style: theme.textTheme.titleSmall?.copyWith(
-                color: excluded
+                color: removed
                     ? RenderDesignTokens.inkSecondary
                     : RenderDesignTokens.inkPrimary,
                 fontWeight: FontWeight.w700,
-                decoration: excluded ? TextDecoration.lineThrough : null,
+                decoration: removed ? TextDecoration.lineThrough : null,
               ),
             ),
-            if (excluded)
+            if (removed)
               const RenderStatusPill(
                 label: 'Đã loại (sạp khóa)',
                 icon: Icons.lock_outline_rounded,
                 backgroundColor: RenderDesignTokens.errorSurface,
                 borderColor: RenderDesignTokens.errorBorder,
                 foregroundColor: RenderDesignTokens.errorForeground,
+                compact: true,
+              )
+            else if (pendingReview)
+              RenderStatusPill(
+                key: ValueKey('customer_order_item_pending_review_${item.id}'),
+                label: 'Sạp bị khóa · Chờ BQL xử lý',
+                icon: Icons.warning_amber_rounded,
+                backgroundColor: RenderDesignTokens.warningSurface,
+                borderColor: RenderDesignTokens.warningBorder,
+                foregroundColor: RenderDesignTokens.warningForeground,
                 compact: true,
               ),
           ],
@@ -455,26 +467,26 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: RenderDesignTokens.inkSecondary,
                   fontFeatures: RenderDesignTokens.tabularFigures,
-                  decoration: excluded ? TextDecoration.lineThrough : null,
+                  decoration: removed ? TextDecoration.lineThrough : null,
                 ),
               ),
               Text(
                 formatOrderMoneyMinor(item.lineTotalMinor),
                 style: theme.textTheme.titleSmall?.copyWith(
-                  color: excluded
+                  color: removed
                       ? RenderDesignTokens.inkSecondary
                       : RenderDesignTokens.deepGreen,
                   fontWeight: FontWeight.w700,
                   fontFeatures: RenderDesignTokens.tabularFigures,
-                  decoration: excluded ? TextDecoration.lineThrough : null,
+                  decoration: removed ? TextDecoration.lineThrough : null,
                 ),
               ),
             ],
           ),
         ),
-        if (excluded &&
-            excludedReason != null &&
-            excludedReason.isNotEmpty) ...[
+        if (removed &&
+            ((removalReason != null && removalReason.isNotEmpty) ||
+                item.removedAt != null)) ...[
           const SizedBox(height: 8),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -484,10 +496,49 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (removalReason != null && removalReason.isNotEmpty)
+                    Text(
+                      'Lý do loại món: $removalReason',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: RenderDesignTokens.errorForeground,
+                        height: 1.35,
+                      ),
+                    ),
+                  if (item.removedAt != null) ...[
+                    if (removalReason != null && removalReason.isNotEmpty)
+                      const SizedBox(height: 4),
+                    Text(
+                      'Thời điểm loại: ${formatOrderDateTime(item.removedAt!, showTimezone: true)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: RenderDesignTokens.errorForeground,
+                        fontFeatures: RenderDesignTokens.tabularFigures,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ] else if (pendingReview) ...[
+          const SizedBox(height: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: RenderDesignTokens.warningSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: RenderDesignTokens.warningBorder),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Text(
-                'Lý do loại món: $excludedReason',
+                stallLockReason != null && stallLockReason.isNotEmpty
+                    ? 'Món vẫn thuộc đơn và đang chờ BQL xử lý do sạp bị khóa. Lý do khóa sạp: $stallLockReason'
+                    : 'Món vẫn thuộc đơn và đang chờ BQL rà soát do sạp bị khóa (chưa bị loại khỏi đơn).',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: RenderDesignTokens.errorForeground,
+                  color: RenderDesignTokens.warningForeground,
                   height: 1.35,
                 ),
               ),
@@ -547,13 +598,13 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
   Widget _buildItemsSection(BuildContext context, List<ApiOrderItem> items) {
     final theme = Theme.of(context);
     final activeItems = items
-        .where((item) => !item.isExcludedStallLocked)
+        .where((item) => !item.isRemovedStallLocked)
         .toList();
-    final excludedItems = items
-        .where((item) => item.isExcludedStallLocked)
+    final removedItems = items
+        .where((item) => item.isRemovedStallLocked)
         .toList();
 
-    if (excludedItems.isEmpty) {
+    if (removedItems.isEmpty) {
       return CustomerOrderSectionCard(
         title: 'Món đã đặt (${items.length})',
         icon: Icons.shopping_bag_outlined,
@@ -598,7 +649,7 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
         ],
         CustomerOrderSectionCard(
           key: const ValueKey('customer_excluded_items_section'),
-          title: 'Món đã loại do sạp bị khóa (${excludedItems.length})',
+          title: 'Món đã loại do sạp bị khóa (${removedItems.length})',
           icon: Icons.block_outlined,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -610,14 +661,14 @@ class _CustomerOrderDetailPageState extends State<CustomerOrderDetailPage> {
                 iconColor: RenderDesignTokens.errorForeground,
                 textColor: RenderDesignTokens.errorForeground,
                 message:
-                    'Các món sau thuộc gian hàng bị khóa trước khi đi chợ nên đã được loại khỏi phần giao và giữ lại làm lịch sử đối soát.',
+                    'Các món sau thuộc gian hàng bị khóa nên đã được loại khỏi phần giao và giữ lại làm lịch sử đối soát.',
               ),
               const SizedBox(height: 12),
-              for (var i = 0; i < excludedItems.length; i++)
+              for (var i = 0; i < removedItems.length; i++)
                 _buildItemTile(
                   context,
-                  excludedItems[i],
-                  i == excludedItems.length - 1,
+                  removedItems[i],
+                  i == removedItems.length - 1,
                 ),
             ],
           ),

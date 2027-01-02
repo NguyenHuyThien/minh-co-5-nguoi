@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../models/api_order.dart';
 import '../services/catalog_http_client.dart';
@@ -33,12 +34,19 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
   final _noteController = TextEditingController();
   int _generation = 0;
   bool _loading = true;
+  bool _refreshing = false;
   bool _updating = false;
+  bool _needsReloadAfterConflict = false;
+  bool _confirmDialogOpen = false;
   bool _sessionBlocked = false;
   bool _hasUpdated = false;
 
   Future<void>? _activeLoad;
-  Future<void>? _activeRefresh;
+  Future<bool>? _activeRefresh;
+  BuildContext? _confirmDialogContext;
+  ModalRoute<dynamic>? _confirmDialogRoute;
+  String? _confirmDialogExpectedStatus;
+  String? _confirmDialogTargetStatus;
 
   OrderReadDetail? _detail;
   String? _error;
@@ -67,8 +75,12 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     if (oldWidget.orderId != widget.orderId ||
         oldWidget.service != widget.service ||
         oldWidget.transport != widget.transport) {
+      _dismissConfirmDialog();
       _sessionBlocked = false;
       _activeRefresh = null;
+      _refreshing = false;
+      _updating = false;
+      _needsReloadAfterConflict = false;
       _updateError = null;
       if (_hasAccess) {
         _startInitialLoad();
@@ -83,10 +95,53 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     _generation++;
     _activeLoad = null;
     _activeRefresh = null;
+    _confirmDialogOpen = false;
+    _confirmDialogContext = null;
+    _confirmDialogRoute = null;
+    _confirmDialogExpectedStatus = null;
+    _confirmDialogTargetStatus = null;
     _noteController.dispose();
     widget.transport.session.removeListener(_onSessionChanged);
     _detail = null;
     super.dispose();
+  }
+
+  void _dismissConfirmDialog() {
+    final route = _confirmDialogRoute;
+    final dialogContext = _confirmDialogContext;
+    _confirmDialogRoute = null;
+    _confirmDialogContext = null;
+    _confirmDialogExpectedStatus = null;
+    _confirmDialogTargetStatus = null;
+    if (route == null || !route.isActive) return;
+    void close() {
+      if (!route.isActive) return;
+      if (route.isCurrent && dialogContext != null && dialogContext.mounted) {
+        Navigator.of(dialogContext).pop(false);
+      } else if (route.navigator != null && route.navigator!.mounted) {
+        route.navigator!.removeRoute(route);
+      }
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => close());
+    } else {
+      close();
+    }
+  }
+
+  void _dismissConfirmDialogIfInvalid(ApiOrder order) {
+    if (!_confirmDialogOpen) return;
+    final currentStatus = order.status.trim().toLowerCase();
+    final nextTarget = ShopperOrderService.nextTransitionFor(
+      order.status,
+    )?.targetStatus;
+    if (order.manualReviewRequired ||
+        currentStatus != _confirmDialogExpectedStatus ||
+        nextTarget != _confirmDialogTargetStatus) {
+      _dismissConfirmDialog();
+    }
   }
 
   void _onSessionChanged() {
@@ -100,11 +155,14 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     _generation++;
     _activeLoad = null;
     _activeRefresh = null;
+    _dismissConfirmDialog();
     if (!mounted) return;
     setState(() {
       _sessionBlocked = true;
       _loading = false;
+      _refreshing = false;
       _updating = false;
+      _needsReloadAfterConflict = false;
       _detail = null;
       _error = null;
       _updateError = null;
@@ -115,6 +173,8 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     final generation = ++_generation;
     _activeRefresh = null;
     _loading = true;
+    _refreshing = false;
+    _needsReloadAfterConflict = false;
     _detail = null;
     _error = null;
     _updateError = null;
@@ -132,9 +192,11 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
       setState(() {
         _detail = detail;
         _loading = false;
+        _needsReloadAfterConflict = false;
         _error = null;
         _updateError = null;
       });
+      _dismissConfirmDialogIfInvalid(detail.order);
     } catch (error) {
       if (!mounted || generation != _generation) return;
       if (!_hasAccess || isOrderSessionFailure(error)) {
@@ -163,28 +225,34 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     if (_loading && _activeLoad != null) return _activeLoad!;
 
     final generation = ++_generation;
+    if (mounted) {
+      setState(() => _refreshing = true);
+    }
     final request = _runRefresh(generation);
     _activeRefresh = request;
     return request;
   }
 
-  Future<void> _runRefresh(int generation) async {
+  Future<bool> _runRefresh(int generation) async {
     try {
       final detail = await widget.service.getAssignedOrderDetail(
         widget.orderId,
       );
-      if (!mounted || generation != _generation || !_hasAccess) return;
+      if (!mounted || generation != _generation || !_hasAccess) return false;
       setState(() {
         _detail = detail;
         _loading = false;
+        _needsReloadAfterConflict = false;
         _error = null;
         _updateError = null;
       });
+      _dismissConfirmDialogIfInvalid(detail.order);
+      return true;
     } catch (error) {
-      if (!mounted || generation != _generation) return;
+      if (!mounted || generation != _generation) return false;
       if (!_hasAccess || isOrderSessionFailure(error)) {
         _clearOnAccessLoss();
-        return;
+        return false;
       }
       if (_detail != null && canKeepOrderData(error)) {
         if (ModalRoute.of(context)?.isCurrent ?? true) {
@@ -197,44 +265,150 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
             );
         }
       } else {
+        _dismissConfirmDialog();
         setState(() {
           _loading = false;
+          _needsReloadAfterConflict = false;
           _detail = null;
           _error = customerOrderErrorMessage(error, isDetail: true);
         });
       }
+      return false;
     } finally {
       if (mounted && generation == _generation) {
         _activeRefresh = null;
+        setState(() => _refreshing = false);
       }
     }
   }
 
   Future<void> _confirmAndAdvance(ShopperStatusTransition transition) async {
-    if (_updating || _loading || !_hasAccess || _detail == null) return;
+    final currentDetail = _detail;
+    if (_confirmDialogOpen ||
+        _updating ||
+        _loading ||
+        _needsReloadAfterConflict ||
+        !_hasAccess ||
+        currentDetail == null ||
+        currentDetail.order.manualReviewRequired) {
+      return;
+    }
+    final expectedStatus = currentDetail.order.status.trim().toLowerCase();
+    if (ShopperOrderService.nextTransitionFor(
+          currentDetail.order.status,
+        )?.targetStatus !=
+        transition.targetStatus) {
+      return;
+    }
+
+    final dialogOrderId = widget.orderId;
+    final dialogService = widget.service;
+    final dialogTransport = widget.transport;
     FocusScope.of(context).unfocus();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(transition.confirmTitle),
-        content: Text(transition.confirmMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm_shopper_status_update'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(transition.actionLabel),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true || !_hasAccess || _updating) return;
+    _confirmDialogOpen = true;
+    _confirmDialogExpectedStatus = expectedStatus;
+    _confirmDialogTargetStatus = transition.targetStatus;
+
+    var dialogDecided = false;
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        useRootNavigator: false,
+        builder: (dialogContext) {
+          _confirmDialogContext = dialogContext;
+          _confirmDialogRoute = ModalRoute.of(dialogContext);
+          return AlertDialog(
+            title: Text(transition.confirmTitle),
+            content: Text(transition.confirmMessage),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  if (dialogDecided) return;
+                  dialogDecided = true;
+                  Navigator.pop(dialogContext, false);
+                },
+                child: const Text('Hủy'),
+              ),
+              FilledButton(
+                key: const ValueKey('confirm_shopper_status_update'),
+                onPressed: () {
+                  if (dialogDecided) return;
+                  dialogDecided = true;
+                  Navigator.pop(dialogContext, true);
+                },
+                child: Text(transition.actionLabel),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      _confirmDialogOpen = false;
+      _confirmDialogContext = null;
+      _confirmDialogRoute = null;
+      _confirmDialogExpectedStatus = null;
+      _confirmDialogTargetStatus = null;
+    }
+
+    if (!mounted ||
+        confirmed != true ||
+        !_hasAccess ||
+        _updating ||
+        _needsReloadAfterConflict ||
+        widget.orderId != dialogOrderId ||
+        widget.service != dialogService ||
+        widget.transport != dialogTransport) {
+      return;
+    }
+
+    // Nếu đang có GET tải lại chi tiết chờ phản hồi, đợi GET hoàn tất trước khi quyết định gửi PATCH.
+    final pendingRefresh = _activeRefresh;
+    if (pendingRefresh != null) {
+      final preWaitGeneration = _generation;
+      setState(() {
+        _updating = true;
+        _updateError = null;
+      });
+      final refreshSucceeded = await pendingRefresh;
+      if (!mounted || preWaitGeneration != _generation) return;
+      if (!_hasAccess) {
+        _clearOnAccessLoss();
+        return;
+      }
+      if (!refreshSucceeded ||
+          widget.orderId != dialogOrderId ||
+          widget.service != dialogService ||
+          widget.transport != dialogTransport) {
+        setState(() => _updating = false);
+        return;
+      }
+    }
+
+    final latestDetail = _detail;
+    if (!mounted ||
+        !_hasAccess ||
+        _needsReloadAfterConflict ||
+        widget.orderId != dialogOrderId ||
+        widget.service != dialogService ||
+        widget.transport != dialogTransport ||
+        latestDetail == null ||
+        latestDetail.order.manualReviewRequired ||
+        latestDetail.order.status.trim().toLowerCase() != expectedStatus ||
+        ShopperOrderService.nextTransitionFor(
+              latestDetail.order.status,
+            )?.targetStatus !=
+            transition.targetStatus) {
+      if (_updating && mounted) {
+        setState(() => _updating = false);
+      }
+      return;
+    }
 
     final generation = ++_generation;
+    _activeRefresh = null;
     setState(() {
+      _refreshing = false;
       _updating = true;
       _updateError = null;
     });
@@ -249,6 +423,7 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
       setState(() {
         _detail = updated;
         _updating = false;
+        _needsReloadAfterConflict = false;
         _updateError = null;
         _hasUpdated = true;
       });
@@ -267,6 +442,10 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
         _clearOnAccessLoss();
         return;
       }
+      if (error.kind == ShopperOrderUpdateFailureKind.conflict) {
+        await _reloadDetailAfterConflict(generation, conflictError: error);
+        return;
+      }
       setState(() {
         _updating = false;
         _updateError = error.message;
@@ -278,6 +457,61 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
         _updateError =
             'Không thể cập nhật trạng thái đơn lúc này. Vui lòng thử lại.';
       });
+    }
+  }
+
+  /// Đồng bộ lại chi tiết đơn bằng GET sau HTTP 409 mà không dò chuỗi lỗi,
+  /// không giả định có mã `MANUAL_REVIEW_REQUIRED` và không tự gửi lại PATCH.
+  Future<void> _reloadDetailAfterConflict(
+    int generation, {
+    required ShopperOrderUpdateFailure conflictError,
+  }) async {
+    try {
+      final refreshed = await widget.service.getAssignedOrderDetail(
+        widget.orderId,
+      );
+      if (!mounted || generation != _generation) return;
+      if (!_hasAccess) {
+        _clearOnAccessLoss();
+        return;
+      }
+      final conflictMessage = refreshed.order.manualReviewRequired
+          ? 'Đơn hàng đang chờ Ban quản lý rà soát thủ công. Dữ liệu đơn vừa được tải lại; cập nhật tiến độ tạm khóa cho đến khi BQL xử lý xong.'
+          : (conflictError.backendCode != null
+                ? conflictError.message
+                : 'Không thể cập nhật trạng thái đơn ở thời điểm này. Dữ liệu đơn vừa được tải lại theo máy chủ.');
+      setState(() {
+        _detail = refreshed;
+        _loading = false;
+        _error = null;
+        _updating = false;
+        _needsReloadAfterConflict = false;
+        _hasUpdated = true;
+        _updateError = conflictMessage;
+      });
+    } catch (reloadError) {
+      if (!mounted || generation != _generation) return;
+      if (!_hasAccess || isOrderSessionFailure(reloadError)) {
+        _clearOnAccessLoss();
+        return;
+      }
+      if (_detail != null && canKeepOrderData(reloadError)) {
+        setState(() {
+          _updating = false;
+          _needsReloadAfterConflict = true;
+          _updateError =
+              '${conflictError.message} Chưa tải lại được dữ liệu mới nhất; tạm khóa cập nhật tiến độ cho đến khi tải lại đơn thành công.';
+        });
+      } else {
+        setState(() {
+          _loading = false;
+          _updating = false;
+          _needsReloadAfterConflict = false;
+          _detail = null;
+          _updateError = null;
+          _error = customerOrderErrorMessage(reloadError, isDetail: true);
+        });
+      }
     }
   }
 
@@ -323,6 +557,10 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
     final theme = Theme.of(context);
     final transition = ShopperOrderService.nextTransitionFor(order.status);
     final statusLabel = resolveOrderStatusVisual(order.status).label;
+    final lockedByManualReview =
+        order.manualReviewRequired && transition != null;
+    final lockedUntilReload = _needsReloadAfterConflict && transition != null;
+    final busyReload = _updating || _loading || _refreshing;
 
     return CustomerOrderSectionCard(
       key: const ValueKey('shopper_status_action_card'),
@@ -366,22 +604,99 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  if (!lockedByManualReview) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey(
+                          'shopper_status_reload_after_error',
+                        ),
+                        onPressed: busyReload
+                            ? null
+                            : () => unawaited(_refresh()),
+                        icon: _refreshing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(
+                          _refreshing ? 'Đang tải lại…' : 'Tải lại đơn',
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (!lockedUntilReload) const SizedBox(height: 12),
+          ],
+          if (lockedByManualReview) ...[
+            RenderSurfaceCard(
+              key: const ValueKey('shopper_manual_review_lock_notice'),
+              backgroundColor: RenderDesignTokens.warningSurface,
+              borderColor: RenderDesignTokens.warningBorder,
+              borderRadius: RenderDesignTokens.radiusControl,
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.lock_clock_outlined,
+                          size: 18,
+                          color: RenderDesignTokens.warningForeground,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Đơn đang chờ Ban quản lý rà soát thủ công. Cập nhật tiến độ tạm khóa cho đến khi BQL xử lý xong và gỡ cờ rà soát.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: RenderDesignTokens.warningForeground,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
-                      key: const ValueKey('shopper_status_reload_after_error'),
-                      onPressed: _updating ? null : () => unawaited(_refresh()),
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Tải lại đơn'),
+                      key: const ValueKey(
+                        'shopper_manual_review_reload_button',
+                      ),
+                      onPressed: busyReload
+                          ? null
+                          : () => unawaited(_refresh()),
+                      icon: _refreshing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(
+                        _refreshing ? 'Đang tải lại…' : 'Tải lại đơn',
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-          ],
-          if (transition != null) ...[
+          ] else if (lockedUntilReload) ...[
+            const SizedBox.shrink(),
+          ] else if (transition != null) ...[
             TextField(
               key: const ValueKey('shopper_status_note'),
               controller: _noteController,
@@ -575,10 +890,10 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
   Widget _buildManualReviewBanner(BuildContext context, ApiOrder order) {
     final reason = order.manualReviewReason?.trim();
     final message = reason != null && reason.isNotEmpty
-        ? 'Có gian hàng bị khóa trong lúc đang đi chợ/giao hàng. Không tự hoàn hàng đã mua lại sạp; '
-              'tiếp tục giao phần đã lấy nếu giao được hoặc liên hệ BQL xử lý thủ công. Lý do: $reason'
-        : 'Có gian hàng bị khóa trong lúc đang đi chợ/giao hàng. Không tự hoàn hàng đã mua lại sạp; '
-              'tiếp tục giao phần đã lấy nếu giao được hoặc liên hệ BQL xử lý thủ công.';
+        ? 'Đơn đang chờ Ban quản lý rà soát thủ công do có gian hàng bị khóa trong quá trình đi chợ/giao hàng. '
+              'Không tự hoàn hàng đã mua lại sạp; tạm dừng cập nhật tiến độ cho đến khi BQL xử lý xong rồi tải lại đơn để tiếp tục. Lý do: $reason'
+        : 'Đơn đang chờ Ban quản lý rà soát thủ công do có gian hàng bị khóa trong quá trình đi chợ/giao hàng. '
+              'Không tự hoàn hàng đã mua lại sạp; tạm dừng cập nhật tiến độ cho đến khi BQL xử lý xong rồi tải lại đơn để tiếp tục.';
     return RenderInfoBanner(
       key: const ValueKey('shopper_order_manual_review_banner'),
       icon: Icons.warning_amber_rounded,
@@ -593,8 +908,10 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
   Widget _buildItemTile(BuildContext context, ApiOrderItem item, bool isLast) {
     final theme = Theme.of(context);
     final note = item.note?.trim();
-    final excluded = item.isExcludedStallLocked;
-    final excludedReason = item.excludedReason?.trim();
+    final removed = item.isRemovedStallLocked;
+    final pendingReview = item.isActivePendingManualReview;
+    final removalReason = item.removalReason?.trim();
+    final stallLockReason = item.stallLockReason?.trim();
     final stallParts = <String>[
       if (item.stallCode != null && item.stallCode!.isNotEmpty)
         'Mã ${item.stallCode}',
@@ -615,20 +932,30 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
             Text(
               item.productName,
               style: theme.textTheme.titleSmall?.copyWith(
-                color: excluded
+                color: removed
                     ? RenderDesignTokens.inkSecondary
                     : RenderDesignTokens.inkPrimary,
                 fontWeight: FontWeight.w700,
-                decoration: excluded ? TextDecoration.lineThrough : null,
+                decoration: removed ? TextDecoration.lineThrough : null,
               ),
             ),
-            if (excluded)
+            if (removed)
               const RenderStatusPill(
                 label: 'Không mua · Sạp bị khóa',
                 icon: Icons.block_outlined,
                 backgroundColor: RenderDesignTokens.errorSurface,
                 borderColor: RenderDesignTokens.errorBorder,
                 foregroundColor: RenderDesignTokens.errorForeground,
+                compact: true,
+              )
+            else if (pendingReview)
+              RenderStatusPill(
+                key: ValueKey('shopper_order_item_pending_review_${item.id}'),
+                label: 'Sạp khóa · Chờ BQL xử lý',
+                icon: Icons.warning_amber_rounded,
+                backgroundColor: RenderDesignTokens.warningSurface,
+                borderColor: RenderDesignTokens.warningBorder,
+                foregroundColor: RenderDesignTokens.warningForeground,
                 compact: true,
               ),
           ],
@@ -642,7 +969,7 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
               child: Icon(
                 Icons.store_mall_directory_outlined,
                 size: 15,
-                color: excluded
+                color: removed
                     ? RenderDesignTokens.inkSecondary
                     : RenderDesignTokens.deepGreen,
               ),
@@ -673,26 +1000,26 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: RenderDesignTokens.inkSecondary,
                   fontFeatures: RenderDesignTokens.tabularFigures,
-                  decoration: excluded ? TextDecoration.lineThrough : null,
+                  decoration: removed ? TextDecoration.lineThrough : null,
                 ),
               ),
               Text(
                 formatOrderMoneyMinor(item.lineTotalMinor),
                 style: theme.textTheme.titleSmall?.copyWith(
-                  color: excluded
+                  color: removed
                       ? RenderDesignTokens.inkSecondary
                       : RenderDesignTokens.deepGreen,
                   fontWeight: FontWeight.w700,
                   fontFeatures: RenderDesignTokens.tabularFigures,
-                  decoration: excluded ? TextDecoration.lineThrough : null,
+                  decoration: removed ? TextDecoration.lineThrough : null,
                 ),
               ),
             ],
           ),
         ),
-        if (excluded &&
-            excludedReason != null &&
-            excludedReason.isNotEmpty) ...[
+        if (removed &&
+            ((removalReason != null && removalReason.isNotEmpty) ||
+                item.removedAt != null)) ...[
           const SizedBox(height: 8),
           DecoratedBox(
             decoration: BoxDecoration(
@@ -702,10 +1029,49 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (removalReason != null && removalReason.isNotEmpty)
+                    Text(
+                      'Lý do loại món: $removalReason',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: RenderDesignTokens.errorForeground,
+                        height: 1.35,
+                      ),
+                    ),
+                  if (item.removedAt != null) ...[
+                    if (removalReason != null && removalReason.isNotEmpty)
+                      const SizedBox(height: 4),
+                    Text(
+                      'Thời điểm loại: ${formatOrderDateTime(item.removedAt!, showTimezone: true)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: RenderDesignTokens.errorForeground,
+                        fontFeatures: RenderDesignTokens.tabularFigures,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ] else if (pendingReview) ...[
+          const SizedBox(height: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: RenderDesignTokens.warningSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: RenderDesignTokens.warningBorder),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Text(
-                'Lý do loại món: $excludedReason',
+                stallLockReason != null && stallLockReason.isNotEmpty
+                    ? 'Món vẫn đang thuộc đơn, chờ BQL rà soát trước khi tiếp tục. Lý do khóa sạp: $stallLockReason'
+                    : 'Món vẫn đang thuộc đơn, chờ BQL rà soát do sạp bị khóa (chưa bị loại khỏi đơn).',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: RenderDesignTokens.errorForeground,
+                  color: RenderDesignTokens.warningForeground,
                   height: 1.35,
                 ),
               ),
@@ -762,13 +1128,13 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
 
   Widget _buildItemsSections(BuildContext context, List<ApiOrderItem> items) {
     final activeItems = items
-        .where((item) => !item.isExcludedStallLocked)
+        .where((item) => !item.isRemovedStallLocked)
         .toList();
-    final excludedItems = items
-        .where((item) => item.isExcludedStallLocked)
+    final removedItems = items
+        .where((item) => item.isRemovedStallLocked)
         .toList();
 
-    if (excludedItems.isEmpty) {
+    if (removedItems.isEmpty) {
       return CustomerOrderSectionCard(
         title: 'Món cần đi chợ (${items.length})',
         icon: Icons.shopping_bag_outlined,
@@ -818,17 +1184,16 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
         const SizedBox(height: 12),
         CustomerOrderSectionCard(
           key: const ValueKey('shopper_excluded_items_section'),
-          title:
-              'Món đã loại do sạp khóa — Không mua (${excludedItems.length})',
+          title: 'Món đã loại do sạp khóa — Không mua (${removedItems.length})',
           icon: Icons.block_outlined,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var i = 0; i < excludedItems.length; i++)
+              for (var i = 0; i < removedItems.length; i++)
                 _buildItemTile(
                   context,
-                  excludedItems[i],
-                  i == excludedItems.length - 1,
+                  removedItems[i],
+                  i == removedItems.length - 1,
                 ),
             ],
           ),
@@ -1237,7 +1602,7 @@ class _ShopperOrderDetailPageState extends State<ShopperOrderDetailPage> {
               IconButton(
                 key: const ValueKey('shopper_order_detail_refresh'),
                 tooltip: 'Tải lại',
-                onPressed: _updating || _loading
+                onPressed: _updating || _loading || _refreshing
                     ? null
                     : () => unawaited(_refresh()),
                 icon: const Icon(Icons.refresh_rounded),

@@ -22,6 +22,13 @@ bool _optionalBool(Map<String, dynamic> json, String key) {
   throw CatalogFailure.invalid;
 }
 
+bool? _nullableBool(Map<String, dynamic> json, String key) {
+  final raw = json[key];
+  if (raw == null) return null;
+  if (raw is bool) return raw;
+  throw CatalogFailure.invalid;
+}
+
 DateTime _timestamp(Map<String, dynamic> json, String key) {
   final value = DateTime.tryParse(CatalogJson.text(json, key));
   if (value == null) throw CatalogFailure.invalid;
@@ -31,6 +38,36 @@ DateTime _timestamp(Map<String, dynamic> json, String key) {
 String? _nullableText(Map<String, dynamic> json, String key) {
   if (json[key] == null) return null;
   return CatalogJson.optionalText(json, key);
+}
+
+String _itemStatus(Map<String, dynamic> json) {
+  final raw = _nullableText(json, 'item_status')?.toLowerCase();
+  if (raw == null || raw.isEmpty) return 'active';
+  return raw;
+}
+
+String? _coalesceNullableText(
+  Map<String, dynamic> json,
+  String primaryKey,
+  String legacyKey,
+) {
+  final primary = _nullableText(json, primaryKey);
+  final legacy = _nullableText(json, legacyKey);
+  if (primary != null && primary.isNotEmpty) return primary;
+  if (legacy != null && legacy.isNotEmpty) return legacy;
+  return primary ?? legacy;
+}
+
+DateTime? _coalesceNullableTimestamp(
+  Map<String, dynamic> json,
+  String primaryKey,
+  String legacyKey,
+) {
+  final primary = json[primaryKey] == null
+      ? null
+      : _timestamp(json, primaryKey);
+  final legacy = json[legacyKey] == null ? null : _timestamp(json, legacyKey);
+  return primary ?? legacy;
 }
 
 class ApiOrderRefund {
@@ -215,30 +252,53 @@ class ApiOrderItem {
       stallName = CatalogJson.text(json, 'stall_name'),
       stallCode = _nullableText(json, 'stall_code'),
       stallStatus = _nullableText(json, 'stall_status')?.toLowerCase(),
+      stallLockReason = _nullableText(json, 'stall_lock_reason'),
       areaName = _nullableText(json, 'area_name'),
       unit = CatalogJson.text(json, 'unit'),
       unitPriceMinor = _minorUnits(json, 'unit_price'),
       quantity = CatalogJson.quantity(json, 'quantity'),
       lineTotalMinor = _minorUnits(json, 'line_total'),
       note = _nullableText(json, 'note'),
-      itemStatus = ((_nullableText(json, 'item_status') ?? '').isEmpty
-          ? 'active'
-          : _nullableText(json, 'item_status')!.toLowerCase()),
-      excludedReason = _nullableText(json, 'excluded_reason'),
-      excludedAt = json['excluded_at'] == null
-          ? null
-          : _timestamp(json, 'excluded_at') {
+      itemStatus = _itemStatus(json),
+      removalReason = _coalesceNullableText(
+        json,
+        'removal_reason',
+        'excluded_reason',
+      ),
+      removedAt = _coalesceNullableTimestamp(json, 'removed_at', 'excluded_at'),
+      isDeliverable = _nullableBool(json, 'is_deliverable') {
     if (quantity == 0) throw CatalogFailure.invalid;
   }
 
   final String id, orderId, marketId, productId, stallId;
   final String productName, stallName, unit, itemStatus;
-  final String? stallCode, stallStatus, areaName, excludedReason;
+  final String? stallCode, stallStatus, stallLockReason, areaName;
+  final String? removalReason;
   final int unitPriceMinor, quantity, lineTotalMinor;
   final String? note;
-  final DateTime? excludedAt;
+  final DateTime? removedAt;
+  final bool? isDeliverable;
 
-  bool get isExcludedStallLocked => itemStatus == 'excluded_stall_locked';
+  /// Món đã bị loại khỏi đơn do sạp bị khóa (tương thích cả Backend `4d6a953`
+  /// dùng `removed_stall_locked` và payload lịch sử `excluded_stall_locked`).
+  bool get isRemovedStallLocked =>
+      itemStatus == 'removed_stall_locked' ||
+      itemStatus == 'excluded_stall_locked';
+
+  /// Alias tương thích ngược cho `isRemovedStallLocked`.
+  bool get isExcludedStallLocked => isRemovedStallLocked;
+
+  /// Alias tương thích ngược cho `removalReason`.
+  String? get excludedReason => removalReason;
+
+  /// Alias tương thích ngược cho `removedAt`.
+  DateTime? get excludedAt => removedAt;
+
+  /// Món vẫn đang ở trạng thái `active` (chưa bị loại) nhưng thuộc sạp bị khóa
+  /// hoặc được máy chủ đánh dấu `is_deliverable == false`, đang chờ BQL xử lý.
+  bool get isActivePendingManualReview =>
+      !isRemovedStallLocked &&
+      (stallStatus == 'locked' || isDeliverable == false);
 }
 
 class ApiOrderStatusChange {

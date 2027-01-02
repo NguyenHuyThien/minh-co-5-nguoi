@@ -31,6 +31,8 @@ Map<String, dynamic> _shopperOrderSummary({
   required String status,
   String paymentStatus = 'pending',
   String shopperId = _shopperId,
+  bool manualReviewRequired = false,
+  String? manualReviewReason,
 }) => {
   ...orderSummaryJson(
     id: id,
@@ -45,6 +47,9 @@ Map<String, dynamic> _shopperOrderSummary({
     itemCount: 1,
   ),
   'shopper_id': shopperId,
+  'manual_review_required': manualReviewRequired,
+  'manual_review_reason': ?manualReviewReason,
+  if (manualReviewRequired) 'manual_review_at': '2027-01-02T03:00:00.000Z',
   'customer_name': 'Nguyễn Minh Anh',
   'customer_phone': '0909123456',
   'market_address': 'Quận 1, TP.HCM',
@@ -56,31 +61,38 @@ Map<String, dynamic> _shopperOrderDetail({
   required List<Map<String, dynamic>> history,
   String paymentStatus = 'pending',
   String shopperId = _shopperId,
+  bool manualReviewRequired = false,
+  String? manualReviewReason,
+  List<Map<String, dynamic>>? items,
 }) => {
   ..._shopperOrderSummary(
     id: id,
     status: status,
     paymentStatus: paymentStatus,
     shopperId: shopperId,
+    manualReviewRequired: manualReviewRequired,
+    manualReviewReason: manualReviewReason,
   ),
-  'items': [
-    {
-      ...orderItemJson(
-        orderId: id,
-        marketId: marketOne,
-        productId: productOne,
-        stallId: stallOne,
-        productName: 'Cà rốt Đà Lạt',
-        unitPrice: '41000.00',
-        quantity: 2,
-        lineTotal: '82000.00',
-        note: 'Chọn củ tươi, không dập',
-      ),
-      'stall_name': 'Sạp Rau A01',
-      'stall_code': 'A01',
-      'area_name': 'Rau củ',
-    },
-  ],
+  'items':
+      items ??
+      [
+        {
+          ...orderItemJson(
+            orderId: id,
+            marketId: marketOne,
+            productId: productOne,
+            stallId: stallOne,
+            productName: 'Cà rốt Đà Lạt',
+            unitPrice: '41000.00',
+            quantity: 2,
+            lineTotal: '82000.00',
+            note: 'Chọn củ tươi, không dập',
+          ),
+          'stall_name': 'Sạp Rau A01',
+          'stall_code': 'A01',
+          'area_name': 'Rau củ',
+        },
+      ],
   'status_history': history,
 };
 
@@ -504,4 +516,710 @@ void main() {
     expect(find.byType(ShopperOrderDetailPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Shopper bị khóa tiến độ khi manual_review_required=true, tải lại vẫn khóa khi chưa gỡ cờ và tiếp tục được sau khi BQL gỡ cờ',
+    (tester) async {
+      var currentStatus = 'shopping';
+      var manualReview = true;
+      var detailGets = 0;
+      final patchPayloads = <Map<String, dynamic>>[];
+
+      await _pumpShopperApp(tester, (request) {
+        final path = request.url.path;
+        if (path == '/health') {
+          return jsonResponse({
+            'thanhCong': true,
+            'duLieu': {'trangThai': 'OK'},
+          });
+        }
+        if (path == '/api/auth/me') {
+          return jsonResponse({
+            'user': userJson(id: _shopperId, role: 'shopper'),
+          });
+        }
+        if (path == '/api/orders/assigned') {
+          return jsonResponse({
+            'data': [
+              _shopperOrderSummary(
+                id: _orderReady,
+                status: currentStatus,
+                manualReviewRequired: manualReview,
+              ),
+            ],
+            'pagination': {'page': 1, 'limit': 20, 'total': 1, 'totalPages': 1},
+          });
+        }
+        if (path == '/api/orders/$_orderReady' && request.method == 'GET') {
+          detailGets++;
+          return jsonResponse({
+            'data': _shopperOrderDetail(
+              id: _orderReady,
+              status: currentStatus,
+              manualReviewRequired: manualReview,
+              manualReviewReason: manualReview
+                  ? 'Có gian hàng bị khóa, chờ BQL xử lý'
+                  : null,
+              history: const [],
+            ),
+          });
+        }
+        if (path == '/api/orders/$_orderReady/status' &&
+            request.method == 'PATCH') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          patchPayloads.add(body);
+          currentStatus = body['status'] as String;
+          return jsonResponse({
+            'data': _shopperOrderDetail(
+              id: _orderReady,
+              status: currentStatus,
+              paymentStatus: currentStatus == 'delivered' ? 'paid' : 'pending',
+              manualReviewRequired: false,
+              history: const [],
+            ),
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      await tapKey(tester, 'shopper_order_$_orderReady');
+      expect(detailGets, 1);
+      expect(
+        find.byKey(const ValueKey('shopper_manual_review_lock_notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_order_manual_review_banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+      expect(patchPayloads, isEmpty);
+
+      // Tải lại khi BQL chưa gỡ cờ -> vẫn khóa, không gửi PATCH.
+      await tapKey(tester, 'shopper_manual_review_reload_button');
+      expect(detailGets, 2);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+      expect(patchPayloads, isEmpty);
+
+      // BQL gỡ cờ manual_review_required -> tải lại mở khóa và cho tiếp tục giao.
+      manualReview = false;
+      await tapKey(tester, 'shopper_manual_review_reload_button');
+      expect(detailGets, 3);
+      expect(
+        find.byKey(const ValueKey('shopper_manual_review_lock_notice')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_order_manual_review_banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsOneWidget,
+      );
+
+      await tapKey(tester, 'shopper_advance_status_button');
+      await tapKey(tester, 'confirm_shopper_status_update');
+      expect(patchPayloads, [
+        {'status': 'delivering'},
+      ]);
+      expect(find.text('Xác nhận Đã giao'), findsOneWidget);
+
+      await tapKey(tester, 'shopper_advance_status_button');
+      await tapKey(tester, 'confirm_shopper_status_update');
+      expect(patchPayloads, [
+        {'status': 'delivering'},
+        {'status': 'delivered'},
+      ]);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Shopper gặp 409 dữ liệu cũ không có code và chuỗi lỗi không gợi ý: tự GET lại chi tiết, khóa theo manual_review_required và không tự gửi lại PATCH',
+    (tester) async {
+      var serverManualReview = false;
+      var detailGets = 0;
+      var patchCalls = 0;
+
+      await _pumpShopperApp(tester, (request) {
+        final path = request.url.path;
+        if (path == '/health') {
+          return jsonResponse({
+            'thanhCong': true,
+            'duLieu': {'trangThai': 'OK'},
+          });
+        }
+        if (path == '/api/auth/me') {
+          return jsonResponse({
+            'user': userJson(id: _shopperId, role: 'shopper'),
+          });
+        }
+        if (path == '/api/orders/assigned') {
+          return jsonResponse({
+            'data': [_shopperOrderSummary(id: _orderReady, status: 'shopping')],
+            'pagination': {'page': 1, 'limit': 20, 'total': 1, 'totalPages': 1},
+          });
+        }
+        if (path == '/api/orders/$_orderReady' && request.method == 'GET') {
+          detailGets++;
+          return jsonResponse({
+            'data': _shopperOrderDetail(
+              id: _orderReady,
+              status: 'shopping',
+              manualReviewRequired: serverManualReview,
+              manualReviewReason: serverManualReview
+                  ? 'BQL vừa khóa sạp trên máy chủ'
+                  : null,
+              history: const [],
+            ),
+          });
+        }
+        if (path == '/api/orders/$_orderReady/status' &&
+            request.method == 'PATCH') {
+          patchCalls++;
+          // Không có trường code và chuỗi lỗi cố tình mờ đục để chứng minh client không dò chuỗi.
+          return jsonResponse({'error': 'Conflict'}, 409);
+        }
+        return jsonResponse({}, 404);
+      });
+
+      await tapKey(tester, 'shopper_order_$_orderReady');
+      expect(detailGets, 1);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsOneWidget,
+      );
+
+      // Mở dialog xác nhận khi dữ liệu cũ chưa bị khóa; trên server BQL bật manual_review_required.
+      await tapKey(tester, 'shopper_advance_status_button');
+      expect(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+        findsOneWidget,
+      );
+      serverManualReview = true;
+
+      // Xác nhận từ dialog đang mở -> PATCH nhận 409 không có code -> tự GET lại chi tiết, khóa UI, 0 tự retry.
+      await tapKey(tester, 'confirm_shopper_status_update');
+      expect(patchCalls, 1);
+      expect(detailGets, 2);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_manual_review_lock_notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_order_manual_review_banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_status_update_error')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('BQL vừa khóa sạp trên máy chủ'),
+        findsOneWidget,
+      );
+
+      // Kịch bản 409 không có code nhưng GET lại thấy manual_review_required=false -> không tự đoán lý do, không tự gửi lại PATCH.
+      serverManualReview = false;
+      await tapKey(tester, 'shopper_manual_review_reload_button');
+      expect(detailGets, 3);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsOneWidget,
+      );
+
+      await tapKey(tester, 'shopper_advance_status_button');
+      await tapKey(tester, 'confirm_shopper_status_update');
+      expect(patchCalls, 2);
+      expect(detailGets, 4);
+      expect(
+        find.byKey(const ValueKey('shopper_order_manual_review_banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_status_update_error')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Dữ liệu đơn vừa được tải lại theo máy chủ'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Dialog xác nhận đang mở tự đóng hoặc chờ GET đang chạy khi nhận manual_review_required=true (0 PATCH), và 401 khi GET lại sau 409 thoát phiên an toàn',
+    (tester) async {
+      var detailGets = 0;
+      var patchCalls = 0;
+      var expireOnNextGet = false;
+      Completer<http.Response>? pendingRefresh;
+
+      await _pumpShopperApp(tester, (request) async {
+        final path = request.url.path;
+        if (path == '/health') {
+          return jsonResponse({
+            'thanhCong': true,
+            'duLieu': {'trangThai': 'OK'},
+          });
+        }
+        if (path == '/api/auth/me') {
+          return jsonResponse({
+            'user': userJson(id: _shopperId, role: 'shopper'),
+          });
+        }
+        if (path == '/api/orders/assigned') {
+          return jsonResponse({
+            'data': [_shopperOrderSummary(id: _orderReady, status: 'shopping')],
+            'pagination': {'page': 1, 'limit': 20, 'total': 1, 'totalPages': 1},
+          });
+        }
+        if (path == '/api/orders/$_orderReady' && request.method == 'GET') {
+          detailGets++;
+          if (expireOnNextGet) {
+            return jsonResponse({'error': 'Invalid authentication token'}, 401);
+          }
+          if (pendingRefresh != null) {
+            final completer = pendingRefresh!;
+            pendingRefresh = null;
+            return completer.future;
+          }
+          return jsonResponse({
+            'data': _shopperOrderDetail(
+              id: _orderReady,
+              status: 'shopping',
+              manualReviewRequired: false,
+              history: const [],
+            ),
+          });
+        }
+        if (path == '/api/orders/$_orderReady/status' &&
+            request.method == 'PATCH') {
+          patchCalls++;
+          return jsonResponse({'error': 'Conflict'}, 409);
+        }
+        return jsonResponse({}, 404);
+      });
+
+      await tapKey(tester, 'shopper_order_$_orderReady');
+      expect(detailGets, 1);
+
+      // 1) Kích hoạt tải lại đang chờ, mở dialog xác nhận rồi GET hoàn tất với manual_review_required=true -> tự đóng dialog, 0 PATCH.
+      final refreshCompleter = Completer<http.Response>();
+      pendingRefresh = refreshCompleter;
+      await tester.tap(
+        find.byKey(const ValueKey('shopper_order_detail_refresh')),
+      );
+      await tester.pump();
+
+      await tester.tap(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+        findsOneWidget,
+      );
+
+      refreshCompleter.complete(
+        jsonResponse({
+          'data': _shopperOrderDetail(
+            id: _orderReady,
+            status: 'shopping',
+            manualReviewRequired: true,
+            manualReviewReason: 'Đơn vừa chuyển sang chờ BQL rà soát',
+            history: const [],
+          ),
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+        findsNothing,
+      );
+      expect(patchCalls, 0);
+      expect(
+        find.byKey(const ValueKey('shopper_manual_review_lock_notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+
+      // 2) Tải lại gỡ cờ, sau đó bấm Xác nhận TRONG LÚC GET pending -> đợi GET, khi GET trả manual_review_required=true => 0 PATCH.
+      await tapKey(tester, 'shopper_manual_review_reload_button');
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsOneWidget,
+      );
+
+      final confirmWhilePendingGet = Completer<http.Response>();
+      pendingRefresh = confirmWhilePendingGet;
+      await tester.tap(
+        find.byKey(const ValueKey('shopper_order_detail_refresh')),
+      );
+      await tester.pump();
+
+      await tester.tap(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Trong lúc GET đang chờ, không được gửi PATCH trên snapshot cũ và khóa bấm cập nhật lặp.
+      expect(patchCalls, 0);
+      expect(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('shopper_advance_status_button')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      confirmWhilePendingGet.complete(
+        jsonResponse({
+          'data': _shopperOrderDetail(
+            id: _orderReady,
+            status: 'shopping',
+            manualReviewRequired: true,
+            manualReviewReason: 'Cờ rà soát vừa bật trong lúc tải lại',
+            history: const [],
+          ),
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(patchCalls, 0);
+      expect(
+        find.byKey(const ValueKey('shopper_manual_review_lock_notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_order_manual_review_banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+
+      // 3) Gỡ cờ rồi thử trường hợp PATCH 409 -> GET lại nhận 401 -> kết thúc phiên sạch, xóa token.
+      await tapKey(tester, 'shopper_manual_review_reload_button');
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'shopper_advance_status_button');
+      expireOnNextGet = true;
+      await tapKey(tester, 'confirm_shopper_status_update');
+
+      expect(patchCalls, 1);
+      expect(find.byType(LoginPage), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+        findsNothing,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(SharedPreferencesTokenStore.key), isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Màn Shopper có manual_review_required, món active chờ BQL và removed_stall_locked ổn định ở 320x568 chữ 145%',
+    (tester) async {
+      setSmallScreen(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.45;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await _pumpShopperApp(tester, (request) {
+        final path = request.url.path;
+        if (path == '/health') {
+          return jsonResponse({
+            'thanhCong': true,
+            'duLieu': {'trangThai': 'OK'},
+          });
+        }
+        if (path == '/api/auth/me') {
+          return jsonResponse({
+            'user': userJson(id: _shopperId, role: 'shopper'),
+          });
+        }
+        if (path == '/api/orders/assigned') {
+          return jsonResponse({
+            'data': [
+              _shopperOrderSummary(
+                id: _orderReady,
+                status: 'shopping',
+                manualReviewRequired: true,
+              ),
+            ],
+            'pagination': {'page': 1, 'limit': 20, 'total': 1, 'totalPages': 1},
+          });
+        }
+        if (path == '/api/orders/$_orderReady') {
+          return jsonResponse({
+            'data': _shopperOrderDetail(
+              id: _orderReady,
+              status: 'shopping',
+              manualReviewRequired: true,
+              manualReviewReason: 'Còn món sạp khóa chờ BQL xử lý thủ công',
+              history: const [],
+              items: [
+                {
+                  ...orderItemJson(
+                    id: itemOne,
+                    orderId: _orderReady,
+                    productName: 'Cà rốt Đà Lạt',
+                    unitPrice: '41000.00',
+                    quantity: 1,
+                    lineTotal: '41000.00',
+                  ),
+                  'stall_name': 'Sạp Rau A01',
+                  'stall_code': 'A01',
+                  'stall_status': 'approved',
+                  'is_deliverable': true,
+                  'item_status': 'active',
+                },
+                {
+                  ...orderItemJson(
+                    id: itemTwo,
+                    orderId: _orderReady,
+                    productId: productTwo,
+                    stallId: stallTwo,
+                    productName: 'Cá thu tươi',
+                    unitPrice: '41000.00',
+                    quantity: 1,
+                    lineTotal: '41000.00',
+                  ),
+                  'stall_name': 'Sạp Cá B02',
+                  'stall_code': 'B02',
+                  'stall_status': 'locked',
+                  'stall_lock_reason': 'Tạm kiểm tra giấy phép',
+                  'is_deliverable': false,
+                  'item_status': 'active',
+                },
+                {
+                  ...orderItemJson(
+                    id: '70000000-0000-4000-8000-000000000003',
+                    orderId: _orderReady,
+                    productId: productTwo,
+                    stallId: stallTwo,
+                    productName: 'Tôm sú tươi',
+                    unitPrice: '50000.00',
+                    quantity: 1,
+                    lineTotal: '50000.00',
+                  ),
+                  'stall_name': 'Sạp Hải Sản C03',
+                  'stall_code': 'C03',
+                  'stall_status': 'locked',
+                  'is_deliverable': false,
+                  'item_status': 'removed_stall_locked',
+                  'removal_reason': 'BQL đã loại do sạp khóa',
+                  'removed_at': '2027-01-02T03:20:00.000Z',
+                },
+              ],
+            ),
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      await tapKey(tester, 'shopper_order_$_orderReady');
+      expect(find.byType(ShopperOrderDetailPage), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('shopper_manual_review_lock_notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Chống gửi lặp khi PATCH/GET sau 409 đang chạy, khóa cập nhật dùng cache khi 409+GET 500 tới khi tải lại thành công và bỏ phản hồi muộn sau dispose',
+    (tester) async {
+      var detailGets = 0;
+      var patchCalls = 0;
+      var failGet500 = false;
+      Completer<http.Response>? pendingPatch;
+      Completer<http.Response>? pendingPost409Get;
+
+      await _pumpShopperApp(tester, (request) async {
+        final path = request.url.path;
+        if (path == '/health') {
+          return jsonResponse({
+            'thanhCong': true,
+            'duLieu': {'trangThai': 'OK'},
+          });
+        }
+        if (path == '/api/auth/me') {
+          return jsonResponse({
+            'user': userJson(id: _shopperId, role: 'shopper'),
+          });
+        }
+        if (path == '/api/orders/assigned') {
+          return jsonResponse({
+            'data': [_shopperOrderSummary(id: _orderReady, status: 'shopping')],
+            'pagination': {'page': 1, 'limit': 20, 'total': 1, 'totalPages': 1},
+          });
+        }
+        if (path == '/api/orders/$_orderReady' && request.method == 'GET') {
+          detailGets++;
+          if (pendingPost409Get != null) {
+            final completer = pendingPost409Get!;
+            pendingPost409Get = null;
+            return completer.future;
+          }
+          if (failGet500) {
+            return jsonResponse({'error': 'Internal Server Error'}, 500);
+          }
+          return jsonResponse({
+            'data': _shopperOrderDetail(
+              id: _orderReady,
+              status: 'shopping',
+              manualReviewRequired: false,
+              history: const [],
+            ),
+          });
+        }
+        if (path == '/api/orders/$_orderReady/status' &&
+            request.method == 'PATCH') {
+          patchCalls++;
+          if (pendingPatch != null) {
+            final completer = pendingPatch!;
+            pendingPatch = null;
+            return completer.future;
+          }
+          return jsonResponse({'error': 'Conflict'}, 409);
+        }
+        return jsonResponse({}, 404);
+      });
+
+      await tapKey(tester, 'shopper_order_$_orderReady');
+      expect(detailGets, 1);
+
+      // 1) Trong lúc PATCH đang chạy: nút cập nhật và nút tải lại bị vô hiệu hóa, chống gửi lặp.
+      final patchCompleter = Completer<http.Response>();
+      pendingPatch = patchCompleter;
+      failGet500 = true;
+
+      await tapKey(tester, 'shopper_advance_status_button');
+      await tester.tap(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final advanceButton = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+      );
+      final refreshButton = tester.widget<IconButton>(
+        find.byKey(const ValueKey('shopper_order_detail_refresh')),
+      );
+      expect(advanceButton.onPressed, isNull);
+      expect(refreshButton.onPressed, isNull);
+      expect(patchCalls, 1);
+
+      // PATCH trả 409 không có code -> GET lại gặp 500 -> giữ chi tiết cache nhưng KHÓA bước cập nhật, chỉ cho tải lại.
+      patchCompleter.complete(jsonResponse({'error': 'Conflict'}, 409));
+      await tester.pumpAndSettle();
+      expect(patchCalls, 1);
+      expect(detailGets, 2);
+      expect(
+        find.byKey(const ValueKey('shopper_status_update_error')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_status_reload_after_error')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('shopper_status_note')), findsNothing);
+      expect(
+        find.textContaining('tạm khóa cập nhật tiến độ cho đến khi tải lại'),
+        findsOneWidget,
+      );
+
+      // Tải lại tiếp tục gặp 500 -> vẫn giữ khóa cập nhật trên cache, 0 PATCH mới.
+      await tapKey(tester, 'shopper_status_reload_after_error');
+      expect(detailGets, 3);
+      expect(patchCalls, 1);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsNothing,
+      );
+
+      // Khi GET tải lại thành công -> mở khóa lại nút cập nhật.
+      failGet500 = false;
+      await tapKey(tester, 'shopper_status_reload_after_error');
+      expect(detailGets, 4);
+      expect(
+        find.byKey(const ValueKey('shopper_advance_status_button')),
+        findsOneWidget,
+      );
+
+      // 2) Thoát màn hình khi GET lại sau 409 đang chờ -> hoàn tất muộn không lỗi vòng đời.
+      final getAfter409 = Completer<http.Response>();
+      pendingPost409Get = getAfter409;
+
+      await tapKey(tester, 'shopper_advance_status_button');
+      await tester.tap(
+        find.byKey(const ValueKey('confirm_shopper_status_update')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(patchCalls, 2);
+      expect(detailGets, 5);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(ShopperOrderDetailPage), findsNothing);
+
+      getAfter409.complete(
+        jsonResponse({
+          'data': _shopperOrderDetail(
+            id: _orderReady,
+            status: 'shopping',
+            manualReviewRequired: true,
+            history: const [],
+          ),
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(patchCalls, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
