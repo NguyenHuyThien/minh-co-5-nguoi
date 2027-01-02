@@ -5,18 +5,22 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.Base64;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,8 +36,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,73 +57,115 @@ import vn.edu.vhu.ltdd.marketadmin.model.MarketRepository;
 public class DuyetMatHangFragment extends Fragment {
 
     private static final String ARG_INITIAL_FILTER = "INITIAL_FILTER";
-    private static final int PAGE_SIZE = 100;
-    private static final int MAX_PAGES = 20;
+    private static final String ARG_INITIAL_STALL_ID = "INITIAL_STALL_ID";
 
-    private RecyclerView rvDuyetMatHang;
+    private RecyclerView rvMatHang;
     private TextView tvThongKeMatHang;
     private TextView tvTrongMatHang;
     private EditText edtTimKiemMatHang;
-    private Button btnLocAllMH, btnLocApprovedMH, btnLocRejectedMH, btnLocLockedMH;
-    private MaterialCardView btnLocPendingMH;
-    private TextView tvLabelPendingMH;
-    private MaterialCardView cardTagPendingMH;
-    private TextView tvTagPendingMH;
+    private Spinner spnLocSapMH;
+
+    private Button btnAll, btnApproved, btnRejected, btnLocked;
+    private MaterialCardView btnPending;
+    private TextView tvLabelPending;
+    private MaterialCardView cardTagPending;
+    private TextView tvTagPending;
 
     private final List<MatHangItem> tatCaMatHang = new ArrayList<>();
     private final List<MatHangItem> danhSachHienThi = new ArrayList<>();
-    private MatHangAdapter adapter;
+    private final Map<String, StallInfo> sapTheoId = new HashMap<>();
+    private final List<SapOption> dsSapOption = new ArrayList<>();
 
-    private String trangThaiDangLoc = "pending";
-    private String tuKhoaTimKiem = "";
+    private MatHangAdapter adapter;
+    private String trangThaiLoc = "pending";
+    private String sapIdDangLoc = "";
+    private String tuKhoa = "";
     private int requestVersion = 0;
     private boolean dangCapNhat = false;
+    private boolean dangGanSpinner = false;
 
-    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(3);
-    private final Map<String, Bitmap> imageCache = new HashMap<>();
+    private static final ExecutorService IMAGE_EXECUTOR = Executors.newFixedThreadPool(3);
+    private static final Map<String, Bitmap> BITMAP_CACHE = new HashMap<>();
 
     private final MarketRepository.OnMarketChangeListener marketListener =
             (marketId, marketName) -> taiDuLieuTheoCho(marketId);
 
-    public static DuyetMatHangFragment newInstance(String initialFilter) {
+    public static DuyetMatHangFragment newInstance(@Nullable String initialFilter) {
+        return newInstance(initialFilter, null);
+    }
+
+    public static DuyetMatHangFragment newInstance(@Nullable String initialFilter,
+                                                   @Nullable String initialStallId) {
         DuyetMatHangFragment fragment = new DuyetMatHangFragment();
         Bundle args = new Bundle();
-        args.putString(ARG_INITIAL_FILTER, initialFilter != null ? initialFilter : "pending");
+        args.putString(ARG_INITIAL_FILTER,
+                !TextUtils.isEmpty(initialFilter) ? initialFilter.trim() : "pending");
+        if (!TextUtils.isEmpty(initialStallId)) {
+            args.putString(ARG_INITIAL_STALL_ID, initialStallId.trim());
+        }
         fragment.setArguments(args);
         return fragment;
     }
 
+    private static class StallInfo {
+        final String code;
+        final String name;
+        final String ownerName;
+
+        StallInfo(String code, String name, String ownerName) {
+            this.code = code;
+            this.name = name;
+            this.ownerName = ownerName;
+        }
+    }
+
+    private static class SapOption {
+        final String id;
+        final String label;
+
+        SapOption(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        @NonNull
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     public static class MatHangItem {
         public final String id;
-        public final String maSanPham;
-        public final String tenSanPham;
-        public final String tenGianHang;
+        public final String stallId;
         public final String maSap;
-        public final String tenCho;
-        public final String tenKhuVuc;
-        public final String donVi;
-        public final long giaBan;
-        public final int soLuongTon;
+        public final String tenGianHang;
+        public final String tenChuSap;
+        public final String tenMatHang;
         public final String moTa;
+        public final long gia;
+        public final String donVi;
+        public final int tonKho;
+        public final boolean conHang;
         public final String imageUrl;
         public String trangThai;
         public String lyDo;
 
-        public MatHangItem(String id, String maSanPham, String tenSanPham, String tenGianHang,
-                           String maSap, String tenCho, String tenKhuVuc, String donVi,
-                           long giaBan, int soLuongTon, String moTa, String imageUrl,
+        public MatHangItem(String id, String stallId, String maSap, String tenGianHang,
+                           String tenChuSap, String tenMatHang, String moTa, long gia,
+                           String donVi, int tonKho, boolean conHang, String imageUrl,
                            String trangThai, String lyDo) {
             this.id = id;
-            this.maSanPham = maSanPham;
-            this.tenSanPham = tenSanPham;
-            this.tenGianHang = tenGianHang;
+            this.stallId = stallId;
             this.maSap = maSap;
-            this.tenCho = tenCho;
-            this.tenKhuVuc = tenKhuVuc;
-            this.donVi = donVi;
-            this.giaBan = giaBan;
-            this.soLuongTon = soLuongTon;
+            this.tenGianHang = tenGianHang;
+            this.tenChuSap = tenChuSap;
+            this.tenMatHang = tenMatHang;
             this.moTa = moTa;
+            this.gia = gia;
+            this.donVi = donVi;
+            this.tonKho = tonKho;
+            this.conHang = conHang;
             this.imageUrl = imageUrl;
             this.trangThai = trangThai;
             this.lyDo = lyDo;
@@ -133,29 +181,45 @@ public class DuyetMatHangFragment extends Fragment {
 
         if (getArguments() != null) {
             String filterArg = getArguments().getString(ARG_INITIAL_FILTER);
-            if (filterArg != null && !filterArg.trim().isEmpty()) {
-                trangThaiDangLoc = filterArg.trim().toLowerCase(Locale.ROOT);
+            if (!TextUtils.isEmpty(filterArg)) {
+                trangThaiLoc = filterArg.trim().toLowerCase(Locale.ROOT);
+            }
+            String stallArg = getArguments().getString(ARG_INITIAL_STALL_ID);
+            if (!TextUtils.isEmpty(stallArg)) {
+                sapIdDangLoc = stallArg.trim();
+                trangThaiLoc = "all";
             }
         }
 
-        rvDuyetMatHang = view.findViewById(R.id.rvDuyetMatHang);
+        rvMatHang = view.findViewById(R.id.rvDuyetMatHang);
         tvThongKeMatHang = view.findViewById(R.id.tvThongKeMatHang);
         tvTrongMatHang = view.findViewById(R.id.tvTrongMatHang);
         edtTimKiemMatHang = view.findViewById(R.id.edtTimKiemMatHang);
 
-        btnLocAllMH = view.findViewById(R.id.btnLocAllMH);
-        btnLocPendingMH = view.findViewById(R.id.btnLocPendingMH);
-        tvLabelPendingMH = view.findViewById(R.id.tvLabelPendingMH);
-        cardTagPendingMH = view.findViewById(R.id.cardTagPendingMH);
-        tvTagPendingMH = view.findViewById(R.id.tvTagPendingMH);
-        btnLocApprovedMH = view.findViewById(R.id.btnLocApprovedMH);
-        btnLocRejectedMH = view.findViewById(R.id.btnLocRejectedMH);
-        btnLocLockedMH = view.findViewById(R.id.btnLocLockedMH);
+        btnAll = view.findViewById(R.id.btnLocAllMH);
+        btnPending = view.findViewById(R.id.btnLocPendingMH);
+        tvLabelPending = view.findViewById(R.id.tvLabelPendingMH);
+        cardTagPending = view.findViewById(R.id.cardTagPendingMH);
+        tvTagPending = view.findViewById(R.id.tvTagPendingMH);
+        btnApproved = view.findViewById(R.id.btnLocApprovedMH);
+        btnRejected = view.findViewById(R.id.btnLocRejectedMH);
+        btnLocked = view.findViewById(R.id.btnLocLockedMH);
 
-        thietLapBoLocVaTimKiem();
+        if (view instanceof ViewGroup) {
+            spnLocSapMH = new Spinner(view.getContext());
+            LinearLayout.LayoutParams spnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Math.round(44 * getResources().getDisplayMetrics().density)
+            );
+            spnLp.topMargin = Math.round(8 * getResources().getDisplayMetrics().density);
+            spnLocSapMH.setLayoutParams(spnLp);
+            spnLocSapMH.setBackgroundColor(Color.WHITE);
+            ((ViewGroup) view).addView(spnLocSapMH, 3);
+        }
+
+        thietLapBoLoc();
         thietLapRecyclerView();
         apDungBoLoc();
-
         return view;
     }
 
@@ -178,242 +242,382 @@ public class DuyetMatHangFragment extends Fragment {
         super.onDestroyView();
         requestVersion++;
         dangCapNhat = false;
-        if (rvDuyetMatHang != null) rvDuyetMatHang.setAdapter(null);
+        if (rvMatHang != null) rvMatHang.setAdapter(null);
         adapter = null;
-        rvDuyetMatHang = null;
+        rvMatHang = null;
         tvThongKeMatHang = null;
         tvTrongMatHang = null;
         edtTimKiemMatHang = null;
-        btnLocAllMH = null;
-        btnLocPendingMH = null;
-        tvLabelPendingMH = null;
-        cardTagPendingMH = null;
-        tvTagPendingMH = null;
-        btnLocApprovedMH = null;
-        btnLocRejectedMH = null;
-        btnLocLockedMH = null;
+        spnLocSapMH = null;
+        btnAll = null;
+        btnPending = null;
+        tvLabelPending = null;
+        cardTagPending = null;
+        tvTagPending = null;
+        btnApproved = null;
+        btnRejected = null;
+        btnLocked = null;
     }
 
-    @Override
-    public void onDestroy() {
-        super.onDestroy();
-        imageExecutor.shutdownNow();
-        imageCache.clear();
-    }
+    private void thietLapBoLoc() {
+        if (btnAll != null) btnAll.setOnClickListener(v -> chonTrangThai("all"));
+        if (btnPending != null) btnPending.setOnClickListener(v -> chonTrangThai("pending"));
+        if (btnApproved != null) btnApproved.setOnClickListener(v -> chonTrangThai("approved"));
+        if (btnRejected != null) btnRejected.setOnClickListener(v -> chonTrangThai("rejected"));
+        if (btnLocked != null) btnLocked.setOnClickListener(v -> chonTrangThai("locked"));
 
-    private Map<String, String> taoBangMaSapTuApi(@Nullable List<ApiModels.Stall> stalls) {
-        Map<String, String> map = new HashMap<>();
-        if (stalls == null) return map;
-        for (ApiModels.Stall st : stalls) {
-            if (st == null || TextUtils.isEmpty(st.id)) continue;
-            String key = st.id.trim().toLowerCase(Locale.ROOT);
-            String code = !TextUtils.isEmpty(st.stallCode) ? st.stallCode.trim() : st.id.trim();
-            map.put(key, code);
+        if (edtTimKiemMatHang != null) {
+            edtTimKiemMatHang.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    tuKhoa = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                    apDungBoLoc();
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {}
+            });
         }
-        return map;
-    }
 
-    private String giaiMaSap(ApiModels.Product p, Map<String, String> stallCodeMap) {
-        String stallId = p.stallId != null ? p.stallId.trim() : "";
-        if (!stallId.isEmpty()) {
-            String mapped = stallCodeMap.get(stallId.toLowerCase(Locale.ROOT));
-            if (!TextUtils.isEmpty(mapped)) return mapped;
+        if (spnLocSapMH != null) {
+            spnLocSapMH.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    if (dangGanSpinner || position < 0 || position >= dsSapOption.size()) return;
+                    sapIdDangLoc = dsSapOption.get(position).id;
+                    if (!TextUtils.isEmpty(sapIdDangLoc)) {
+                        trangThaiLoc = "all";
+                        capNhatMauNut();
+                    }
+                    apDungBoLoc();
+                }
+
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {}
+            });
         }
-        if (!TextUtils.isEmpty(p.stallName)) return p.stallName.trim();
-        return stallId;
     }
 
-    private void taiDuLieuTheoCho(String marketId) {
-        final int currentVersion = ++requestVersion;
+    private void chonTrangThai(String trangThai) {
+        trangThaiLoc = trangThai;
+        capNhatMauNut();
+        apDungBoLoc();
+    }
+
+    private void capNhatMauNut() {
+        Button[] btns = {btnAll, btnApproved, btnRejected, btnLocked};
+        String[] keys = {"all", "approved", "rejected", "locked"};
+        for (int i = 0; i < btns.length; i++) {
+            Button b = btns[i];
+            if (b == null) continue;
+            boolean active = keys[i].equals(trangThaiLoc);
+            b.setBackgroundColor(Color.parseColor(active ? "#166534" : "#E0E6E0"));
+            b.setTextColor(Color.parseColor(active ? "#FFFFFF" : "#212121"));
+        }
+
+        boolean pendingActive = "pending".equals(trangThaiLoc);
+        if (btnPending != null) {
+            btnPending.setCardBackgroundColor(Color.parseColor(pendingActive ? "#166534" : "#E0E6E0"));
+        }
+        if (tvLabelPending != null) {
+            tvLabelPending.setTextColor(Color.parseColor(pendingActive ? "#FFFFFF" : "#212121"));
+        }
+    }
+
+    private void capNhatTagChoDuyet(int soChoDuyet) {
+        if (tvTagPending == null || !isAdded()) return;
+        tvTagPending.setText(String.valueOf(Math.max(soChoDuyet, 0)));
+        boolean coViec = soChoDuyet > 0;
+        if (cardTagPending != null) {
+            cardTagPending.setCardBackgroundColor(Color.parseColor(coViec ? "#DC2626" : "#FFFFFF"));
+            cardTagPending.setStrokeColor(Color.parseColor(coViec ? "#DC2626" : "#E2E8F0"));
+            cardTagPending.setStrokeWidth((int) (1 * getResources().getDisplayMetrics().density));
+        }
+        tvTagPending.setTextColor(Color.parseColor(coViec ? "#FFFFFF" : "#64748B"));
+    }
+
+    private void thietLapRecyclerView() {
+        adapter = new MatHangAdapter(danhSachHienThi, new MatHangAdapter.OnActionListener() {
+            @Override
+            public void onXemChiTiet(MatHangItem item) {
+                hienDialogChiTiet(item);
+            }
+
+            @Override
+            public void onDuyet(MatHangItem item) {
+                capNhatTrangThaiMatHang(item, "approved", "");
+            }
+
+            @Override
+            public void onTuChoi(MatHangItem item) {
+                hienDialogTuChoi(item);
+            }
+        });
+        rvMatHang.setLayoutManager(new LinearLayoutManager(getContext()));
+        rvMatHang.setAdapter(adapter);
+        capNhatMauNut();
+    }
+
+    private void taiDuLieuTheoCho(@Nullable String marketId) {
+        final int ver = ++requestVersion;
         tatCaMatHang.clear();
+        sapTheoId.clear();
         apDungBoLoc();
 
         Context ctx = getContext();
-        if (!isAdded() || ctx == null || marketId == null || marketId.trim().isEmpty()) {
-            return;
-        }
-
+        if (!isAdded() || ctx == null || TextUtils.isEmpty(marketId)) return;
         final Context appCtx = ctx.getApplicationContext();
         final String targetMarketId = marketId.trim();
-        final List<MatHangItem> tichLuy = new ArrayList<>();
 
         ApiClient.get(appCtx).getStalls(targetMarketId, null, null)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Stall>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Stall>> response) {
-                        if (!isAdded() || currentVersion != requestVersion) return;
-                        List<ApiModels.Stall> stalls = (response.isSuccessful()
-                                && response.body() != null) ? response.body().data : null;
-                        Map<String, String> stallCodeMap = taoBangMaSapTuApi(stalls);
-                        taiTrangSanPham(appCtx, targetMarketId, 1, stallCodeMap, tichLuy, currentVersion);
+                        if (!isAdded() || ver != requestVersion) return;
+                        Map<String, StallInfo> map = new LinkedHashMap<>();
+                        if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                            for (ApiModels.Stall st : response.body().data) {
+                                if (st == null || TextUtils.isEmpty(st.id)) continue;
+                                String code = !TextUtils.isEmpty(st.stallCode) ? st.stallCode.trim() : st.id.trim();
+                                String name = !TextUtils.isEmpty(st.name) ? st.name.trim() : code;
+                                String owner = !TextUtils.isEmpty(st.ownerName) ? st.ownerName.trim() : "";
+                                map.put(st.id.trim(), new StallInfo(code, name, owner));
+                            }
+                        }
+                        sapTheoId.clear();
+                        sapTheoId.putAll(map);
+                        capNhatSpinnerSap();
+                        taiDanhSachMatHang(appCtx, targetMarketId, ver);
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Stall>> call,
                                           @NonNull Throwable t) {
-                        if (!isAdded() || currentVersion != requestVersion) return;
-                        taiTrangSanPham(appCtx, targetMarketId, 1, new HashMap<>(), tichLuy, currentVersion);
+                        if (!isAdded() || ver != requestVersion) return;
+                        capNhatSpinnerSap();
+                        taiDanhSachMatHang(appCtx, targetMarketId, ver);
                     }
                 });
     }
 
-    private void taiTrangSanPham(@NonNull Context appCtx,
-                                 String targetMarketId,
-                                 int page,
-                                 Map<String, String> stallCodeMap,
-                                 List<MatHangItem> tichLuy,
-                                 int currentVersion) {
-        ApiClient.get(appCtx).getProducts(null, targetMarketId, null, null, page, PAGE_SIZE)
-                .enqueue(new Callback<ApiModels.ListResponse<ApiModels.Product>>() {
+    private void capNhatSpinnerSap() {
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null || spnLocSapMH == null) return;
+
+        String prevId = sapIdDangLoc;
+        dsSapOption.clear();
+        dsSapOption.add(new SapOption("", "Tất cả sạp"));
+        for (Map.Entry<String, StallInfo> e : sapTheoId.entrySet()) {
+            StallInfo info = e.getValue();
+            dsSapOption.add(new SapOption(e.getKey(), "Sạp " + info.code + " · " + info.name));
+        }
+
+        ArrayAdapter<SapOption> spnAdapter = new ArrayAdapter<>(
+                ctx, android.R.layout.simple_spinner_item, dsSapOption);
+        spnAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+
+        dangGanSpinner = true;
+        spnLocSapMH.setAdapter(spnAdapter);
+        int idx = 0;
+        for (int i = 0; i < dsSapOption.size(); i++) {
+            if (dsSapOption.get(i).id.equals(prevId)) {
+                idx = i;
+                break;
+            }
+        }
+        sapIdDangLoc = dsSapOption.get(idx).id;
+        spnLocSapMH.setSelection(idx, false);
+        dangGanSpinner = false;
+    }
+
+    private void taiDanhSachMatHang(@NonNull Context appCtx, String targetMarketId, int ver) {
+        ApiClient.get(appCtx).getProducts(null, targetMarketId, null, null, 1, 200)
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ListResponse<ApiModels.Product>> call,
                                            @NonNull Response<ApiModels.ListResponse<ApiModels.Product>> response) {
-                        if (!isAdded() || currentVersion != requestVersion) return;
+                        if (!isAdded() || ver != requestVersion) return;
 
+                        List<MatHangItem> dsMoi = new ArrayList<>();
                         if (response.isSuccessful() && response.body() != null && response.body().data != null) {
-                            String tenChoHienTai = (!TextUtils.isEmpty(MarketRepository.currentMarketName))
-                                    ? MarketRepository.currentMarketName.trim()
-                                    : targetMarketId;
-
-                            int baseIndex = tichLuy.size() + 1;
                             for (ApiModels.Product p : response.body().data) {
                                 if (p == null) continue;
-                                String itemMarketId = p.marketId != null ? p.marketId.trim() : "";
-                                if (!targetMarketId.equals(itemMarketId)) continue;
-
                                 String id = p.id != null ? p.id.trim() : "";
-                                String maSp = "MH-" + String.format(Locale.ROOT, "%03d", baseIndex++);
-                                String tenSp = !TextUtils.isEmpty(p.name) ? p.name.trim() : "Mặt hàng chưa đặt tên";
+                                String stallId = p.stallId != null ? p.stallId.trim() : "";
+                                StallInfo info = sapTheoId.get(stallId);
+
+                                String maSap = info != null
+                                        ? info.code
+                                        : (TextUtils.isEmpty(stallId) ? "Chưa rõ" : stallId);
                                 String tenGianHang = !TextUtils.isEmpty(p.stallName)
                                         ? p.stallName.trim()
-                                        : (!TextUtils.isEmpty(p.stallId) ? p.stallId.trim() : "Sạp chưa rõ");
-                                String maSap = giaiMaSap(p, stallCodeMap);
-                                String khuVuc = MarketRepository.layTenKhuVuc(p.areaId);
-                                String donVi = !TextUtils.isEmpty(p.unit) ? p.unit.trim() : "đơn vị";
-                                String moTa = !TextUtils.isEmpty(p.description) ? p.description.trim() : "Không có mô tả";
-                                String trangThai = chuanHoaTrangThaiSanPham(p.status, p.isInStock);
+                                        : (info != null ? info.name : "Gian hàng");
+                                String tenChuSap = info != null ? info.ownerName : "";
+
+                                String ten = !TextUtils.isEmpty(p.name) ? p.name.trim() : "Mặt hàng chưa đặt tên";
+                                String moTa = !TextUtils.isEmpty(p.description) ? p.description.trim() : "";
+                                String donVi = !TextUtils.isEmpty(p.unit) ? p.unit.trim() : "phần";
+                                String img = p.imageUrl != null ? p.imageUrl.trim() : "";
+                                String status = chuanHoaTrangThai(p.status);
                                 String lyDo = p.rejectionReason != null ? p.rejectionReason.trim() : "";
 
-                                tichLuy.add(new MatHangItem(
-                                        id, maSp, tenSp, tenGianHang, maSap, tenChoHienTai,
-                                        khuVuc, donVi, p.price, p.stockQuantity, moTa,
-                                        p.imageUrl, trangThai, lyDo
+                                dsMoi.add(new MatHangItem(
+                                        id, stallId, maSap, tenGianHang, tenChuSap,
+                                        ten, moTa, p.price, donVi, p.stockQuantity, p.isInStock,
+                                        img, status, lyDo
                                 ));
-                            }
-
-                            ApiModels.Pagination pg = response.body().pagination;
-                            int totalPages = (pg != null && pg.totalPages > 0) ? pg.totalPages : 1;
-                            if (page < totalPages && page < MAX_PAGES
-                                    && response.body().data.size() >= PAGE_SIZE) {
-                                taiTrangSanPham(appCtx, targetMarketId, page + 1,
-                                        stallCodeMap, tichLuy, currentVersion);
-                                return;
                             }
                         } else if (!response.isSuccessful()) {
                             Toast.makeText(appCtx,
-                                    "Không tải được danh sách mặt hàng (" + response.code() + ")",
+                                    "Không tải được mặt hàng (" + response.code() + ")",
                                     Toast.LENGTH_SHORT).show();
                         }
 
                         tatCaMatHang.clear();
-                        tatCaMatHang.addAll(tichLuy);
+                        tatCaMatHang.addAll(dsMoi);
                         apDungBoLoc();
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiModels.ListResponse<ApiModels.Product>> call,
                                           @NonNull Throwable t) {
-                        if (!isAdded() || currentVersion != requestVersion) return;
-                        Toast.makeText(appCtx,
-                                "Lỗi kết nối khi tải mặt hàng",
-                                Toast.LENGTH_SHORT).show();
-                        tatCaMatHang.clear();
-                        tatCaMatHang.addAll(tichLuy);
+                        if (!isAdded() || ver != requestVersion) return;
+                        Toast.makeText(appCtx, "Lỗi kết nối khi tải mặt hàng", Toast.LENGTH_SHORT).show();
                         apDungBoLoc();
                     }
                 });
     }
 
-    private String chuanHoaTrangThaiSanPham(String status, boolean isInStock) {
-        if (status != null) {
-            switch (status.trim().toLowerCase(Locale.ROOT)) {
-                case "pending":
-                    return "pending";
-                case "rejected":
-                    return "rejected";
-                case "locked":
-                case "inactive":
-                case "out_of_stock":
-                    return "locked";
-                case "approved":
-                case "active":
-                    return isInStock ? "approved" : "locked";
-                default:
-                    break;
-            }
+    private static String chuanHoaTrangThai(@Nullable String status) {
+        if (status == null) return "pending";
+        switch (status.trim().toLowerCase(Locale.ROOT)) {
+            case "approved":
+            case "active":
+                return "approved";
+            case "rejected":
+                return "rejected";
+            case "locked":
+            case "disabled":
+            case "inactive":
+                return "locked";
+            default:
+                return "pending";
         }
-        return isInStock ? "approved" : "locked";
     }
 
-    private static String layNhanTrangThai(String trangThai) {
-        if ("approved".equals(trangThai)) return "Đang bán";
-        if ("rejected".equals(trangThai)) return "Từ chối";
-        if ("locked".equals(trangThai)) return "Ngừng bán";
+    private static String nhanTrangThai(String status) {
+        if ("approved".equals(status)) return "Đã duyệt";
+        if ("rejected".equals(status)) return "Từ chối";
+        if ("locked".equals(status)) return "Ngừng bán";
         return "Chờ duyệt";
     }
 
-    private String docLoiServer(Response<?> response) {
-        ResponseBody errorBody = response.errorBody();
-        if (errorBody == null) return "";
-        try {
-            String raw = errorBody.string().trim();
-            return raw.length() > 120 ? raw.substring(0, 120) + "..." : raw;
-        } catch (IOException e) {
-            return "";
+    private static String dinhDangGia(long gia, String donVi) {
+        NumberFormat nf = NumberFormat.getInstance(new Locale("vi", "VN"));
+        return nf.format(gia) + " đ / " + (TextUtils.isEmpty(donVi) ? "phần" : donVi);
+    }
+
+    private void apDungBoLoc() {
+        if (!isAdded() || tvThongKeMatHang == null || adapter == null) return;
+
+        int choDuyet = 0;
+        int daDuyet = 0;
+        for (MatHangItem item : tatCaMatHang) {
+            if ("pending".equals(item.trangThai)) choDuyet++;
+            if ("approved".equals(item.trangThai)) daDuyet++;
+        }
+        tvThongKeMatHang.setText("Tổng: " + tatCaMatHang.size()
+                + " · Chờ duyệt: " + choDuyet
+                + " · Đã duyệt: " + daDuyet);
+        capNhatTagChoDuyet(choDuyet);
+
+        danhSachHienThi.clear();
+        for (MatHangItem item : tatCaMatHang) {
+            boolean hopSap = TextUtils.isEmpty(sapIdDangLoc) || sapIdDangLoc.equals(item.stallId);
+            boolean hopTrangThai = "all".equals(trangThaiLoc) || trangThaiLoc.equals(item.trangThai);
+            boolean hopTuKhoa = TextUtils.isEmpty(tuKhoa)
+                    || item.id.toLowerCase(Locale.ROOT).contains(tuKhoa)
+                    || item.tenMatHang.toLowerCase(Locale.ROOT).contains(tuKhoa)
+                    || item.maSap.toLowerCase(Locale.ROOT).contains(tuKhoa)
+                    || item.tenGianHang.toLowerCase(Locale.ROOT).contains(tuKhoa)
+                    || item.moTa.toLowerCase(Locale.ROOT).contains(tuKhoa);
+            if (hopSap && hopTrangThai && hopTuKhoa) {
+                danhSachHienThi.add(item);
+            }
+        }
+
+        adapter.notifyDataSetChanged();
+        if (tvTrongMatHang != null) {
+            tvTrongMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        if (rvMatHang != null) {
+            rvMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
 
-    private void capNhatTrangThaiSanPham(MatHangItem item, String trangThaiMoi, @Nullable String lyDo) {
-        Context ctx = getContext();
-        if (!isAdded() || ctx == null || TextUtils.isEmpty(item.id)) {
-            Toast.makeText(ctx, "Thiếu mã định danh mặt hàng", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (dangCapNhat) {
-            Toast.makeText(ctx, "Đang xử lý yêu cầu trước đó...", Toast.LENGTH_SHORT).show();
-            return;
-        }
+    private void hienDialogTuChoi(MatHangItem item) {
+        if (getContext() == null || dangCapNhat) return;
+        EditText edt = new EditText(getContext());
+        edt.setHint("Nhập lý do từ chối...");
+        new AlertDialog.Builder(getContext())
+                .setTitle("Từ chối " + item.tenMatHang)
+                .setView(edt)
+                .setPositiveButton("Xác nhận", (d, w) -> {
+                    String lyDo = edt.getText().toString().trim();
+                    if (TextUtils.isEmpty(lyDo)) {
+                        Toast.makeText(getContext(), "Vui lòng nhập lý do", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    capNhatTrangThaiMatHang(item, "rejected", lyDo);
+                })
+                .setNegativeButton("Hủy", null)
+                .show();
+    }
 
+    private void capNhatTrangThaiMatHang(MatHangItem item, String statusMoi, String lyDo) {
+        Context ctx = getContext();
+        if (!isAdded() || ctx == null || TextUtils.isEmpty(item.id) || dangCapNhat) return;
         final Context appCtx = ctx.getApplicationContext();
+
         dangCapNhat = true;
-        if (adapter != null) adapter.setActionEnabled(false);
+        if (adapter != null) adapter.setEnabled(false);
 
         Map<String, String> body = new HashMap<>();
-        body.put("status", trangThaiMoi);
+        body.put("status", statusMoi);
         if (!TextUtils.isEmpty(lyDo)) {
-            body.put("rejection_reason", lyDo.trim());
+            body.put("rejectionReason", lyDo);
         }
 
         ApiClient.get(appCtx).updateProductStatus(item.id, body)
-                .enqueue(new Callback<ApiModels.ItemResponse<ApiModels.Product>>() {
+                .enqueue(new Callback<>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiModels.ItemResponse<ApiModels.Product>> call,
                                            @NonNull Response<ApiModels.ItemResponse<ApiModels.Product>> response) {
                         dangCapNhat = false;
                         if (!isAdded()) return;
-                        if (adapter != null) adapter.setActionEnabled(true);
+                        if (adapter != null) adapter.setEnabled(true);
 
                         if (response.isSuccessful()) {
+                            item.trangThai = statusMoi;
+                            item.lyDo = lyDo;
+                            if ("approved".equals(statusMoi)) {
+                                trangThaiLoc = "approved";
+                                capNhatMauNut();
+                            }
                             Toast.makeText(appCtx,
-                                    "Đã cập nhật " + layNhanTrangThai(trangThaiMoi) + " cho " + item.tenSanPham,
+                                    nhanTrangThai(statusMoi) + ": " + item.tenMatHang + " · Sạp " + item.maSap,
                                     Toast.LENGTH_SHORT).show();
+                            apDungBoLoc();
                             taiDuLieuTheoCho(MarketRepository.currentMarketId);
                         } else {
-                            String chiTiet = docLoiServer(response);
+                            String err = docLoi(response);
                             Toast.makeText(appCtx,
-                                    "Cập nhật mặt hàng thất bại (" + response.code() + ")"
-                                            + (TextUtils.isEmpty(chiTiet) ? "" : ": " + chiTiet),
+                                    "Cập nhật thất bại (" + response.code() + ")"
+                                            + (TextUtils.isEmpty(err) ? "" : ": " + err),
                                     Toast.LENGTH_LONG).show();
                         }
                     }
@@ -423,371 +627,220 @@ public class DuyetMatHangFragment extends Fragment {
                                           @NonNull Throwable t) {
                         dangCapNhat = false;
                         if (!isAdded()) return;
-                        if (adapter != null) adapter.setActionEnabled(true);
+                        if (adapter != null) adapter.setEnabled(true);
                         Toast.makeText(appCtx, "Lỗi kết nối khi cập nhật mặt hàng", Toast.LENGTH_SHORT).show();
                     }
                 });
     }
 
-    private void thietLapBoLocVaTimKiem() {
-        btnLocAllMH.setOnClickListener(v -> chonTrangThaiLoc("all"));
-        if (btnLocPendingMH != null) {
-            btnLocPendingMH.setOnClickListener(v -> chonTrangThaiLoc("pending"));
-        }
-        btnLocApprovedMH.setOnClickListener(v -> chonTrangThaiLoc("approved"));
-        btnLocRejectedMH.setOnClickListener(v -> chonTrangThaiLoc("rejected"));
-        btnLocLockedMH.setOnClickListener(v -> chonTrangThaiLoc("locked"));
-
-        edtTimKiemMatHang.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                tuKhoaTimKiem = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
-                apDungBoLoc();
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-    }
-
-    private void chonTrangThaiLoc(String trangThai) {
-        trangThaiDangLoc = trangThai;
-        capNhatMauNutLoc();
-        apDungBoLoc();
-    }
-
-    private void capNhatMauNutLoc() {
-        if (btnLocAllMH == null) return;
-        Button[] buttons = {btnLocAllMH, btnLocApprovedMH, btnLocRejectedMH, btnLocLockedMH};
-        String[] statuses = {"all", "approved", "rejected", "locked"};
-        for (int i = 0; i < buttons.length; i++) {
-            boolean active = statuses[i].equals(trangThaiDangLoc);
-            buttons[i].setBackgroundColor(Color.parseColor(active ? "#1B5E20" : "#E0E6E0"));
-            buttons[i].setTextColor(Color.parseColor(active ? "#FFFFFF" : "#212121"));
-        }
-        boolean pendingActive = "pending".equals(trangThaiDangLoc);
-        if (btnLocPendingMH != null) {
-            btnLocPendingMH.setCardBackgroundColor(Color.parseColor(pendingActive ? "#1B5E20" : "#E0E6E0"));
-        }
-        if (tvLabelPendingMH != null) {
-            tvLabelPendingMH.setTextColor(Color.parseColor(pendingActive ? "#FFFFFF" : "#212121"));
-        }
-    }
-
-    private void capNhatTagChoDuyet(int soChoDuyet) {
-        if (tvTagPendingMH == null || !isAdded()) return;
-        tvTagPendingMH.setText(String.valueOf(Math.max(soChoDuyet, 0)));
-        boolean coViec = soChoDuyet > 0;
-        if (cardTagPendingMH != null) {
-            cardTagPendingMH.setCardBackgroundColor(Color.parseColor(coViec ? "#DC2626" : "#FFFFFF"));
-            cardTagPendingMH.setStrokeColor(Color.parseColor(coViec ? "#DC2626" : "#E2E8F0"));
-            cardTagPendingMH.setStrokeWidth((int) (1 * getResources().getDisplayMetrics().density));
-        }
-        tvTagPendingMH.setTextColor(Color.parseColor(coViec ? "#FFFFFF" : "#64748B"));
-    }
-
-    private void thietLapRecyclerView() {
-        adapter = new MatHangAdapter(danhSachHienThi, imageCache, imageExecutor,
-                new MatHangAdapter.OnMatHangActionListener() {
-                    @Override
-                    public void onXemChiTiet(MatHangItem item) {
-                        hienDialogChiTiet(item);
-                    }
-
-                    @Override
-                    public void onDuyet(MatHangItem item) {
-                        capNhatTrangThaiSanPham(item, "approved", null);
-                    }
-
-                    @Override
-                    public void onTuChoi(MatHangItem item) {
-                        hienDialogNhapLyDoTuChoi(item);
-                    }
-
-                    @Override
-                    public void onDoiTrangThaiBan(MatHangItem item) {
-                        if ("locked".equals(item.trangThai)) {
-                            capNhatTrangThaiSanPham(item, "approved", null);
-                        } else {
-                            capNhatTrangThaiSanPham(item, "locked", null);
-                        }
-                    }
-                });
-        rvDuyetMatHang.setLayoutManager(new LinearLayoutManager(getContext()));
-        rvDuyetMatHang.setAdapter(adapter);
-        capNhatMauNutLoc();
-    }
-
-    private void apDungBoLoc() {
-        if (!isAdded() || tvThongKeMatHang == null || adapter == null) return;
-
-        int choDuyet = 0;
-        int dangBan = 0;
-        for (MatHangItem item : tatCaMatHang) {
-            if ("pending".equals(item.trangThai)) choDuyet++;
-            if ("approved".equals(item.trangThai)) dangBan++;
-        }
-        tvThongKeMatHang.setText("Tổng: " + tatCaMatHang.size()
-                + " · Chờ duyệt: " + choDuyet
-                + " · Đang bán: " + dangBan);
-        capNhatTagChoDuyet(choDuyet);
-
-        danhSachHienThi.clear();
-        for (MatHangItem item : tatCaMatHang) {
-            boolean hopTrangThai = "all".equals(trangThaiDangLoc) || trangThaiDangLoc.equals(item.trangThai);
-            boolean hopTuKhoa = TextUtils.isEmpty(tuKhoaTimKiem)
-                    || item.tenSanPham.toLowerCase(Locale.ROOT).contains(tuKhoaTimKiem)
-                    || item.tenGianHang.toLowerCase(Locale.ROOT).contains(tuKhoaTimKiem)
-                    || item.maSap.toLowerCase(Locale.ROOT).contains(tuKhoaTimKiem)
-                    || item.maSanPham.toLowerCase(Locale.ROOT).contains(tuKhoaTimKiem)
-                    || item.tenKhuVuc.toLowerCase(Locale.ROOT).contains(tuKhoaTimKiem);
-
-            if (hopTrangThai && hopTuKhoa) {
-                danhSachHienThi.add(item);
-            }
-        }
-
-        adapter.notifyDataSetChanged();
-        if (tvTrongMatHang != null) {
-            tvTrongMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.VISIBLE : View.GONE);
-        }
-        if (rvDuyetMatHang != null) {
-            rvDuyetMatHang.setVisibility(danhSachHienThi.isEmpty() ? View.GONE : View.VISIBLE);
-        }
-    }
-
     private void hienDialogChiTiet(MatHangItem item) {
         if (getContext() == null) return;
-        float density = getResources().getDisplayMetrics().density;
-        int pad = Math.round(16 * density);
+        Context ctx = getContext();
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(16 * d);
 
-        ScrollView scroll = new ScrollView(getContext());
-        LinearLayout container = new LinearLayout(getContext());
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(pad, pad, pad, pad);
-        scroll.addView(container);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, Math.round(8 * d));
 
-        ImageView imgPreview = new ImageView(getContext());
-        imgPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        imgPreview.setAdjustViewBounds(true);
-        imgPreview.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.round(260 * density)
-        ));
-        container.addView(imgPreview);
-        taiAnhTuUrl(item.imageUrl, imgPreview);
+        ImageView img = new ImageView(ctx);
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(200 * d));
+        img.setLayoutParams(imgLp);
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        img.setBackgroundColor(Color.parseColor("#E8ECE8"));
+        root.addView(img);
+        taiAnhVaoView(img, item.imageUrl);
 
-        String viTriSap = TextUtils.isEmpty(item.maSap) ? "Chưa rõ mã sạp" : item.maSap;
-        String info = "Mã MH: " + item.maSanPham
-                + "\nTên mặt hàng: " + item.tenSanPham
-                + "\nGian hàng: " + item.tenGianHang + " · Sạp " + viTriSap
-                + "\nChợ & Khu vực: " + item.tenCho + " · " + item.tenKhuVuc
-                + "\nGiá bán: " + String.format(Locale.ROOT, "%,dđ / %s", item.giaBan, item.donVi)
-                + "\nTồn kho: " + item.soLuongTon
-                + "\nTrạng thái: " + layNhanTrangThai(item.trangThai)
-                + "\nMô tả: " + item.moTa
-                + (TextUtils.isEmpty(item.lyDo) ? "" : "\nLý do: " + item.lyDo);
-
-        TextView tvInfo = new TextView(getContext());
-        tvInfo.setText(info);
-        tvInfo.setTextSize(13.5f);
+        TextView tvInfo = new TextView(ctx);
+        tvInfo.setPadding(0, Math.round(12 * d), 0, 0);
         tvInfo.setTextColor(Color.parseColor("#212121"));
-        tvInfo.setPadding(0, Math.round(12 * density), 0, 0);
-        container.addView(tvInfo);
+        tvInfo.setTextSize(13.5f);
 
-        new AlertDialog.Builder(getContext())
+        String chuSap = TextUtils.isEmpty(item.tenChuSap) ? "" : "\nChủ sạp: " + item.tenChuSap;
+        String ton = "\nTồn kho: " + item.tonKho + " · " + (item.conHang ? "Còn hàng" : "Hết hàng");
+        String lyDo = TextUtils.isEmpty(item.lyDo) ? "" : "\nLý do: " + item.lyDo;
+        String moTa = "\nMô tả: " + (TextUtils.isEmpty(item.moTa) ? "Không có" : item.moTa);
+
+        tvInfo.setText("Tên món: " + item.tenMatHang
+                + "\nSạp: " + item.maSap + " · " + item.tenGianHang + chuSap
+                + "\nGiá: " + dinhDangGia(item.gia, item.donVi)
+                + "\nTrạng thái: " + nhanTrangThai(item.trangThai)
+                + ton + lyDo + moTa);
+        root.addView(tvInfo);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(ctx)
                 .setTitle("Chi tiết mặt hàng")
-                .setView(scroll)
-                .setPositiveButton("Đóng", null)
-                .show();
+                .setView(root)
+                .setPositiveButton("Đóng", null);
+
+        if ("pending".equals(item.trangThai)) {
+            builder.setNeutralButton("Duyệt", (dObj, w) -> capNhatTrangThaiMatHang(item, "approved", ""));
+            builder.setNegativeButton("Từ chối", (dObj, w) -> hienDialogTuChoi(item));
+        }
+        builder.show();
     }
 
-    private void hienDialogNhapLyDoTuChoi(MatHangItem item) {
-        if (getContext() == null) return;
-        EditText edtLyDo = new EditText(getContext());
-        edtLyDo.setHint("Nhập lý do từ chối (bắt buộc)...");
-
-        new AlertDialog.Builder(getContext())
-                .setTitle("Từ chối " + item.tenSanPham)
-                .setView(edtLyDo)
-                .setPositiveButton("Xác nhận", (dialog, which) -> {
-                    String lyDo = edtLyDo.getText().toString().trim();
-                    if (lyDo.isEmpty()) {
-                        Toast.makeText(getContext(), "Vui lòng nhập lý do từ chối", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    capNhatTrangThaiSanPham(item, "rejected", lyDo);
-                })
-                .setNegativeButton("Hủy", null)
-                .show();
+    private String docLoi(Response<?> response) {
+        ResponseBody body = response.errorBody();
+        if (body == null) return "";
+        try {
+            String raw = body.string().trim();
+            return raw.length() > 160 ? raw.substring(0, 160) + "..." : raw;
+        } catch (IOException e) {
+            return "";
+        }
     }
 
-    private void taiAnhTuUrl(@Nullable String urlStr, @NonNull ImageView target) {
-        taiAnhCache(urlStr, target, imageCache, imageExecutor);
-    }
+    private static void taiAnhVaoView(ImageView iv, @Nullable String source) {
+        if (iv == null) return;
+        iv.setImageResource(android.R.drawable.ic_menu_gallery);
+        if (TextUtils.isEmpty(source)) return;
 
-    private static void taiAnhCache(@Nullable String urlStr,
-                                    @NonNull ImageView target,
-                                    @NonNull Map<String, Bitmap> cache,
-                                    @NonNull ExecutorService executor) {
-        target.setTag(urlStr);
-        target.setImageResource(android.R.drawable.ic_menu_gallery);
-        if (TextUtils.isEmpty(urlStr)) return;
-
-        Bitmap cached = cache.get(urlStr);
+        Bitmap cached = BITMAP_CACHE.get(source);
         if (cached != null) {
-            target.setImageBitmap(cached);
+            iv.setImageBitmap(cached);
             return;
         }
 
-        executor.execute(() -> {
+        if (source.startsWith("data:image")) {
+            int comma = source.indexOf(',');
+            if (comma > 0) {
+                byte[] bytes = Base64.decode(source.substring(comma + 1), Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp != null) {
+                    BITMAP_CACHE.put(source, bmp);
+                    iv.setImageBitmap(bmp);
+                }
+            }
+            return;
+        }
+
+        iv.setTag(source);
+        IMAGE_EXECUTOR.execute(() -> {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(urlStr);
+                URL url = new URL(source);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setInstanceFollowRedirects(true);
-                conn.connect();
-                if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
-                    try (InputStream is = conn.getInputStream()) {
-                        Bitmap bmp = BitmapFactory.decodeStream(is);
-                        if (bmp != null) {
-                            cache.put(urlStr, bmp);
-                            target.post(() -> {
-                                if (urlStr.equals(target.getTag())) {
-                                    target.setImageBitmap(bmp);
-                                }
-                            });
-                        }
+                try (InputStream is = conn.getInputStream()) {
+                    Bitmap bmp = BitmapFactory.decodeStream(is);
+                    if (bmp != null) {
+                        BITMAP_CACHE.put(source, bmp);
+                        iv.post(() -> {
+                            if (source.equals(iv.getTag())) {
+                                iv.setImageBitmap(bmp);
+                            }
+                        });
                     }
                 }
-            } catch (IOException ignored) {
+            } catch (Exception ignored) {
             } finally {
                 if (conn != null) conn.disconnect();
             }
         });
     }
 
-    private static class MatHangAdapter extends RecyclerView.Adapter<MatHangAdapter.MatHangViewHolder> {
-
-        interface OnMatHangActionListener {
+    private static class MatHangAdapter extends RecyclerView.Adapter<MatHangAdapter.VH> {
+        interface OnActionListener {
             void onXemChiTiet(MatHangItem item);
             void onDuyet(MatHangItem item);
             void onTuChoi(MatHangItem item);
-            void onDoiTrangThaiBan(MatHangItem item);
         }
 
-        private final List<MatHangItem> danhSach;
-        private final Map<String, Bitmap> imageCache;
-        private final ExecutorService imageExecutor;
-        private final OnMatHangActionListener listener;
-        private boolean actionEnabled = true;
+        private final List<MatHangItem> list;
+        private final OnActionListener listener;
+        private boolean enabled = true;
 
-        MatHangAdapter(List<MatHangItem> danhSach,
-                       Map<String, Bitmap> imageCache,
-                       ExecutorService imageExecutor,
-                       OnMatHangActionListener listener) {
-            this.danhSach = danhSach;
-            this.imageCache = imageCache;
-            this.imageExecutor = imageExecutor;
+        MatHangAdapter(List<MatHangItem> list, OnActionListener listener) {
+            this.list = list;
             this.listener = listener;
         }
 
-        void setActionEnabled(boolean enabled) {
-            this.actionEnabled = enabled;
+        void setEnabled(boolean enabled) {
+            this.enabled = enabled;
             notifyDataSetChanged();
         }
 
         @NonNull
         @Override
-        public MatHangViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             View v = LayoutInflater.from(parent.getContext())
                     .inflate(R.layout.item_duyet_mat_hang, parent, false);
-            return new MatHangViewHolder(v);
+            return new VH(v);
         }
 
         @Override
-        public void onBindViewHolder(@NonNull MatHangViewHolder holder, int position) {
-            MatHangItem item = danhSach.get(position);
-            String viTriSap = TextUtils.isEmpty(item.maSap) ? "Chưa rõ mã sạp" : "Sạp " + item.maSap;
+        public void onBindViewHolder(@NonNull VH h, int position) {
+            MatHangItem item = list.get(position);
+            h.tvTieuDe.setText(item.tenMatHang);
+            h.tvGiaVaTonKho.setText(dinhDangGia(item.gia, item.donVi) + " · SL: " + item.tonKho);
+            h.tvGianHangChuSap.setText("Sạp " + item.maSap + " · " + item.tenGianHang
+                    + (TextUtils.isEmpty(item.tenChuSap) ? "" : " (" + item.tenChuSap + ")"));
+            h.tvMoTa.setText(TextUtils.isEmpty(item.moTa) ? "Không có mô tả" : item.moTa);
 
-            holder.tvTieuDeMatHang.setText(item.maSanPham + " · " + item.tenSanPham);
-            holder.tvGianHangChuSap.setText("Gian hàng: " + item.tenGianHang + " (" + viTriSap + ")");
-            holder.tvGiaVaTonKho.setText(String.format(Locale.ROOT, "%,dđ/%s · Tồn: %d",
-                    item.giaBan, item.donVi, item.soLuongTon));
-            holder.tvMoTaMatHang.setText(item.moTa);
-
-            holder.tvBadgeTrangThaiMH.setText(layNhanTrangThai(item.trangThai));
+            h.tvBadge.setText(nhanTrangThai(item.trangThai));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(24f);
             if ("approved".equals(item.trangThai)) {
-                holder.tvBadgeTrangThaiMH.setBackgroundColor(Color.parseColor("#E8F5E9"));
-                holder.tvBadgeTrangThaiMH.setTextColor(Color.parseColor("#2E7D32"));
+                bg.setColor(Color.parseColor("#E8F5E9"));
+                h.tvBadge.setTextColor(Color.parseColor("#2E7D32"));
             } else if ("rejected".equals(item.trangThai)) {
-                holder.tvBadgeTrangThaiMH.setBackgroundColor(Color.parseColor("#FFEBEE"));
-                holder.tvBadgeTrangThaiMH.setTextColor(Color.parseColor("#C62828"));
+                bg.setColor(Color.parseColor("#FFEBEE"));
+                h.tvBadge.setTextColor(Color.parseColor("#C62828"));
             } else if ("locked".equals(item.trangThai)) {
-                holder.tvBadgeTrangThaiMH.setBackgroundColor(Color.parseColor("#ECEFF1"));
-                holder.tvBadgeTrangThaiMH.setTextColor(Color.parseColor("#37474F"));
+                bg.setColor(Color.parseColor("#ECEFF1"));
+                h.tvBadge.setTextColor(Color.parseColor("#37474F"));
             } else {
-                holder.tvBadgeTrangThaiMH.setBackgroundColor(Color.parseColor("#FFF3E0"));
-                holder.tvBadgeTrangThaiMH.setTextColor(Color.parseColor("#EF6C00"));
+                bg.setColor(Color.parseColor("#FFF3E0"));
+                h.tvBadge.setTextColor(Color.parseColor("#EF6C00"));
             }
+            h.tvBadge.setBackground(bg);
 
             if (!TextUtils.isEmpty(item.lyDo)) {
-                holder.tvLyDoMatHang.setVisibility(View.VISIBLE);
-                holder.tvLyDoMatHang.setText("Lý do: " + item.lyDo);
+                h.tvLyDo.setVisibility(View.VISIBLE);
+                h.tvLyDo.setText("Lý do: " + item.lyDo);
             } else {
-                holder.tvLyDoMatHang.setVisibility(View.GONE);
+                h.tvLyDo.setVisibility(View.GONE);
             }
 
-            taiAnhCache(item.imageUrl, holder.imgAnhMatHang, imageCache, imageExecutor);
+            taiAnhVaoView(h.imgAnh, item.imageUrl);
 
-            holder.btnChiTietMH.setOnClickListener(v -> listener.onXemChiTiet(item));
-            holder.btnDuyetMH.setEnabled(actionEnabled);
-            holder.btnTuChoiHoacCamMH.setEnabled(actionEnabled);
+            h.btnChiTiet.setEnabled(enabled);
+            h.btnDuyet.setEnabled(enabled);
+            h.btnTuChoi.setEnabled(enabled);
 
-            if ("pending".equals(item.trangThai)) {
-                holder.btnDuyetMH.setVisibility(View.VISIBLE);
-                holder.btnDuyetMH.setText("Duyệt");
-                holder.btnTuChoiHoacCamMH.setVisibility(View.VISIBLE);
-                holder.btnTuChoiHoacCamMH.setText("Từ chối");
-                holder.btnDuyetMH.setOnClickListener(v -> listener.onDuyet(item));
-                holder.btnTuChoiHoacCamMH.setOnClickListener(v -> listener.onTuChoi(item));
-            } else {
-                holder.btnDuyetMH.setVisibility(View.GONE);
-                holder.btnTuChoiHoacCamMH.setVisibility(View.VISIBLE);
-                holder.btnTuChoiHoacCamMH.setText("locked".equals(item.trangThai) ? "Mở bán" : "Ngừng bán");
-                holder.btnTuChoiHoacCamMH.setOnClickListener(v -> listener.onDoiTrangThaiBan(item));
-            }
+            h.btnChiTiet.setOnClickListener(v -> listener.onXemChiTiet(item));
+            boolean isPending = "pending".equals(item.trangThai);
+            h.btnDuyet.setVisibility(isPending ? View.VISIBLE : View.GONE);
+            h.btnTuChoi.setVisibility(isPending ? View.VISIBLE : View.GONE);
+            h.btnDuyet.setOnClickListener(v -> listener.onDuyet(item));
+            h.btnTuChoi.setOnClickListener(v -> listener.onTuChoi(item));
         }
 
         @Override
         public int getItemCount() {
-            return danhSach.size();
+            return list.size();
         }
 
-        static class MatHangViewHolder extends RecyclerView.ViewHolder {
-            ImageView imgAnhMatHang;
-            TextView tvTieuDeMatHang, tvBadgeTrangThaiMH, tvGiaVaTonKho, tvGianHangChuSap, tvMoTaMatHang, tvLyDoMatHang;
-            Button btnChiTietMH, btnDuyetMH, btnTuChoiHoacCamMH;
+        static class VH extends RecyclerView.ViewHolder {
+            ImageView imgAnh;
+            TextView tvTieuDe, tvBadge, tvGiaVaTonKho, tvGianHangChuSap, tvMoTa, tvLyDo;
+            Button btnChiTiet, btnDuyet, btnTuChoi;
 
-            MatHangViewHolder(@NonNull View itemView) {
+            VH(@NonNull View itemView) {
                 super(itemView);
-                imgAnhMatHang = itemView.findViewById(R.id.imgAnhMatHang);
-                tvTieuDeMatHang = itemView.findViewById(R.id.tvTieuDeMatHang);
-                tvBadgeTrangThaiMH = itemView.findViewById(R.id.tvBadgeTrangThaiMH);
+                imgAnh = itemView.findViewById(R.id.imgAnhMatHang);
+                tvTieuDe = itemView.findViewById(R.id.tvTieuDeMatHang);
+                tvBadge = itemView.findViewById(R.id.tvBadgeTrangThaiMH);
                 tvGiaVaTonKho = itemView.findViewById(R.id.tvGiaVaTonKho);
                 tvGianHangChuSap = itemView.findViewById(R.id.tvGianHangChuSap);
-                tvMoTaMatHang = itemView.findViewById(R.id.tvMoTaMatHang);
-                tvLyDoMatHang = itemView.findViewById(R.id.tvLyDoMatHang);
-                btnChiTietMH = itemView.findViewById(R.id.btnChiTietMH);
-                btnDuyetMH = itemView.findViewById(R.id.btnDuyetMH);
-                btnTuChoiHoacCamMH = itemView.findViewById(R.id.btnTuChoiHoacCamMH);
+                tvMoTa = itemView.findViewById(R.id.tvMoTaMatHang);
+                tvLyDo = itemView.findViewById(R.id.tvLyDoMatHang);
+                btnChiTiet = itemView.findViewById(R.id.btnChiTietMH);
+                btnDuyet = itemView.findViewById(R.id.btnDuyetMH);
+                btnTuChoi = itemView.findViewById(R.id.btnTuChoiHoacCamMH);
             }
         }
     }

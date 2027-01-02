@@ -150,4 +150,9 @@ public interface ApiService {
             @Query("marketId") String marketId,
             @Query("timezone") String timezone
     );
+    @PATCH("stalls/{id}/reject")
+    Call<ApiModels.ItemResponse<ApiModels.Stall>> rejectStall(
+            @Path("id") String id,
+            @Body Map<String, String> body
+    );
 }
