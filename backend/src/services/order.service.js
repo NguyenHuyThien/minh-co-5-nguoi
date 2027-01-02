@@ -4,6 +4,7 @@
 const crypto = require('node:crypto');
 const authRepository = require('../repositories/auth.repository');
 const orderRepository = require('../repositories/order.repository');
+const stallRepository = require('../repositories/stall.repository');
 const shopperRepository = require('../repositories/shopper.repository');
 const notificationRepository = require('../repositories/notification.repository');
 const { USER_ROLES } = require('../constants/roles');
@@ -215,6 +216,37 @@ function sumNonCancelledRefundCents(refunds = []) {
     }
   }
   return total;
+}
+
+// Hoàn tồn kho đúng một lần cho một dòng chi tiết đơn hàng dựa trên stock_deducted, stock_restored_at và stock_movements
+async function restoreOrderItemStockOnce(item, movementType, reason, actorId, client) {
+  if (!item.stock_deducted || item.stock_restored_at) {
+    return false;
+  }
+
+  const inserted = await orderRepository.recordRestoreMovementOnce(
+    {
+      orderId: item.order_id,
+      orderItemId: item.id,
+      productId: item.product_id,
+      quantity: item.quantity,
+      movementType,
+      reason,
+      performedBy: actorId,
+    },
+    client
+  );
+  if (!inserted) {
+    return false;
+  }
+
+  const marked = await orderRepository.markOrderItemRestored(item.id, item.quantity, client);
+  if (!marked) {
+    return false;
+  }
+
+  await orderRepository.restockProduct(item.product_id, item.quantity, client);
+  return true;
 }
 
 // Kiểm tra lỗi có phải vi phạm ràng buộc duy nhất uq_orders_payment_reference hay không
@@ -952,8 +984,13 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
       throw createError('Shopper must be assigned before shopping', 409, 'SHOPPER_REQUIRED');
     }
 
-    // Không cho tiếp tục đi chợ/giao hàng khi hết món hợp lệ hoặc còn món active thuộc sạp khóa chưa được BQL rà soát
-    if (targetStatus === 'shopping' || targetStatus === 'delivering') {
+    // Không cho shopper hay admin tiếp tục đi chợ/giao hàng/đã giao khi hết món hợp lệ
+    // hoặc còn bất kỳ dòng active nào thuộc sạp đang khóa (kể cả khi truyền clearManualReview)
+    if (
+      targetStatus === 'shopping' ||
+      targetStatus === 'delivering' ||
+      targetStatus === 'delivered'
+    ) {
       const activeCount = await orderRepository.countActiveItemsInOrder(orderId, client);
       if (activeCount <= 0) {
         throw createError(
@@ -962,15 +999,13 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
           'NO_DELIVERABLE_ITEMS'
         );
       }
-      if (!adminResolvedManualReview) {
-        const lockedActiveItems = await orderRepository.findLockedActiveItemsInOrder(orderId, client);
-        if (lockedActiveItems.length > 0) {
-          throw createError(
-            'Order still contains active items from a locked stall',
-            409,
-            'STALL_LOCKED_ITEM_IN_ORDER'
-          );
-        }
+      const lockedActiveItems = await orderRepository.findLockedActiveItemsInOrder(orderId, client);
+      if (lockedActiveItems.length > 0) {
+        throw createError(
+          'Order still contains active items from a locked stall',
+          409,
+          'STALL_LOCKED_ITEM_IN_ORDER'
+        );
       }
     }
 
@@ -1526,6 +1561,233 @@ async function completeOrderRefund(adminId, orderId, refundId, payload = {}) {
   return { order: detail, refund: completedRefund };
 }
 
+// Admin loại riêng một dòng sản phẩm thuộc sạp bị khóa khỏi đơn hỗn hợp đang shopping hoặc delivering
+async function removeLockedOrderItem(adminId, orderId, itemId, payload = {}) {
+  await requireActiveAdmin(adminId);
+
+  const reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+  if (!reason) {
+    throw createError('reason is required', 400, 'VALIDATION_ERROR');
+  }
+
+  let removedItem = null;
+  let stockRestored = false;
+  let createdRefund = null;
+  let manualReviewCleared = false;
+
+  await orderRepository.withTransaction(async (client) => {
+    // 1. Khóa dòng đơn hàng và kiểm tra chỉ xử lý đơn shopping hoặc delivering
+    const order = await orderRepository.findOrderForUpdate(orderId, client);
+    if (!order) {
+      throw createError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (!MANUAL_REVIEW_ORDER_STATUSES.includes(order.status)) {
+      throw createError(
+        'Locked-item removal is only allowed for shopping or delivering orders',
+        409,
+        'INVALID_ORDER_STATUS'
+      );
+    }
+
+    // 2. Khóa toàn bộ dòng order_items của đơn theo thứ tự nhất quán và xác minh dòng thuộc đơn
+    const orderItems = await stallRepository.lockOrderItemsByOrderIds([order.id], client);
+    const targetItem = orderItems.find((item) => item.id === itemId);
+    if (!targetItem) {
+      throw createError('Order item not found in this order', 404, 'ORDER_ITEM_NOT_FOUND');
+    }
+
+    if (targetItem.item_status === 'removed_stall_locked' || targetItem.item_status !== 'active') {
+      throw createError('Order item has already been removed', 409, 'ORDER_ITEM_ALREADY_REMOVED');
+    }
+
+    // 3. Kiểm tra sạp của dòng sản phẩm hiện phải đang ở trạng thái locked (không khóa ngược tránh deadlock với lockStall)
+    const stall = await stallRepository.findById(targetItem.stall_id, client);
+    if (!stall) {
+      throw createError('Stall not found', 404, 'STALL_NOT_FOUND');
+    }
+    if (stall.status !== 'locked') {
+      throw createError(
+        'Cannot remove an item belonging to a stall that is not locked',
+        409,
+        'STALL_NOT_LOCKED'
+      );
+    }
+
+    // 4. Không cho loại dòng active cuối cùng để tiếp tục giao (phải hủy toàn bộ đơn)
+    const otherActiveItems = orderItems.filter(
+      (item) => item.id !== targetItem.id && item.item_status === 'active'
+    );
+    if (otherActiveItems.length === 0) {
+      throw createError(
+        'Cannot remove the last remaining active item. Use PATCH /api/orders/:id/cancel to cancel the entire order.',
+        409,
+        'LAST_ACTIVE_ITEM_USE_CANCEL'
+      );
+    }
+
+    // 5. Đánh dấu riêng dòng sản phẩm thành removed_stall_locked (giữ nguyên snapshot lịch sử)
+    removedItem = await stallRepository.markOrderItemRemovedStallLocked(
+      targetItem.id,
+      reason,
+      adminId,
+      client
+    );
+    if (!removedItem) {
+      throw createError('Order item has already been removed', 409, 'ORDER_ITEM_ALREADY_REMOVED');
+    }
+
+    // 6. Backend tự quyết định hoàn tồn kho dựa trên stock_deducted, stock_restored_at và stock_movements (chống hoàn trùng)
+    if (targetItem.stock_deducted && !targetItem.stock_restored_at) {
+      await orderRepository.lockProductsForUpdate([targetItem.product_id], client);
+      stockRestored = await restoreOrderItemStockOnce(
+        targetItem,
+        'restore_item_removed_stall_locked',
+        reason,
+        adminId,
+        client
+      );
+    }
+
+    // 7. Đóng băng tổng gốc và tính lại subtotal/total_amount từ các dòng còn active (giữ nguyên delivery_fee)
+    const updatedTotals = await stallRepository.recalculateOrderTotalsFromActiveItems(order.id, client);
+    const stallLabel = stall.stall_code ? `${stall.name} (${stall.stall_code})` : stall.name || stall.id;
+
+    // 8. Nếu đơn QR đã thanh toán -> tạo refund phần sản phẩm bị loại bằng idempotency key cố định
+    const isPaidQr =
+      (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+      order.payment_status === 'paid';
+    if (isPaidQr) {
+      const existingRefunds = await safeFindOrderRefunds(order.id, client);
+      const paidAmountCents = resolvePaidAmountCents(order);
+      const existingRefundCents = sumNonCancelledRefundCents(existingRefunds);
+      const maxAllowedCents = paidAmountCents - existingRefundCents;
+      const itemSubtotalCents = parseMoneyToCents(targetItem.line_total);
+      const partialRefundCents =
+        itemSubtotalCents <= maxAllowedCents ? itemSubtotalCents : maxAllowedCents;
+
+      if (partialRefundCents > 0n) {
+        const refundAmount = formatCentsToDecimal(partialRefundCents);
+        const idempotencyKey = `admin_remove_locked:${order.id}:${targetItem.id}`;
+        createdRefund = await orderRepository.createOrderRefund(
+          {
+            orderId: order.id,
+            marketId: order.market_id,
+            refundType: 'partial',
+            triggerSource: 'stall_locked_partial',
+            triggerStallId: targetItem.stall_id,
+            amount: refundAmount,
+            idempotencyKey,
+            reason: `Hoàn tiền món "${targetItem.product_name}" bị loại do sạp ${stallLabel} bị khóa: ${reason}`,
+            createdBy: adminId,
+          },
+          client
+        );
+      }
+    }
+
+    // 9. Chỉ gỡ cờ manual_review_required khi không còn dòng active nào thuộc sạp đang khóa
+    const remainingLockedActiveItems = await orderRepository.findLockedActiveItemsInOrder(
+      order.id,
+      client
+    );
+    if (remainingLockedActiveItems.length === 0 && Boolean(order.manual_review_required)) {
+      await orderRepository.clearOrderManualReviewRequired(order.id, client);
+      manualReviewCleared = true;
+    }
+
+    // 10. Ghi lịch sử xử lý và gửi thông báo nội bộ cho khách hàng, shopper và Admin khác
+    const restockText = stockRestored ? 'đã hoàn tồn kho' : 'không hoàn tồn kho (đã hoàn hoặc chưa trừ tồn)';
+    const refundText = createdRefund ? ` · tạo chờ hoàn ${createdRefund.amount} VND` : '';
+    const clearText = manualReviewCleared ? ' · đã tự gỡ cờ rà soát thủ công' : ' · vẫn còn món sạp khóa nên giữ cờ rà soát';
+    const newTotalText = updatedTotals ? updatedTotals.total_amount : order.total_amount;
+    const historyNote = `BQL loại món "${targetItem.product_name}" thuộc sạp bị khóa ${stallLabel}: ${reason} (${restockText}; tổng mới ${newTotalText} VND${refundText}${clearText}).`;
+
+    await orderRepository.createOrderStatusHistory(
+      {
+        orderId: order.id,
+        oldStatus: order.status,
+        newStatus: order.status,
+        changedBy: adminId,
+        note: historyNote,
+      },
+      client
+    );
+
+    const notifications = [
+      {
+        userId: order.customer_id,
+        type: 'order_item_removed_stall_locked',
+        title: 'Một phần sản phẩm trong đơn đã được loại bỏ',
+        message: historyNote,
+        entityType: 'order',
+        entityId: order.id,
+        metadata: {
+          order_item_id: targetItem.id,
+          stall_id: targetItem.stall_id,
+          stall_code: stall.stall_code || null,
+          stock_restored: stockRestored,
+          refund_id: createdRefund ? createdRefund.id : null,
+          refund_amount: createdRefund ? createdRefund.amount : null,
+        },
+      },
+    ];
+
+    if (order.shopper_id) {
+      notifications.push({
+        userId: order.shopper_id,
+        type: 'order_item_removed_stall_locked',
+        title: 'Cập nhật danh sách hàng cần giao',
+        message: manualReviewCleared
+          ? `Không lấy/giao "${targetItem.product_name}" (sạp ${stallLabel}). Các món còn lại có thể tiếp tục giao.`
+          : `Không lấy/giao "${targetItem.product_name}" (sạp ${stallLabel}). Đơn vẫn còn món thuộc sạp khóa cần BQL xử lý thêm.`,
+        entityType: 'order',
+        entityId: order.id,
+        metadata: {
+          order_item_id: targetItem.id,
+          stall_id: targetItem.stall_id,
+          stall_code: stall.stall_code || null,
+          manual_review_cleared: manualReviewCleared,
+        },
+      });
+    }
+
+    const activeAdminIds = await safeFindActiveAdminIds(client);
+    for (const targetAdminId of activeAdminIds) {
+      if (targetAdminId !== adminId) {
+        notifications.push({
+          userId: targetAdminId,
+          type: createdRefund ? 'order_refund_created' : 'order_item_removed_stall_locked',
+          title: createdRefund
+            ? 'Cần hoàn tiền một phần đơn QR sau rà soát'
+            : 'Admin đã loại món sạp khóa khỏi đơn đang xử lý',
+          message: historyNote,
+          entityType: 'order',
+          entityId: order.id,
+          metadata: {
+            order_item_id: targetItem.id,
+            stall_id: targetItem.stall_id,
+            removed_by: adminId,
+            refund_id: createdRefund ? createdRefund.id : null,
+            manual_review_cleared: manualReviewCleared,
+          },
+        });
+      }
+    }
+
+    await safeCreateNotifications(notifications, client);
+  });
+
+  const detail = await getOrderDetailById(orderId);
+  return {
+    order: detail,
+    removed_item: removedItem,
+    stock_restored: stockRestored,
+    refund: createdRefund,
+    manual_review_cleared: manualReviewCleared,
+  };
+}
+
 module.exports = {
   FIXED_DELIVERY_FEE_VND,
   FIXED_DELIVERY_FEE_CENTS,
@@ -1546,4 +1808,5 @@ module.exports = {
   confirmOrderPayment,
   createOrderRefund,
   completeOrderRefund,
+  removeLockedOrderItem,
 };

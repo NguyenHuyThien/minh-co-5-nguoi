@@ -927,6 +927,146 @@ describe('Tích hợp thanh toán QR VietQR, xác nhận thanh toán, hoàn ti�
     assert.equal(resolved.json.data.manual_review_required, false);
   });
 
+  it('Admin loại món sạp khóa trong đơn shopping/delivering, chỉ hoàn QR đã paid và bảo vệ quyền/trạng thái', async () => {
+    const paidRes = await placeOrder([
+      { productId: PROD_A, quantity: 1 },
+      { productId: PROD_B, quantity: 1 },
+    ]);
+    const paidOrder = paidRes.json.data;
+    state.stalls[STALL_A].status = 'locked';
+    await app.call('PATCH', `/api/orders/${paidOrder.id}/payment/confirm`, {
+      token: tokenFor('admin1'), body: {},
+    });
+    state.orders[paidOrder.id].status = 'shopping';
+    state.orders[paidOrder.id].shopper_id = users.shopper.id;
+    state.orders[paidOrder.id].manual_review_required = true;
+    const lockedPaidItem = state.orderItems.find((item) => item.order_id === paidOrder.id && item.product_id === PROD_A);
+    const stockBefore = state.products[PROD_A].stock_quantity;
+
+    const paidRemoval = await app.call('PATCH', `/api/orders/${paidOrder.id}/items/${lockedPaidItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Sạp bị khóa, không lấy được hàng' },
+    });
+    assert.equal(paidRemoval.status, 200);
+    assert.equal(paidRemoval.json.removed_item.item_status, 'removed_stall_locked');
+    assert.equal(paidRemoval.json.stock_restored, true);
+    assert.equal(paidRemoval.json.manual_review_cleared, true);
+    assert.equal(paidRemoval.json.data.subtotal, '25000.00');
+    assert.equal(paidRemoval.json.data.total_amount, '40000.00');
+    assert.equal(state.products[PROD_A].stock_quantity, stockBefore + 1);
+    assert.equal(state.orderItems.find((item) => item.id === lockedPaidItem.id).removed_by, users.admin1.id);
+    assert.equal(state.orderRefunds.filter((refund) => refund.order_id === paidOrder.id).length, 1);
+    assert.equal(state.orderRefunds.find((refund) => refund.order_id === paidOrder.id).amount, '100000.00');
+    assert.equal(state.stockMovements.filter((movement) => movement.order_item_id === lockedPaidItem.id && movement.movement_type === 'restore_item_removed_stall_locked').length, 1);
+
+    const duplicateRemoval = await app.call('PATCH', `/api/orders/${paidOrder.id}/items/${lockedPaidItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Gọi lặp' },
+    });
+    assert.equal(duplicateRemoval.status, 409);
+    assert.equal(state.products[PROD_A].stock_quantity, stockBefore + 1);
+    assert.equal(state.orderRefunds.filter((refund) => refund.order_id === paidOrder.id).length, 1);
+
+    const continueDelivery = await app.call('PATCH', `/api/orders/${paidOrder.id}/status`, {
+      token: tokenFor('shopper'), body: { status: 'delivering' },
+    });
+    assert.equal(continueDelivery.status, 200);
+    assert.equal(continueDelivery.json.data.payment_status, 'paid');
+
+    state.stalls[STALL_A].status = 'approved';
+    const cashRes = await placeOrder([
+      { productId: PROD_A, quantity: 1 },
+      { productId: PROD_B, quantity: 1 },
+    ], 'cash');
+    const cashOrder = cashRes.json.data;
+    state.stalls[STALL_A].status = 'locked';
+    state.orders[cashOrder.id].status = 'delivering';
+    state.orders[cashOrder.id].shopper_id = users.shopper.id;
+    state.orders[cashOrder.id].manual_review_required = true;
+    const lockedCashItem = state.orderItems.find((item) => item.order_id === cashOrder.id && item.product_id === PROD_A);
+    const cashRemoval = await app.call('PATCH', `/api/orders/${cashOrder.id}/items/${lockedCashItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Không thể lấy hàng' },
+    });
+    assert.equal(cashRemoval.status, 200);
+    assert.equal(cashRemoval.json.refund, null);
+    assert.equal(cashRemoval.json.manual_review_cleared, true);
+    assert.equal(state.orderRefunds.filter((refund) => refund.order_id === cashOrder.id).length, 0);
+
+    state.stalls[STALL_A].status = 'approved';
+    const unpaidQrRes = await placeOrder([
+      { productId: PROD_A, quantity: 1 },
+      { productId: PROD_B, quantity: 1 },
+    ]);
+    state.stalls[STALL_A].status = 'locked';
+    const unpaidQrOrder = unpaidQrRes.json.data;
+    state.orders[unpaidQrOrder.id].status = 'shopping';
+    state.orders[unpaidQrOrder.id].manual_review_required = true;
+    const unpaidQrItem = state.orderItems.find((item) => item.order_id === unpaidQrOrder.id && item.product_id === PROD_A);
+    const unpaidQrRemoval = await app.call('PATCH', `/api/orders/${unpaidQrOrder.id}/items/${unpaidQrItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'QR chưa thanh toán' },
+    });
+    assert.equal(unpaidQrRemoval.status, 200);
+    assert.equal(unpaidQrRemoval.json.refund, null);
+    assert.equal(state.orderRefunds.filter((refund) => refund.order_id === unpaidQrOrder.id).length, 0);
+
+    state.stalls[STALL_A].status = 'approved';
+    const stillLockedRes = await placeOrder([
+      { productId: PROD_A, quantity: 1 },
+      { productId: PROD_B, quantity: 1 },
+    ], 'cash');
+    state.stalls[STALL_A].status = 'locked';
+    state.stalls[STALL_B].status = 'locked';
+    state.orders[stillLockedRes.json.data.id].status = 'shopping';
+    state.orders[stillLockedRes.json.data.id].manual_review_required = true;
+    const stillLockedItem = state.orderItems.find((item) => item.order_id === stillLockedRes.json.data.id && item.product_id === PROD_A);
+    const oneOfTwoLocked = await app.call('PATCH', `/api/orders/${stillLockedRes.json.data.id}/items/${stillLockedItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Chỉ xử lý sạp A trước' },
+    });
+    assert.equal(oneOfTwoLocked.status, 200);
+    assert.equal(oneOfTwoLocked.json.manual_review_cleared, false);
+    assert.equal(state.orders[stillLockedRes.json.data.id].manual_review_required, true);
+    const foreignItemRemoval = await app.call('PATCH', `/api/orders/${stillLockedRes.json.data.id}/items/${lockedCashItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Dòng thuộc đơn khác' },
+    });
+    assert.equal(foreignItemRemoval.status, 404);
+    assert.equal(foreignItemRemoval.json.code, 'ORDER_ITEM_NOT_FOUND');
+    state.stalls[STALL_B].status = 'approved';
+
+    const noPermission = await app.call('PATCH', `/api/orders/${cashOrder.id}/items/${lockedCashItem.id}/remove-locked`, {
+      token: tokenFor('shopper'), body: { reason: 'Không phải admin' },
+    });
+    assert.equal(noPermission.status, 403);
+    const invalidBody = await app.call('PATCH', `/api/orders/${cashOrder.id}/items/${lockedCashItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Sai dữ liệu', restoreStock: true },
+    });
+    assert.equal(invalidBody.status, 400);
+
+    state.stalls[STALL_A].status = 'approved';
+    const lastItemRes = await placeOrder([{ productId: PROD_A, quantity: 1 }], 'cash');
+    state.stalls[STALL_A].status = 'locked';
+    state.orders[lastItemRes.json.data.id].status = 'shopping';
+    const lastItem = state.orderItems.find((item) => item.order_id === lastItemRes.json.data.id);
+    const lastRemoval = await app.call('PATCH', `/api/orders/${lastItemRes.json.data.id}/items/${lastItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Cuối cùng' },
+    });
+    assert.equal(lastRemoval.status, 409);
+    assert.equal(lastRemoval.json.code, 'LAST_ACTIVE_ITEM_USE_CANCEL');
+    assert.equal(lastItem.item_status, 'active');
+
+    state.stalls[STALL_A].status = 'approved';
+    const wrongStallRes = await placeOrder([
+      { productId: PROD_A, quantity: 1 },
+      { productId: PROD_B, quantity: 1 },
+    ], 'cash');
+    state.stalls[STALL_A].status = 'locked';
+    state.orders[wrongStallRes.json.data.id].status = 'shopping';
+    const activeStallItem = state.orderItems.find((item) => item.order_id === wrongStallRes.json.data.id && item.product_id === PROD_B);
+    const activeStallRemoval = await app.call('PATCH', `/api/orders/${wrongStallRes.json.data.id}/items/${activeStallItem.id}/remove-locked`, {
+      token: tokenFor('admin1'), body: { reason: 'Sạp đang mở' },
+    });
+    assert.equal(activeStallRemoval.status, 409);
+    assert.equal(activeStallRemoval.json.code, 'STALL_NOT_LOCKED');
+    assert.equal(activeStallItem.item_status, 'active');
+  });
+
   it('Kiểm soát manual_review_required: chặn shopper/otherShopper/admin chưa gỡ cờ chuyển trạng thái và chỉ cho Admin xử lý kèm lịch sử', async () => {
     // Tạo 2 đơn tiền mặt đang shopping và delivering rồi khóa sạp A để bật cờ manual_review_required
     const resShop = await placeOrder([{ productId: PROD_A, quantity: 1 }], 'cash');
@@ -939,6 +1079,17 @@ describe('Tích hợp thanh toán QR VietQR, xác nhận thanh toán, hoàn ti�
     state.orders[orderDelivering.id].shopper_id = users.shopper.id;
     state.orders[orderDelivering.id].status = 'delivering';
 
+    // Tạo sẵn đơn hỗn hợp QR đã paid (sạp A + sạp B) trước khi khóa sạp A
+    const mixedRes = await placeOrder(
+      [{ productId: PROD_A, quantity: 1 }, { productId: PROD_B, quantity: 1 }],
+      'bank_transfer'
+    );
+    assert.equal(mixedRes.status, 201);
+    const orderMixed = mixedRes.json.data;
+    await app.call('PATCH', `/api/orders/${orderMixed.id}/payment/confirm`, { token: tokenFor('admin1'), body: {} });
+    state.orders[orderMixed.id].shopper_id = users.shopper.id;
+    state.orders[orderMixed.id].status = 'shopping';
+
     const lockRes = await app.call('PATCH', `/api/stalls/${STALL_A}/status`, {
       token: tokenFor('admin1'),
       body: { status: 'locked', reason: 'Kiểm tra chất lượng' },
@@ -946,6 +1097,7 @@ describe('Tích hợp thanh toán QR VietQR, xác nhận thanh toán, hoàn ti�
     assert.equal(lockRes.status, 200);
     assert.equal(state.orders[orderShopping.id].manual_review_required, true);
     assert.equal(state.orders[orderDelivering.id].manual_review_required, true);
+    assert.equal(state.orders[orderMixed.id].manual_review_required, true);
 
     // 1. Đơn shopping bị đánh dấu rà soát không thể chuyển sang delivering (shopper lẫn admin chưa gỡ cờ)
     const shopToDelivByShopper = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
@@ -1010,26 +1162,158 @@ describe('Tích hợp thanh toán QR VietQR, xác nhận thanh toán, hoàn ti�
     assert.equal(adminClearNoNote.status, 400);
     assert.equal(state.orders[orderShopping.id].manual_review_required, true);
 
-    // Admin xử lý và gỡ cờ đúng quyền kèm note quyết định -> 200, ghi lịch sử và thông báo
-    const adminResolveShop = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
+    // 5. Admin gỡ cờ kèm note nhưng VẪN CÒN sản phẩm active thuộc sạp khóa -> bị chặn 409 (không tự loại/hoàn tồn/xóa cờ)
+    const stockABeforeBlocked = state.products[PROD_A].stock_quantity;
+    const movementsBeforeBlocked = state.stockMovements.length;
+    const adminClearShopStillLocked = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
       token: tokenFor('admin1'),
       body: {
         status: 'delivering',
         clearManualReview: true,
-        note: 'Shopper đã lấy hàng trước khi khóa sạp, cho phép tiếp tục giao',
+        note: 'Thử chuyển tiếp khi chưa loại món sạp khóa',
       },
     });
-    assert.equal(adminResolveShop.status, 200);
-    assert.equal(adminResolveShop.json.data.status, 'delivering');
-    assert.equal(adminResolveShop.json.data.manual_review_required, false);
-    const resolveHist = state.orderStatusHistory.filter((h) => h.order_id === orderShopping.id).at(-1);
+    assert.equal(adminClearShopStillLocked.status, 409);
+    assert.equal(state.orders[orderShopping.id].status, 'shopping');
+    assert.equal(state.orders[orderShopping.id].manual_review_required, true);
+    assert.equal(state.products[PROD_A].stock_quantity, stockABeforeBlocked);
+    assert.equal(state.stockMovements.length, movementsBeforeBlocked);
+
+    const adminClearDelivStillLocked = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
+      token: tokenFor('admin1'),
+      body: {
+        status: 'delivered',
+        clearManualReview: true,
+        note: 'Thử đánh dấu delivered khi còn món sạp khóa',
+      },
+    });
+    assert.equal(adminClearDelivStillLocked.status, 409);
+    assert.equal(state.orders[orderDelivering.id].status, 'delivering');
+    assert.equal(state.orders[orderDelivering.id].payment_status, 'pending');
+    assert.equal(state.orders[orderDelivering.id].manual_review_required, true);
+    assert.equal(state.products[PROD_A].stock_quantity, stockABeforeBlocked);
+
+    // 6. Đơn hỗn hợp QR đã paid đang shopping (sạp A khóa + sạp B còn approved):
+    //    Sau khi loại món sạp A đúng quy trình hiện có (removed_stall_locked + stock_movements + refund partial),
+    //    Admin mới được gỡ cờ và tiếp tục giao phần B; không hoàn tồn kho hai lần và không tạo refund trùng.
+    const stockABeforeRemoval = state.products[PROD_A].stock_quantity;
+    const stockBBeforeRemoval = state.products[PROD_B].stock_quantity;
+    const lockedItemA = state.orderItems.find((i) => i.order_id === orderMixed.id && i.stall_id === STALL_A);
+
+    // Admin chưa loại dòng PROD_A -> vẫn bị chặn 409
+    const mixedBlocked = await app.call('PATCH', `/api/orders/${orderMixed.id}/status`, {
+      token: tokenFor('admin1'),
+      body: { status: 'delivering', clearManualReview: true, note: 'Chưa xử lý dòng sạp A' },
+    });
+    assert.equal(mixedBlocked.status, 409);
+    assert.equal(state.orders[orderMixed.id].manual_review_required, true);
+
+    // Loại hợp lệ dòng PROD_A bằng quy trình hiện có: removed_stall_locked + stock_movements chống trùng + tính lại tổng + refund partial
+    await fakeStallRepository.markOrderItemRemovedStallLocked(
+      lockedItemA.id,
+      'Loại sau rà soát thủ công do sạp A bị khóa',
+      users.admin1.id
+    );
+    const mv1 = await fakeOrderRepository.recordRestoreMovementOnce({
+      orderId: orderMixed.id,
+      orderItemId: lockedItemA.id,
+      productId: PROD_A,
+      quantity: lockedItemA.quantity,
+      movementType: 'restore_item_removed_stall_locked',
+      reason: 'Loại món sạp A sau rà soát thủ công',
+      performedBy: users.admin1.id,
+    });
+    assert.ok(mv1);
+    const marked1 = await fakeOrderRepository.markOrderItemRestored(lockedItemA.id, lockedItemA.quantity);
+    assert.ok(marked1);
+    await fakeOrderRepository.restockProduct(PROD_A, lockedItemA.quantity);
+    await fakeStallRepository.recalculateOrderTotalsFromActiveItems(orderMixed.id);
+
+    const refundKey = `stall_lock_partial:${orderMixed.id}:${STALL_A}`;
+    const createdPartialRefund = await fakeOrderRepository.createOrderRefund({
+      orderId: orderMixed.id,
+      marketId: MARKET_1,
+      refundType: 'partial',
+      triggerSource: 'stall_locked_partial',
+      triggerStallId: STALL_A,
+      amount: '100000.00',
+      idempotencyKey: refundKey,
+      reason: 'Hoàn phần thịt sạp A sau khi rà soát thủ công',
+      createdBy: users.admin1.id,
+    });
+    assert.ok(createdPartialRefund);
+
+    // Chống hoàn tồn kho trùng & chống tạo refund trùng
+    const mvDup = await fakeOrderRepository.recordRestoreMovementOnce({
+      orderId: orderMixed.id,
+      orderItemId: lockedItemA.id,
+      productId: PROD_A,
+      quantity: lockedItemA.quantity,
+      movementType: 'restore_item_removed_stall_locked',
+      reason: 'Thử hoàn trùng',
+      performedBy: users.admin1.id,
+    });
+    assert.equal(mvDup, null);
+    assert.equal(await fakeOrderRepository.markOrderItemRestored(lockedItemA.id, lockedItemA.quantity), null);
+    assert.equal(state.products[PROD_A].stock_quantity, stockABeforeRemoval + 1);
+    assert.equal(state.products[PROD_B].stock_quantity, stockBBeforeRemoval);
+
+    const dupRefundRepo = await fakeOrderRepository.createOrderRefund({
+      orderId: orderMixed.id,
+      marketId: MARKET_1,
+      refundType: 'partial',
+      triggerSource: 'stall_locked_partial',
+      triggerStallId: STALL_A,
+      amount: '100000.00',
+      idempotencyKey: refundKey,
+      reason: 'Thử tạo refund trùng',
+      createdBy: users.admin1.id,
+    });
+    assert.equal(dupRefundRepo, null);
+    assert.equal(state.orderRefunds.filter((r) => r.order_id === orderMixed.id).length, 1);
+
+    // Thử tạo refund trùng qua API cùng idempotencyKey -> 409
+    const dupRefundApi = await app.call('POST', `/api/orders/${orderMixed.id}/refunds`, {
+      token: tokenFor('admin1'),
+      body: { amount: 10000, reason: 'Trùng key qua API', idempotencyKey: refundKey },
+    });
+    assert.equal(dupRefundApi.status, 409);
+
+    // Admin gỡ cờ sau khi đã loại xong dòng sạp A (vẫn còn dòng sạp B active) -> 200, ghi lịch sử và thông báo
+    const adminResolveMixed = await app.call('PATCH', `/api/orders/${orderMixed.id}/status`, {
+      token: tokenFor('admin1'),
+      body: {
+        status: 'delivering',
+        clearManualReview: true,
+        note: 'Đã loại món sạp A, tiếp tục giao phần rau sạp B',
+      },
+    });
+    assert.equal(adminResolveMixed.status, 200);
+    assert.equal(adminResolveMixed.json.data.status, 'delivering');
+    assert.equal(adminResolveMixed.json.data.manual_review_required, false);
+    assert.equal(adminResolveMixed.json.data.total_amount, '40000.00');
+    const resolveHist = state.orderStatusHistory.filter((h) => h.order_id === orderMixed.id).at(-1);
     assert.equal(resolveHist.changed_by, users.admin1.id);
     assert.equal(resolveHist.new_status, 'delivering');
     assert.match(resolveHist.note, /gỡ cờ rà soát/);
     assert.ok(state.notifications.some((n) => n.user_id === users.customer.id && n.type === 'order_manual_review_resolved'));
     assert.ok(state.notifications.some((n) => n.user_id === users.shopper.id && n.type === 'order_manual_review_resolved'));
 
-    // Admin hủy đơn đang rà soát KHÔNG kèm clearManualReview -> không tự xóa cờ
+    // Shopper hoàn tất giao phần sạp B còn lại -> 200, payment_status vẫn là paid (có 1 refund partial)
+    const deliveredMixed = await app.call('PATCH', `/api/orders/${orderMixed.id}/status`, {
+      token: tokenFor('shopper'),
+      body: { status: 'delivered' },
+    });
+    assert.equal(deliveredMixed.status, 200);
+    assert.equal(deliveredMixed.json.data.status, 'delivered');
+    assert.equal(deliveredMixed.json.data.payment_status, 'paid');
+    assert.equal(state.products[PROD_A].stock_quantity, stockABeforeRemoval + 1);
+    assert.equal(
+      state.stockMovements.filter((m) => m.order_item_id === lockedItemA.id && m.movement_type === 'restore_item_removed_stall_locked').length,
+      1
+    );
+
+    // 7. Admin hủy đơn đang rà soát KHÔNG kèm clearManualReview -> không tự xóa cờ
     const adminCancelKeepFlag = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
       token: tokenFor('admin1'),
       body: { status: 'cancelled', reason: 'Hàng không còn giao được' },

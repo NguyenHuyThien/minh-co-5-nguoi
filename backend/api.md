@@ -1056,6 +1056,18 @@ Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm **đúng một lần
 - **Response (200):** `{ "data": { "id": "uuid", "status": "cancelled", "cancellation_reason": "Đổi lịch nhận hàng", "items": [...], "status_history": [...], "refunds": [...], "refund_summary": {...} } }`
 - **Mã lỗi HTTP:** `400` (thiếu/sai lý do, trường lạ, xung đột alias), `401`, `403` (không có quyền hủy đơn), `404` (không tìm thấy đơn), `409` (đơn đã `delivered`, `completed`, `cancelled`, hoặc khách tự hủy đơn QR đã `paid`), `500`.
 
+### PATCH /api/orders/:id/items/:itemId/remove-locked
+Admin loại riêng một dòng sản phẩm thuộc sạp đang `locked` khỏi đơn hỗn hợp ở trạng thái `shopping` hoặc `delivering`, để các dòng active thuộc sạp khác tiếp tục được giao. Endpoint chạy trong transaction, khóa đơn rồi các dòng `order_items`; không cho loại dòng cuối cùng (dùng API hủy đơn hiện có trong trường hợp đó).
+- **Quyền:** `admin` (`active`).
+- **Path parameters:** `id` (UUID đơn hàng), `itemId` (UUID dòng `order_items`).
+- **Request body:** `{ "reason": "Sạp bị khóa, không thể lấy hàng" }` (`reason` bắt buộc, không rỗng, tối đa 1000 ký tự; trường khác bị từ chối).
+- **Xử lý tồn kho:** Backend tự kiểm tra `stock_deducted`, `stock_restored_at` và lịch sử `stock_movements`; chỉ hoàn đúng một lần qua cơ chế repository hiện có. Client không thể bật/tắt hoàn tồn kho.
+- **Xử lý tổng tiền và QR:** Tính lại `subtotal`/`total_amount` từ các dòng còn active, giữ nguyên `delivery_fee`. Với đơn `bank_transfer` đã `paid`, tạo refund chờ xử lý cho giá trị dòng bị loại (không vượt tổng tiền đã nhận còn có thể hoàn), dùng idempotency key cố định theo đơn và dòng hàng. Đơn chưa thanh toán hoặc tiền mặt không tạo refund.
+- **Cờ rà soát:** Chỉ tự gỡ `manual_review_required` khi không còn dòng active nào thuộc sạp locked; nếu còn dòng khác cần xử lý thì giữ cờ.
+- **Response (200):** `{ "data": { ...orderDetail }, "removed_item": { "id": "uuid", "item_status": "removed_stall_locked", "removal_reason": "...", "removed_by": "uuid", "removed_at": "..." }, "stock_restored": true, "refund": null, "manual_review_cleared": true }`. `refund` là object `order_refunds` khi tạo refund; `stock_restored` và `manual_review_cleared` là boolean.
+- **Mã lỗi HTTP:** `400` (`VALIDATION_ERROR`), `401`, `403` (không phải Admin hoạt động), `404` (`ORDER_NOT_FOUND`, `ORDER_ITEM_NOT_FOUND`), `409` (`INVALID_ORDER_STATUS`, `ORDER_ITEM_ALREADY_REMOVED`, `STALL_NOT_LOCKED`, `LAST_ACTIVE_ITEM_USE_CANCEL`), `500`.
+- **Lưu ý:** Gọi lại sau khi dòng đã loại trả `409 ORDER_ITEM_ALREADY_REMOVED`; không phát sinh thêm movement hoặc refund. Sau khi xử lý hết các dòng sạp locked, Admin có thể cho đơn tiếp tục bằng `PATCH /api/orders/:id/status`.
+
 ### PATCH /api/orders/:id/payment/confirm
 1. **Tên chức năng:** BQL đối soát sao kê và xác nhận đã nhận tiền chuyển khoản QR (`bank_transfer`) thủ công.
 2. **HTTP method & endpoint:** `PATCH /api/orders/:id/payment/confirm`

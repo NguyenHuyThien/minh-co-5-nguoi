@@ -735,6 +735,47 @@ function validateCompleteOrderRefund(req, res, next) {
   return next();
 }
 
+// Kiểm tra định dạng UUID của tham số đường dẫn :itemId
+function validateItemIdParam(req, res, next) {
+  const raw = req.params && req.params.itemId;
+  if (typeof raw !== 'string' || !UUID_REGEX.test(raw.trim())) {
+    return next(createValidationError(['Invalid itemId UUID format']));
+  }
+  return next();
+}
+
+// Kiểm tra dữ liệu đầu vào khi Admin loại dòng sản phẩm thuộc sạp bị khóa khỏi đơn shopping/delivering
+function validateRemoveLockedOrderItem(req, res, next) {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['reason']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+
+  let reason = null;
+  if (typeof body.reason !== 'string' || body.reason.trim() === '') {
+    errors.push('reason is required and must be a non-empty string');
+  } else if (body.reason.trim().length > 1000) {
+    errors.push('reason must be at most 1000 characters');
+  } else {
+    reason = body.reason.trim();
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedRemoveLockedItemPayload = { reason };
+  return next();
+}
+
 module.exports = {
   validateAssignShopper,
   validateAssignedOrdersQuery,
@@ -742,8 +783,10 @@ module.exports = {
   validateCancelOrder,
   validateConfirmOrderPayment,
   validateRefundIdParam,
+  validateItemIdParam,
   validateCreateOrderRefund,
   validateCompleteOrderRefund,
+  validateRemoveLockedOrderItem,
   ALLOWED_ORDER_STATUSES,
   ALLOWED_PAYMENT_METHODS,
   ALLOWED_PAYMENT_STATUSES,

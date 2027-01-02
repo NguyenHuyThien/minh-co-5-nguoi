@@ -151,6 +151,28 @@ async function completeOrderRefund(req, res, next) {
   }
 }
 
+// Xử lý request Admin loại riêng một dòng sản phẩm thuộc sạp bị khóa khỏi đơn shopping/delivering
+async function removeLockedOrderItem(req, res, next) {
+  try {
+    const payload = req.validatedRemoveLockedItemPayload || req.body || {};
+    const result = await orderService.removeLockedOrderItem(
+      req.user.id,
+      req.params.id,
+      req.params.itemId,
+      payload
+    );
+    res.json({
+      data: result.order,
+      removed_item: result.removed_item,
+      stock_restored: result.stock_restored,
+      refund: result.refund,
+      manual_review_cleared: result.manual_review_cleared,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   createOrder,
   getMyOrders,
@@ -163,4 +185,5 @@ module.exports = {
   confirmOrderPayment,
   createOrderRefund,
   completeOrderRefund,
+  removeLockedOrderItem,
 };

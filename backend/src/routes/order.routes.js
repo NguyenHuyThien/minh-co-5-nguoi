@@ -20,8 +20,10 @@ const {
   validateCancelOrder,
   validateConfirmOrderPayment,
   validateRefundIdParam,
+  validateItemIdParam,
   validateCreateOrderRefund,
   validateCompleteOrderRefund,
+  validateRemoveLockedOrderItem,
 } = require('../validators/order.validator');
 
 const router = express.Router();
@@ -133,6 +135,17 @@ router.patch(
   validateRefundIdParam,
   validateCompleteOrderRefund,
   orderController.completeOrderRefund
+);
+
+// PATCH /api/orders/:id/items/:itemId/remove-locked - Admin loại riêng dòng sản phẩm thuộc sạp bị khóa trong đơn shopping/delivering
+router.patch(
+  '/:id/items/:itemId/remove-locked',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateItemIdParam,
+  validateRemoveLockedOrderItem,
+  orderController.removeLockedOrderItem
 );
 
 module.exports = router;
