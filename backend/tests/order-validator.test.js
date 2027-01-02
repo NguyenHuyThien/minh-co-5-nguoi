@@ -160,8 +160,13 @@ describe('Order validator & tính toán tiền tệ (không cần DB)', () => {
     });
     assert.equal(badStatus.status, 400);
 
-    const badPayment = await runMiddleware(validateMyOrdersQuery, {
+    const unpaidPayment = await runMiddleware(validateMyOrdersQuery, {
       query: { paymentStatus: 'unpaid' },
+    });
+    assert.equal(unpaidPayment, null);
+
+    const badPayment = await runMiddleware(validateMyOrdersQuery, {
+      query: { paymentStatus: 'unknown_payment' },
     });
     assert.equal(badPayment.status, 400);
   });

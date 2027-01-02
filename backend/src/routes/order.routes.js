@@ -18,6 +18,12 @@ const {
   validateAssignShopper,
   validateUpdateOrderStatus,
   validateCancelOrder,
+  validateConfirmOrderPayment,
+  validateRefundIdParam,
+  validateItemIdParam,
+  validateCreateOrderRefund,
+  validateCompleteOrderRefund,
+  validateRemoveLockedOrderItem,
 } = require('../validators/order.validator');
 
 const router = express.Router();
@@ -98,6 +104,48 @@ router.patch(
   validateIdParam,
   validateCancelOrder,
   orderController.cancelOrder
+);
+
+// PATCH /api/orders/:id/payment/confirm - BQL đối soát và xác nhận đã nhận tiền chuyển khoản QR thủ công
+router.patch(
+  '/:id/payment/confirm',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateConfirmOrderPayment,
+  orderController.confirmOrderPayment
+);
+
+// POST /api/orders/:id/refunds - BQL ghi nhận khoản chờ hoàn tiền thủ công cho đơn QR
+router.post(
+  '/:id/refunds',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateCreateOrderRefund,
+  orderController.createOrderRefund
+);
+
+// PATCH /api/orders/:id/refunds/:refundId/complete - BQL xác nhận đã hoàn tiền thủ công bên ngoài hệ thống
+router.patch(
+  '/:id/refunds/:refundId/complete',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateRefundIdParam,
+  validateCompleteOrderRefund,
+  orderController.completeOrderRefund
+);
+
+// PATCH /api/orders/:id/items/:itemId/remove-locked - Admin loại riêng dòng sản phẩm thuộc sạp bị khóa trong đơn shopping/delivering
+router.patch(
+  '/:id/items/:itemId/remove-locked',
+  authMiddleware,
+  roleMiddleware([USER_ROLES.ADMIN]),
+  validateIdParam,
+  validateItemIdParam,
+  validateRemoveLockedOrderItem,
+  orderController.removeLockedOrderItem
 );
 
 module.exports = router;

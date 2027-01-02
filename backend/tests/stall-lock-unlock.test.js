@@ -823,32 +823,38 @@ describe('Nghiệp vụ khóa/mở khóa sạp, yêu cầu mở khóa, giỏ hà
     assert.equal(state.orders[ORDER_UNDEDUCTED].status, 'cancelled');
     assert.ok(state.orders[ORDER_ONLY_C03_PENDING].cancellation_reason.includes('C03'));
 
-    // 2. Đơn hỗn hợp C03+B02 (pending & shopping): KHÔNG hủy, chỉ loại C03, giữ B02 & giữ delivery_fee
+    // 2. Đơn hỗn hợp C03+B02 (pending): KHÔNG hủy, chỉ loại C03, giữ B02 & giữ delivery_fee
     assert.equal(state.orders[ORDER_MIXED_PENDING].status, 'pending');
     assert.equal(state.orders[ORDER_MIXED_PENDING].delivery_fee, '15000.00');
     assert.equal(state.orders[ORDER_MIXED_PENDING].subtotal, '40000.00');
     assert.equal(state.orders[ORDER_MIXED_PENDING].total_amount, '55000.00');
-    assert.equal(state.orders[ORDER_MIXED_SHOPPING].status, 'shopping');
-    assert.equal(state.orders[ORDER_MIXED_SHOPPING].subtotal, '20000.00');
-    assert.equal(state.orders[ORDER_MIXED_SHOPPING].total_amount, '35000.00');
 
     // Bản ghi order_items C03 vẫn tồn tại (không xóa), đánh dấu removed_stall_locked
     const mixedC03Row = state.orderItems.find((i) => i.id === '50000000-0000-4000-8000-000000000003');
     assert.equal(mixedC03Row.item_status, 'removed_stall_locked');
     assert.ok(mixedC03Row.removal_reason.includes('Vi phạm ATVSTP'));
 
-    // 3. Đơn đang delivering không tự hủy mà vào requires_manual_review
+    // 3. Đơn đang shopping và delivering không tự hủy/loại/hoàn tồn mà vào requires_manual_review
+    assert.equal(state.orders[ORDER_MIXED_SHOPPING].status, 'shopping');
+    assert.equal(state.orders[ORDER_MIXED_SHOPPING].subtotal, '220000.00');
+    assert.equal(state.orders[ORDER_MIXED_SHOPPING].total_amount, '235000.00');
+    const shoppingC03Row = state.orderItems.find((i) => i.id === '50000000-0000-4000-8000-000000000005');
+    assert.equal(shoppingC03Row.item_status, 'active');
+
     assert.equal(state.orders[ORDER_MIXED_DELIVERING].status, 'delivering');
-    assert.equal(impact.requires_manual_review.length, 1);
-    assert.equal(impact.requires_manual_review[0].order_id, ORDER_MIXED_DELIVERING);
+    assert.equal(impact.requires_manual_review.length, 2);
+    assert.deepEqual(
+      impact.requires_manual_review.map((r) => r.order_id).sort(),
+      [ORDER_MIXED_SHOPPING, ORDER_MIXED_DELIVERING].sort()
+    );
 
     // 4. Đơn đã completed không bị động chạm
     assert.equal(state.orders[ORDER_COMPLETED].status, 'completed');
 
     // 5. Tồn kho C03 được hoàn CHÍNH XÁC:
-    // ONLY_C03_PENDING (+2) + ONLY_C03_ASSIGNED (+1) + MIXED_PENDING (+1) + MIXED_SHOPPING (+1) = +5
-    // ORDER_UNDEDUCTED (stock_deducted=false -> KHÔNG cộng!), DELIVERING (KHÔNG cộng!), COMPLETED (KHÔNG cộng!)
-    assert.equal(state.products[PROD_C03].stock_quantity, initialC03Stock + 5);
+    // ONLY_C03_PENDING (+2) + ONLY_C03_ASSIGNED (+1) + MIXED_PENDING (+1) = +4
+    // ORDER_UNDEDUCTED (stock_deducted=false), SHOPPING, DELIVERING, COMPLETED -> KHÔNG cộng!
+    assert.equal(state.products[PROD_C03].stock_quantity, initialC03Stock + 4);
     // Tồn kho B02 không đổi!
     assert.equal(state.products[PROD_B02].stock_quantity, initialB02Stock);
 
@@ -858,7 +864,7 @@ describe('Nghiệp vụ khóa/mở khóa sạp, yêu cầu mở khóa, giỏ hà
       body: { reason: 'Khách không muốn mua phần còn lại' },
     });
     assert.equal(cancelMixed.status, 200);
-    assert.equal(state.products[PROD_C03].stock_quantity, initialC03Stock + 5);
+    assert.equal(state.products[PROD_C03].stock_quantity, initialC03Stock + 4);
     assert.equal(state.products[PROD_B02].stock_quantity, initialB02Stock + 2);
 
     // 7. Thông báo nội bộ được tạo cho khách hàng, shopper và merchant
@@ -867,7 +873,7 @@ describe('Nghiệp vụ khóa/mở khóa sạp, yêu cầu mở khóa, giỏ hà
     assert.ok(custNotifs.json.unread_count >= 4);
     assert.equal(custNotifs.json.push_notification_enabled, false);
     const shopperNotifs = await app.call('GET', '/api/notifications', { token: tokenFor('shopper') });
-    assert.ok(shopperNotifs.json.unread_count >= 2);
+    assert.ok(shopperNotifs.json.unread_count >= 3);
     const firstNotifId = custNotifs.json.data[0].id;
     assert.equal((await app.call('PATCH', `/api/notifications/${firstNotifId}/read`, { token: tokenFor('merchantB02') })).status, 403);
     assert.equal((await app.call('PATCH', `/api/notifications/${firstNotifId}/read`, { token: tokenFor('customer') })).status, 200);

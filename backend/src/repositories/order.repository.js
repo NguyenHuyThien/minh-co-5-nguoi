@@ -111,10 +111,12 @@ async function createOrder(orderData, db) {
       subtotal,
       delivery_fee,
       total_amount,
+      payment_method,
+      payment_reference,
       payment_status,
       status
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     RETURNING *
   `;
   const values = [
@@ -126,6 +128,8 @@ async function createOrder(orderData, db) {
     orderData.subtotal,
     orderData.deliveryFee,
     orderData.totalAmount,
+    orderData.paymentMethod || 'cash',
+    orderData.paymentReference || null,
     orderData.paymentStatus,
     orderData.status,
   ];
@@ -318,7 +322,7 @@ async function findAssignedToShopper(
   return { rows, total };
 }
 
-// Lấy thông tin tổng quan một đơn hàng kèm thông tin chợ, khách hàng, shopper và số khiếu nại theo ID
+// Lấy thông tin tổng quan một đơn hàng kèm thông tin chợ, khách hàng, shopper, người xác nhận thanh toán và số khiếu nại theo ID
 async function findOrderHeaderById(orderId, db = pool) {
   const query = `
     SELECT o.*,
@@ -328,14 +332,16 @@ async function findOrderHeaderById(orderId, db = pool) {
            c.phone AS customer_phone,
            s.full_name AS shopper_name,
            s.phone AS shopper_phone,
+           pc.full_name AS payment_confirmed_by_name,
            (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id AND oi.item_status = 'active') AS active_item_count,
            (SELECT COUNT(*)::int FROM order_items oi WHERE oi.order_id = o.id AND oi.item_status = 'removed_stall_locked') AS removed_item_count,
-           COALESCE((SELECT SUM(oi.line_total) FROM order_items oi WHERE oi.order_id = o.id), 0)::numeric(12,2) AS original_subtotal,
+           COALESCE(o.original_subtotal, (SELECT SUM(oi.line_total) FROM order_items oi WHERE oi.order_id = o.id), 0)::numeric(12,2) AS original_subtotal,
            (SELECT COUNT(*)::int FROM complaints cp WHERE cp.order_id = o.id) AS complaint_count
     FROM orders o
     JOIN markets m ON m.id = o.market_id
     JOIN users c ON c.id = o.customer_id
     LEFT JOIN users s ON s.id = o.shopper_id
+    LEFT JOIN users pc ON pc.id = o.payment_confirmed_by
     WHERE o.id = $1
   `;
   const { rows } = await db.query(query, [orderId]);
@@ -377,10 +383,27 @@ async function findOrderStatusHistoryByOrderId(orderId, db = pool) {
   return rows;
 }
 
-// Khóa dòng đơn hàng trong transaction để phân công shopper an toàn khi có yêu cầu đồng thời
+// Khóa dòng đơn hàng trong transaction để phân công shopper, đổi trạng thái, xác nhận thanh toán hoặc hoàn tiền an toàn
 async function findOrderForUpdate(orderId, db = pool) {
   const query = `
-    SELECT id, market_id, customer_id, shopper_id, assigned_by, status
+    SELECT id,
+           market_id,
+           customer_id,
+           shopper_id,
+           assigned_by,
+           status,
+           subtotal,
+           delivery_fee,
+           total_amount,
+           original_subtotal,
+           original_total_amount,
+           paid_amount,
+           manual_review_required,
+           manual_review_reason,
+           manual_review_at,
+           COALESCE(payment_method, 'cash') AS payment_method,
+           payment_status,
+           payment_reference
     FROM orders
     WHERE id = $1
     FOR UPDATE
@@ -389,8 +412,7 @@ async function findOrderForUpdate(orderId, db = pool) {
   return rows[0] || null;
 }
 
-// Ghi nhận shopper được phân công cho đơn hàng (chỉ dùng các cột có trong schema.sql).
-// Chỉ chuyển trạng thái pending -> preparing; đơn đã qua pending giữ nguyên status, không lùi trạng thái.
+// Ghi nhận shopper được phân công cho đơn hàng (chặn phân công đơn QR chưa paid ở tầng SQL)
 async function assignShopperToOrder(orderId, shopperId, adminId, db = pool) {
   const query = `
     UPDATE orders
@@ -400,6 +422,7 @@ async function assignShopperToOrder(orderId, shopperId, adminId, db = pool) {
         updated_at = NOW()
     WHERE id = $1
       AND status NOT IN ('completed', 'delivered', 'cancelled')
+      AND (COALESCE(payment_method, 'cash') <> 'bank_transfer' OR payment_status = 'paid')
     RETURNING *
   `;
   const { rows } = await db.query(query, [orderId, shopperId, adminId]);
@@ -479,6 +502,26 @@ async function recordRestoreMovementOnce(
   return rows[0] || null;
 }
 
+async function findRestoreMovement(orderItemId, db) {
+  const { rows } = await db.query(
+    `SELECT id FROM stock_movements
+     WHERE order_item_id = $1
+       AND movement_type IN ('restore_order_cancelled', 'restore_item_removed_stall_locked')
+     LIMIT 1`,
+    [orderItemId]
+  );
+  return rows[0] || null;
+}
+
+async function lockOrderItemForStockRestore(orderItemId, db) {
+  const { rows } = await db.query(
+    `SELECT id, order_id, product_id, quantity, stock_deducted, stock_restored_at
+     FROM order_items WHERE id = $1 FOR UPDATE`,
+    [orderItemId]
+  );
+  return rows[0] || null;
+}
+
 // Đánh dấu dòng đơn hàng đã hoàn tồn kho đúng 1 lần
 async function markOrderItemRestored(orderItemId, quantity, db) {
   const query = `
@@ -529,25 +572,36 @@ async function restockProduct(productId, quantity, db) {
   return rows[0] || null;
 }
 
-// Cập nhật trạng thái xử lý của đơn hàng và ghi nhận đã thu tiền mặt khi giao thành công (chỉ dùng cột schema.sql)
-async function updateOrderStatusRow(orderId, newStatus, expectedStatus, db = pool) {
+// Cập nhật trạng thái đơn hàng: chỉ tự đánh paid cho tiền mặt, chặn QR chưa paid và chặn đơn đang chờ rà soát thủ công
+async function updateOrderStatusRow(
+  orderId,
+  newStatus,
+  expectedStatus,
+  db = pool,
+  { allowManualReview = false } = {}
+) {
   const query = `
     UPDATE orders
     SET status = $2::varchar,
         payment_status = CASE
-          WHEN $2 = 'delivered' AND payment_status IN ('pending', 'unpaid') THEN 'paid'
+          WHEN $2 = 'delivered'
+           AND COALESCE(payment_method, 'cash') = 'cash'
+           AND payment_status IN ('pending', 'unpaid')
+          THEN 'paid'
           ELSE payment_status
         END,
         updated_at = NOW()
     WHERE id = $1
       AND status = $3
+      AND (COALESCE(payment_method, 'cash') <> 'bank_transfer' OR payment_status = 'paid')
+      AND ($4::boolean = TRUE OR COALESCE(manual_review_required, FALSE) = FALSE)
     RETURNING *
   `;
-  const { rows } = await db.query(query, [orderId, newStatus, expectedStatus]);
+  const { rows } = await db.query(query, [orderId, newStatus, expectedStatus, Boolean(allowManualReview)]);
   return rows[0] || null;
 }
 
-// Chuyển đơn hàng sang trạng thái cancelled kèm lý do hủy (chỉ dùng cột schema.sql)
+// Chuyển đơn hàng sang trạng thái cancelled kèm lý do hủy
 async function cancelOrderRow(orderId, reason, db = pool) {
   const query = `
     UPDATE orders
@@ -562,6 +616,212 @@ async function cancelOrderRow(orderId, reason, db = pool) {
   return rows[0] || null;
 }
 
+// Đóng băng số tiền gốc của đơn hàng trước khi điều chỉnh hoặc hủy do khóa sạp
+async function freezeOrderOriginalAmounts(orderId, originalSubtotal, originalTotalAmount, db = pool) {
+  const query = `
+    UPDATE orders
+    SET original_subtotal = COALESCE(original_subtotal, $2),
+        original_total_amount = COALESCE(original_total_amount, $3)
+    WHERE id = $1
+    RETURNING id
+  `;
+  const { rows } = await db.query(query, [orderId, originalSubtotal, originalTotalAmount]);
+  return rows[0] || null;
+}
+
+// Gắn cờ rà soát thủ công cho đơn đang đi chợ hoặc đang giao khi sạp bị khóa
+async function markOrderManualReviewRequired(orderId, reason, db = pool) {
+  const query = `
+    UPDATE orders
+    SET manual_review_required = TRUE,
+        manual_review_reason = CASE
+          WHEN manual_review_reason IS NULL OR btrim(manual_review_reason) = '' THEN $2::text
+          WHEN POSITION($2::text IN manual_review_reason) > 0 THEN manual_review_reason
+          ELSE manual_review_reason || E'\n' || $2::text
+        END,
+        manual_review_at = COALESCE(manual_review_at, NOW()),
+        updated_at = NOW()
+    WHERE id = $1
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId, reason]);
+  return rows[0] || null;
+}
+
+// Gỡ cờ rà soát thủ công sau khi BQL đã kết luận xử lý đơn hàng
+async function clearOrderManualReviewRequired(orderId, db = pool) {
+  const query = `
+    UPDATE orders
+    SET manual_review_required = FALSE,
+        updated_at = NOW()
+    WHERE id = $1
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId]);
+  return rows[0] || null;
+}
+
+// Xác nhận đã nhận tiền chuyển khoản QR thủ công (chống xác nhận lặp nguyên tử tại tầng SQL)
+async function confirmOrderPaymentRow(orderId, adminId, note, db = pool, paidAmount = null) {
+  const query = `
+    UPDATE orders
+    SET payment_status = 'paid',
+        paid_amount = COALESCE($4::numeric(12,2), total_amount),
+        payment_confirmed_by = $2,
+        payment_confirmed_at = NOW(),
+        payment_confirmation_note = $3,
+        updated_at = NOW()
+    WHERE id = $1
+      AND payment_method = 'bank_transfer'
+      AND payment_status IN ('pending', 'unpaid')
+      AND status <> 'cancelled'
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId, adminId, note || null, paidAmount]);
+  return rows[0] || null;
+}
+
+// Ghi nhận số tiền khách đã chuyển thực tế cho đơn QR đã bị hủy trước khi BQL kịp xác nhận
+async function recordCancelledUnconfirmedQrReceipt(orderId, adminId, paidAmount, note, db = pool) {
+  const query = `
+    UPDATE orders
+    SET payment_status = 'paid',
+        paid_amount = $3::numeric(12,2),
+        payment_confirmed_by = $2,
+        payment_confirmed_at = NOW(),
+        payment_confirmation_note = COALESCE($4::text, payment_confirmation_note),
+        updated_at = NOW()
+    WHERE id = $1
+      AND payment_method = 'bank_transfer'
+      AND status = 'cancelled'
+      AND payment_status IN ('pending', 'unpaid')
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId, adminId, paidAmount, note || null]);
+  return rows[0] || null;
+}
+
+// Đánh dấu đơn hàng chuyển khoản đã hoàn tiền toàn phần sau khi hoàn tất đủ khoản hoàn
+async function markOrderPaymentRefunded(orderId, db = pool) {
+  const query = `
+    UPDATE orders
+    SET payment_status = 'refunded',
+        updated_at = NOW()
+    WHERE id = $1
+      AND payment_method = 'bank_transfer'
+      AND status = 'cancelled'
+      AND payment_status = 'paid'
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [orderId]);
+  return rows[0] || null;
+}
+
+// Lấy toàn bộ lịch sử yêu cầu và kết quả hoàn tiền thủ công của một đơn hàng
+async function findOrderRefundsByOrderId(orderId, db = pool) {
+  const query = `
+    SELECT r.*,
+           cb.full_name AS created_by_name,
+           cp.full_name AS completed_by_name
+    FROM order_refunds r
+    LEFT JOIN users cb ON cb.id = r.created_by
+    LEFT JOIN users cp ON cp.id = r.completed_by
+    WHERE r.order_id = $1
+    ORDER BY r.created_at ASC, r.id ASC
+  `;
+  const { rows } = await db.query(query, [orderId]);
+  return rows;
+}
+
+// Khóa một bản ghi hoàn tiền cụ thể trong transaction để chống xác nhận hoàn lặp
+async function findOrderRefundForUpdate(orderId, refundId, db = pool) {
+  const query = `
+    SELECT *
+    FROM order_refunds
+    WHERE id = $1 AND order_id = $2
+    FOR UPDATE
+  `;
+  const { rows } = await db.query(query, [refundId, orderId]);
+  return rows[0] || null;
+}
+
+// Tạo bản ghi chờ hoàn tiền thủ công chống ghi lặp theo idempotency_key
+async function createOrderRefund(
+  {
+    orderId,
+    marketId,
+    refundType,
+    triggerSource,
+    triggerStallId = null,
+    amount,
+    idempotencyKey,
+    reason,
+    createdBy = null,
+  },
+  db = pool
+) {
+  const query = `
+    INSERT INTO order_refunds (
+      order_id,
+      market_id,
+      refund_type,
+      trigger_source,
+      trigger_stall_id,
+      amount,
+      status,
+      idempotency_key,
+      reason,
+      created_by
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, 'pending_manual', $7, $8, $9)
+    ON CONFLICT (idempotency_key) DO NOTHING
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [
+    orderId,
+    marketId,
+    refundType,
+    triggerSource,
+    triggerStallId,
+    amount,
+    idempotencyKey,
+    reason,
+    createdBy,
+  ]);
+  return rows[0] || null;
+}
+
+// Xác nhận đã hoàn tiền thủ công bên ngoài hệ thống nguyên tử theo trạng thái pending_manual
+async function completeOrderRefundRow(
+  orderId,
+  refundId,
+  adminId,
+  { externalReference = null, completionNote = null } = {},
+  db = pool
+) {
+  const query = `
+    UPDATE order_refunds
+    SET status = 'completed',
+        completed_by = $3,
+        completed_at = NOW(),
+        external_reference = $4,
+        completion_note = $5,
+        updated_at = NOW()
+    WHERE id = $1
+      AND order_id = $2
+      AND status = 'pending_manual'
+    RETURNING *
+  `;
+  const { rows } = await db.query(query, [
+    refundId,
+    orderId,
+    adminId,
+    externalReference,
+    completionNote,
+  ]);
+  return rows[0] || null;
+}
+
 module.exports = {
   withTransaction,
   marketExists,
@@ -573,6 +833,8 @@ module.exports = {
   restockProduct,
   createStockDeductionMovement,
   recordRestoreMovementOnce,
+  findRestoreMovement,
+  lockOrderItemForStockRestore,
   markOrderItemRestored,
   findLockedActiveItemsInOrder,
   countActiveItemsInOrder,
@@ -589,4 +851,14 @@ module.exports = {
   assignShopperToOrder,
   updateOrderStatusRow,
   cancelOrderRow,
+  freezeOrderOriginalAmounts,
+  markOrderManualReviewRequired,
+  clearOrderManualReviewRequired,
+  confirmOrderPaymentRow,
+  recordCancelledUnconfirmedQrReceipt,
+  markOrderPaymentRefunded,
+  findOrderRefundsByOrderId,
+  findOrderRefundForUpdate,
+  createOrderRefund,
+  completeOrderRefundRow,
 };

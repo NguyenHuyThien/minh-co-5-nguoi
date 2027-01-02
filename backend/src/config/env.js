@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
+const { getBankTransferConfig } = require('../utils/vietqr');
 
 const envFilePath = path.resolve(__dirname, '../../.env');
 
@@ -123,6 +124,11 @@ const config = {
     15,
     'LOGIN_RATE_LIMIT_WINDOW_MINUTES'
   ),
+  BANK_QR_BANK_BIN: String(process.env.BANK_QR_BANK_BIN || '').trim(),
+  BANK_QR_BANK_CODE: String(process.env.BANK_QR_BANK_CODE || '').trim().toUpperCase(),
+  BANK_QR_BANK_NAME: String(process.env.BANK_QR_BANK_NAME || '').trim(),
+  BANK_QR_ACCOUNT_NO: String(process.env.BANK_QR_ACCOUNT_NO || '').trim(),
+  BANK_QR_ACCOUNT_NAME: String(process.env.BANK_QR_ACCOUNT_NAME || '').trim(),
 };
 
 // Liệt kê các biến môi trường bắt buộc chưa được khai báo
@@ -163,4 +169,5 @@ module.exports = {
   STORAGE_REQUIRED_VARS,
   getMissingVariables,
   assertRequiredVariables,
+  getBankTransferConfig,
 };

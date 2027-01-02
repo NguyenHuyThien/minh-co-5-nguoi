@@ -513,7 +513,7 @@ describe('Câu SQL parameterized của các hàm order.repository.js mới', () 
     assert.equal(queries[0].params.includes("rau' OR 1=1--"), true);
   });
 
-  it('updateOrderStatusRow và cancelOrderRow chỉ ghi các cột thuộc schema.sql', async () => {
+  it('updateOrderStatusRow và cancelOrderRow chỉ ghi đúng cột cần thiết và chỉ auto-paid cho tiền mặt', async () => {
     const realRepo = require('../src/repositories/order.repository');
     const captured = [];
     const mockDb = {
@@ -525,8 +525,10 @@ describe('Câu SQL parameterized của các hàm order.repository.js mới', () 
     await realRepo.updateOrderStatusRow(ORDER_1, 'delivered', 'delivering', mockDb);
     await realRepo.cancelOrderRow(ORDER_1, 'Đổi ý', mockDb);
     assert.match(captured[0].sql, /payment_status = CASE/);
-    assert.doesNotMatch(captured[0].sql, /delivered_at|cancelled_at|stock_reserved|payment_method/);
+    assert.match(captured[0].sql, /COALESCE\(payment_method, 'cash'\) = 'cash'/);
+    assert.match(captured[0].sql, /COALESCE\(manual_review_required, FALSE\) = FALSE/);
+    assert.doesNotMatch(captured[0].sql, /delivered_at|cancelled_at|stock_reserved/);
     assert.match(captured[1].sql, /cancellation_reason = \$2/);
-    assert.doesNotMatch(captured[1].sql, /delivered_at|cancelled_at|stock_reserved|payment_method/);
+    assert.doesNotMatch(captured[1].sql, /delivered_at|cancelled_at|stock_reserved/);
   });
 });
