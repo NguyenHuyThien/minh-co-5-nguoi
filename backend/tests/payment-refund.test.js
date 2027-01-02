@@ -44,6 +44,7 @@ const users = {
   merchantA: { id: 'd1000000-0000-4000-8000-000000000001', role: 'merchant', status: 'active', full_name: 'Chu Sap A', phone: '0902000001' },
   merchantB: { id: 'd1000000-0000-4000-8000-000000000002', role: 'merchant', status: 'active', full_name: 'Chu Sap B', phone: '0902000002' },
   shopper: { id: 'e1000000-0000-4000-8000-000000000001', role: 'shopper', status: 'active', full_name: 'Shopper 1', phone: '0903000001', market_id: MARKET_1 },
+  otherShopper: { id: 'e1000000-0000-4000-8000-000000000002', role: 'shopper', status: 'active', full_name: 'Shopper 2', phone: '0903000002', market_id: MARKET_1 },
 };
 
 let state;
@@ -408,10 +409,11 @@ const fakeOrderRepository = {
     o.updated_at = new Date().toISOString();
     return { ...o };
   },
-  updateOrderStatusRow: async (orderId, newStatus, expectedStatus) => {
+  updateOrderStatusRow: async (orderId, newStatus, expectedStatus, _db, { allowManualReview = false } = {}) => {
     const o = state.orders[orderId];
     if (!o || o.status !== expectedStatus) return null;
     if ((o.payment_method || 'cash') === 'bank_transfer' && o.payment_status !== 'paid') return null;
+    if (!allowManualReview && Boolean(o.manual_review_required)) return null;
     o.status = newStatus;
     if (newStatus === 'delivered' && (o.payment_method || 'cash') === 'cash' && ['pending', 'unpaid'].includes(o.payment_status)) {
       o.payment_status = 'paid';
@@ -923,6 +925,118 @@ describe('Tích hợp thanh toán QR VietQR, xác nhận thanh toán, hoàn ti�
     });
     assert.equal(resolved.status, 201);
     assert.equal(resolved.json.data.manual_review_required, false);
+  });
+
+  it('Kiểm soát manual_review_required: chặn shopper/otherShopper/admin chưa gỡ cờ chuyển trạng thái và chỉ cho Admin xử lý kèm lịch sử', async () => {
+    // Tạo 2 đơn tiền mặt đang shopping và delivering rồi khóa sạp A để bật cờ manual_review_required
+    const resShop = await placeOrder([{ productId: PROD_A, quantity: 1 }], 'cash');
+    const orderShopping = resShop.json.data;
+    state.orders[orderShopping.id].shopper_id = users.shopper.id;
+    state.orders[orderShopping.id].status = 'shopping';
+
+    const resDeliv = await placeOrder([{ productId: PROD_A, quantity: 1 }], 'cash');
+    const orderDelivering = resDeliv.json.data;
+    state.orders[orderDelivering.id].shopper_id = users.shopper.id;
+    state.orders[orderDelivering.id].status = 'delivering';
+
+    const lockRes = await app.call('PATCH', `/api/stalls/${STALL_A}/status`, {
+      token: tokenFor('admin1'),
+      body: { status: 'locked', reason: 'Kiểm tra chất lượng' },
+    });
+    assert.equal(lockRes.status, 200);
+    assert.equal(state.orders[orderShopping.id].manual_review_required, true);
+    assert.equal(state.orders[orderDelivering.id].manual_review_required, true);
+
+    // 1. Đơn shopping bị đánh dấu rà soát không thể chuyển sang delivering (shopper lẫn admin chưa gỡ cờ)
+    const shopToDelivByShopper = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
+      token: tokenFor('shopper'),
+      body: { status: 'delivering' },
+    });
+    assert.equal(shopToDelivByShopper.status, 409);
+    assert.equal(state.orders[orderShopping.id].status, 'shopping');
+    assert.equal(state.orders[orderShopping.id].manual_review_required, true);
+
+    const shopToDelivByAdminNoClear = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
+      token: tokenFor('admin1'),
+      body: { status: 'delivering', note: 'Thử bỏ qua cờ' },
+    });
+    assert.equal(shopToDelivByAdminNoClear.status, 409);
+    assert.equal(state.orders[orderShopping.id].status, 'shopping');
+    assert.equal(state.orders[orderShopping.id].manual_review_required, true);
+
+    // 2. Đơn delivering bị đánh dấu rà soát không thể chuyển sang delivered (và không auto-paid tiền mặt)
+    const delivToDoneByShopper = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
+      token: tokenFor('shopper'),
+      body: { status: 'delivered' },
+    });
+    assert.equal(delivToDoneByShopper.status, 409);
+    assert.equal(state.orders[orderDelivering.id].status, 'delivering');
+    assert.equal(state.orders[orderDelivering.id].payment_status, 'pending');
+    assert.equal(state.orders[orderDelivering.id].manual_review_required, true);
+
+    const delivToDoneByAdminNoClear = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
+      token: tokenFor('admin1'),
+      body: { status: 'delivered' },
+    });
+    assert.equal(delivToDoneByAdminNoClear.status, 409);
+    assert.equal(state.orders[orderDelivering.id].manual_review_required, true);
+
+    // Shopper được giao tự gửi clearManualReview cũng bị chặn 403
+    const shopperTryClear = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
+      token: tokenFor('shopper'),
+      body: { status: 'delivered', clearManualReview: true, note: 'Tự gỡ cờ' },
+    });
+    assert.equal(shopperTryClear.status, 403);
+    assert.equal(state.orders[orderDelivering.id].manual_review_required, true);
+
+    // 3. Shopper khác không thể xử lý đơn (kể cả có hay không clearManualReview)
+    const otherShopperTry = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
+      token: tokenFor('otherShopper'),
+      body: { status: 'delivering' },
+    });
+    assert.equal(otherShopperTry.status, 403);
+
+    const otherShopperClear = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
+      token: tokenFor('otherShopper'),
+      body: { status: 'delivered', clearManualReview: true, note: 'Không phải shopper được giao' },
+    });
+    assert.equal(otherShopperClear.status, 403);
+
+    // 4. Admin gỡ cờ nhưng thiếu note quyết định -> 400 (cờ không bị xóa)
+    const adminClearNoNote = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
+      token: tokenFor('admin1'),
+      body: { status: 'delivering', clearManualReview: true },
+    });
+    assert.equal(adminClearNoNote.status, 400);
+    assert.equal(state.orders[orderShopping.id].manual_review_required, true);
+
+    // Admin xử lý và gỡ cờ đúng quyền kèm note quyết định -> 200, ghi lịch sử và thông báo
+    const adminResolveShop = await app.call('PATCH', `/api/orders/${orderShopping.id}/status`, {
+      token: tokenFor('admin1'),
+      body: {
+        status: 'delivering',
+        clearManualReview: true,
+        note: 'Shopper đã lấy hàng trước khi khóa sạp, cho phép tiếp tục giao',
+      },
+    });
+    assert.equal(adminResolveShop.status, 200);
+    assert.equal(adminResolveShop.json.data.status, 'delivering');
+    assert.equal(adminResolveShop.json.data.manual_review_required, false);
+    const resolveHist = state.orderStatusHistory.filter((h) => h.order_id === orderShopping.id).at(-1);
+    assert.equal(resolveHist.changed_by, users.admin1.id);
+    assert.equal(resolveHist.new_status, 'delivering');
+    assert.match(resolveHist.note, /gỡ cờ rà soát/);
+    assert.ok(state.notifications.some((n) => n.user_id === users.customer.id && n.type === 'order_manual_review_resolved'));
+    assert.ok(state.notifications.some((n) => n.user_id === users.shopper.id && n.type === 'order_manual_review_resolved'));
+
+    // Admin hủy đơn đang rà soát KHÔNG kèm clearManualReview -> không tự xóa cờ
+    const adminCancelKeepFlag = await app.call('PATCH', `/api/orders/${orderDelivering.id}/status`, {
+      token: tokenFor('admin1'),
+      body: { status: 'cancelled', reason: 'Hàng không còn giao được' },
+    });
+    assert.equal(adminCancelKeepFlag.status, 200);
+    assert.equal(adminCancelKeepFlag.json.data.status, 'cancelled');
+    assert.equal(adminCancelKeepFlag.json.data.manual_review_required, true);
   });
 
   it('Kiểm tra error.middleware ở production chỉ công khai code BANK_TRANSFER_NOT_CONFIGURED và SQL parameterized', () => {

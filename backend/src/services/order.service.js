@@ -849,9 +849,33 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
   ]);
 
   const targetStatus = payload.status;
+  const clearManualReview = Boolean(payload.clearManualReview || payload.clear_manual_review);
+  const decisionNote =
+    typeof payload.note === 'string' && payload.note.trim() !== '' ? payload.note.trim() : null;
+
+  if (clearManualReview && user.role !== USER_ROLES.ADMIN) {
+    throw createError('Only admin can resolve and clear manual review flag', 403, 'FORBIDDEN');
+  }
+
   if (targetStatus === 'cancelled') {
     await orderRepository.withTransaction(async (client) => {
       await cancelOrderInTransaction(user, orderId, payload.reason, client);
+      if (clearManualReview && user.role === USER_ROLES.ADMIN) {
+        const orderAfterCancel = await orderRepository.findOrderForUpdate(orderId, client);
+        if (orderAfterCancel && orderAfterCancel.manual_review_required) {
+          await orderRepository.clearOrderManualReviewRequired(orderId, client);
+          await orderRepository.createOrderStatusHistory(
+            {
+              orderId,
+              oldStatus: 'cancelled',
+              newStatus: 'cancelled',
+              changedBy: user.id,
+              note: `BQL đã rà soát thủ công và gỡ cờ rà soát khi hủy đơn: ${decisionNote || payload.reason}`,
+            },
+            client
+          );
+        }
+      }
     });
     return getOrderDetailById(orderId);
   }
@@ -885,6 +909,26 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
       throw createError('Order has already ended', 409, 'ORDER_ALREADY_ENDED');
     }
 
+    // Chặn shopper (và admin chưa xác nhận gỡ cờ) tiếp tục chuyển trạng thái khi đơn đang cần rà soát thủ công
+    const isManualReviewActive = Boolean(order.manual_review_required);
+    const adminResolvedManualReview =
+      user.role === USER_ROLES.ADMIN && isManualReviewActive && clearManualReview;
+    if (isManualReviewActive && !adminResolvedManualReview) {
+      throw createError(
+        'Order requires manual review by admin before status can be updated',
+        409,
+        'MANUAL_REVIEW_REQUIRED'
+      );
+    }
+
+    if (adminResolvedManualReview && !decisionNote) {
+      throw createError(
+        'note is required when admin resolves and clears manual review flag',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
     if (
       (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
       order.payment_status !== 'paid'
@@ -908,7 +952,7 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
       throw createError('Shopper must be assigned before shopping', 409, 'SHOPPER_REQUIRED');
     }
 
-    // Không cho shopper tiếp tục đi chợ/giao hàng khi còn sản phẩm active thuộc sạp đang khóa hoặc hết món hợp lệ
+    // Không cho tiếp tục đi chợ/giao hàng khi hết món hợp lệ hoặc còn món active thuộc sạp khóa chưa được BQL rà soát
     if (targetStatus === 'shopping' || targetStatus === 'delivering') {
       const activeCount = await orderRepository.countActiveItemsInOrder(orderId, client);
       if (activeCount <= 0) {
@@ -918,13 +962,15 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
           'NO_DELIVERABLE_ITEMS'
         );
       }
-      const lockedActiveItems = await orderRepository.findLockedActiveItemsInOrder(orderId, client);
-      if (lockedActiveItems.length > 0) {
-        throw createError(
-          'Order still contains active items from a locked stall',
-          409,
-          'STALL_LOCKED_ITEM_IN_ORDER'
-        );
+      if (!adminResolvedManualReview) {
+        const lockedActiveItems = await orderRepository.findLockedActiveItemsInOrder(orderId, client);
+        if (lockedActiveItems.length > 0) {
+          throw createError(
+            'Order still contains active items from a locked stall',
+            409,
+            'STALL_LOCKED_ITEM_IN_ORDER'
+          );
+        }
       }
     }
 
@@ -932,22 +978,56 @@ async function updateOrderStatus(userId, orderId, payload = {}) {
       orderId,
       targetStatus,
       order.status,
-      client
+      client,
+      { allowManualReview: adminResolvedManualReview }
     );
     if (!updated) {
       throw createError('Order status changed during processing, please retry', 409, 'CONCURRENCY_CONFLICT');
     }
 
+    if (adminResolvedManualReview) {
+      await orderRepository.clearOrderManualReviewRequired(orderId, client);
+    }
+
+    const historyNote = adminResolvedManualReview
+      ? `BQL đã rà soát thủ công và gỡ cờ rà soát: ${decisionNote}`
+      : decisionNote;
     await orderRepository.createOrderStatusHistory(
       {
         orderId,
         oldStatus: order.status,
         newStatus: targetStatus,
         changedBy: user.id,
-        note: payload.note || null,
+        note: historyNote,
       },
       client
     );
+
+    if (adminResolvedManualReview) {
+      const notifications = [
+        {
+          userId: order.customer_id,
+          type: 'order_manual_review_resolved',
+          title: 'Đơn hàng đã được BQL rà soát',
+          message: `Ban quản lý đã xử lý xong rà soát thủ công cho đơn hàng: ${decisionNote}`,
+          entityType: 'order',
+          entityId: orderId,
+          metadata: { resolved_by: user.id, target_status: targetStatus },
+        },
+      ];
+      if (order.shopper_id) {
+        notifications.push({
+          userId: order.shopper_id,
+          type: 'order_manual_review_resolved',
+          title: 'Có thể tiếp tục xử lý đơn hàng',
+          message: `Ban quản lý đã rà soát thủ công đơn hàng: ${decisionNote}`,
+          entityType: 'order',
+          entityId: orderId,
+          metadata: { resolved_by: user.id, target_status: targetStatus },
+        });
+      }
+      await safeCreateNotifications(notifications, client);
+    }
   });
 
   return getOrderDetailById(orderId);

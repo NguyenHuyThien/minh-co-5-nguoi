@@ -552,8 +552,14 @@ async function restockProduct(productId, quantity, db) {
   return rows[0] || null;
 }
 
-// Cập nhật trạng thái đơn hàng: chỉ tự đánh paid khi giao thành công cho đơn tiền mặt và chặn bypass đơn QR chưa paid
-async function updateOrderStatusRow(orderId, newStatus, expectedStatus, db = pool) {
+// Cập nhật trạng thái đơn hàng: chỉ tự đánh paid cho tiền mặt, chặn QR chưa paid và chặn đơn đang chờ rà soát thủ công
+async function updateOrderStatusRow(
+  orderId,
+  newStatus,
+  expectedStatus,
+  db = pool,
+  { allowManualReview = false } = {}
+) {
   const query = `
     UPDATE orders
     SET status = $2::varchar,
@@ -568,9 +574,10 @@ async function updateOrderStatusRow(orderId, newStatus, expectedStatus, db = poo
     WHERE id = $1
       AND status = $3
       AND (COALESCE(payment_method, 'cash') <> 'bank_transfer' OR payment_status = 'paid')
+      AND ($4::boolean = TRUE OR COALESCE(manual_review_required, FALSE) = FALSE)
     RETURNING *
   `;
-  const { rows } = await db.query(query, [orderId, newStatus, expectedStatus]);
+  const { rows } = await db.query(query, [orderId, newStatus, expectedStatus, Boolean(allowManualReview)]);
   return rows[0] || null;
 }
 

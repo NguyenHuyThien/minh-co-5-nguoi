@@ -407,12 +407,21 @@ function validateUpdateOrderStatus(req, res, next) {
   }
 
   const errors = [];
-  const allowedKeys = new Set(['status', 'cancelReason', 'cancel_reason', 'reason', 'note']);
+  const allowedKeys = new Set([
+    'status',
+    'cancelReason',
+    'cancel_reason',
+    'reason',
+    'note',
+    'clearManualReview',
+    'clear_manual_review',
+  ]);
   for (const key of Object.keys(body)) {
     if (!allowedKeys.has(key)) {
       errors.push(`Unknown field: ${key}`);
     }
   }
+  checkConflictingPair(body, 'clearManualReview', 'clear_manual_review', errors);
 
   const status = typeof body.status === 'string' ? body.status.trim() : '';
   if (!ALLOWED_ORDER_STATUSES.includes(status)) {
@@ -441,11 +450,22 @@ function validateUpdateOrderStatus(req, res, next) {
     }
   }
 
+  const rawClear =
+    body.clearManualReview !== undefined ? body.clearManualReview : body.clear_manual_review;
+  let clearManualReview = false;
+  if (rawClear !== undefined && rawClear !== null) {
+    if (typeof rawClear !== 'boolean') {
+      errors.push('clearManualReview must be a boolean');
+    } else {
+      clearManualReview = rawClear;
+    }
+  }
+
   if (errors.length > 0) {
     return next(createValidationError(errors));
   }
 
-  req.validatedStatusPayload = { status, reason, note };
+  req.validatedStatusPayload = { status, reason, note, clearManualReview };
   return next();
 }
 
