@@ -2,6 +2,7 @@
 // Validator kiểm tra dữ liệu đầu vào cho API đặt hàng và xem đơn hàng của khách hàng
 
 const { ORDER_STATUSES } = require('../constants/order-statuses');
+const { ALLOWED_PAYMENT_METHODS } = require('../utils/vietqr');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
@@ -9,7 +10,7 @@ const DATE_ONLY_REGEX = /^[1-9]\d{3}-\d{2}-\d{2}$/;
 
 const ALLOWED_ORDER_STATUSES = ORDER_STATUSES;
 
-const ALLOWED_PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded'];
+const ALLOWED_PAYMENT_STATUSES = ['pending', 'unpaid', 'paid', 'failed', 'refunded'];
 
 const MAX_ITEMS_PER_ORDER = 200;
 const MAX_QUANTITY = 2147483647;
@@ -22,6 +23,28 @@ const FORBIDDEN_ORDER_SYSTEM_FIELDS = [
   'status',
   'payment_status',
   'paymentStatus',
+  'payment_reference',
+  'paymentReference',
+  'payment_confirmed_by',
+  'paymentConfirmedBy',
+  'payment_confirmed_at',
+  'paymentConfirmedAt',
+  'payment_confirmation_note',
+  'paymentConfirmationNote',
+  'bank_transfer_info',
+  'bankTransferInfo',
+  'original_subtotal',
+  'originalSubtotal',
+  'original_total_amount',
+  'originalTotalAmount',
+  'paid_amount',
+  'paidAmount',
+  'manual_review_required',
+  'manualReviewRequired',
+  'manual_review_reason',
+  'manualReviewReason',
+  'manual_review_at',
+  'manualReviewAt',
   'subtotal',
   'delivery_fee',
   'deliveryFee',
@@ -175,6 +198,8 @@ function validateCreateOrder(req, res, next) {
     'delivery_note',
     'deliverySlot',
     'delivery_slot',
+    'paymentMethod',
+    'payment_method',
     'items',
   ]);
 
@@ -205,6 +230,7 @@ function validateCreateOrder(req, res, next) {
   checkConflictingPair(body, 'deliveryAddress', 'delivery_address', errors);
   checkConflictingPair(body, 'deliveryNote', 'delivery_note', errors);
   checkConflictingPair(body, 'deliverySlot', 'delivery_slot', errors);
+  checkConflictingPair(body, 'paymentMethod', 'payment_method', errors);
 
   const rawMarketId = body.marketId !== undefined ? body.marketId : body.market_id;
   if (rawMarketId !== undefined && rawMarketId !== null && rawMarketId !== '') {
@@ -233,6 +259,19 @@ function validateCreateOrder(req, res, next) {
   const rawSlot = body.deliverySlot !== undefined ? body.deliverySlot : body.delivery_slot;
   if (!isValidDeliverySlot(rawSlot)) {
     errors.push('deliverySlot must be a valid ISO timestamp or null');
+  }
+
+  const rawPaymentMethod =
+    body.paymentMethod !== undefined ? body.paymentMethod : body.payment_method;
+  if (rawPaymentMethod !== undefined && rawPaymentMethod !== null && rawPaymentMethod !== '') {
+    if (typeof rawPaymentMethod !== 'string') {
+      errors.push('paymentMethod must be a valid string');
+    } else {
+      const normalizedMethod = rawPaymentMethod.trim().toLowerCase();
+      if (normalizedMethod !== '' && !ALLOWED_PAYMENT_METHODS.includes(normalizedMethod)) {
+        errors.push(`paymentMethod must be one of: ${ALLOWED_PAYMENT_METHODS.join(', ')}`);
+      }
+    }
   }
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
@@ -463,14 +502,234 @@ function validateAssignShopper(req, res, next) {
   return next();
 }
 
+const ALLOWED_REFUND_TYPES = ['full', 'partial'];
+const MAX_REFUND_AMOUNT_VND = 9999999999n;
+
+// Chuyển đổi số tiền VND nguyên dương (số hoặc chuỗi thập phân .00) sang đơn vị xu nguyên (BigInt)
+function parsePositiveWholeVndToCents(rawValue) {
+  if (typeof rawValue === 'number') {
+    if (!Number.isSafeInteger(rawValue) || rawValue <= 0) return null;
+    const vnd = BigInt(rawValue);
+    if (vnd > MAX_REFUND_AMOUNT_VND) return null;
+    return vnd * 100n;
+  }
+  if (typeof rawValue === 'string') {
+    const trimmed = rawValue.trim();
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
+    if (!match) return null;
+    const frac = (match[2] || '').padEnd(2, '0');
+    if (frac !== '00') return null;
+    const vnd = BigInt(match[1]);
+    if (vnd <= 0n || vnd > MAX_REFUND_AMOUNT_VND) return null;
+    return vnd * 100n;
+  }
+  return null;
+}
+
+// Kiểm tra dữ liệu đầu vào khi BQL xác nhận đã nhận tiền chuyển khoản QR thủ công
+function validateConfirmOrderPayment(req, res, next) {
+  const body = req.body === undefined ? {} : req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['note', 'receivedAmount', 'received_amount']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+  checkConflictingPair(body, 'receivedAmount', 'received_amount', errors);
+
+  let note = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== 'string') {
+      errors.push('note must be a string or null');
+    } else if (body.note.trim().length > 1000) {
+      errors.push('note must be at most 1000 characters');
+    } else if (body.note.trim() !== '') {
+      note = body.note.trim();
+    }
+  }
+
+  const rawReceived =
+    body.receivedAmount !== undefined ? body.receivedAmount : body.received_amount;
+  let receivedAmountCents = null;
+  if (rawReceived !== undefined && rawReceived !== null && rawReceived !== '') {
+    receivedAmountCents = parsePositiveWholeVndToCents(rawReceived);
+    if (receivedAmountCents === null) {
+      errors.push('receivedAmount must be a positive whole VND amount');
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedPaymentConfirmPayload = { note, receivedAmountCents };
+  return next();
+}
+
+// Kiểm tra định dạng UUID của tham số đường dẫn :refundId
+function validateRefundIdParam(req, res, next) {
+  const raw = req.params && req.params.refundId;
+  if (typeof raw !== 'string' || !UUID_REGEX.test(raw.trim())) {
+    return next(createValidationError(['Invalid refundId UUID format']));
+  }
+  return next();
+}
+
+// Kiểm tra dữ liệu đầu vào khi BQL ghi nhận yêu cầu hoàn tiền thủ công cho đơn QR
+function validateCreateOrderRefund(req, res, next) {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set([
+    'amount',
+    'reason',
+    'refundType',
+    'refund_type',
+    'idempotencyKey',
+    'idempotency_key',
+    'clearManualReview',
+    'clear_manual_review',
+  ]);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+  checkConflictingPair(body, 'refundType', 'refund_type', errors);
+  checkConflictingPair(body, 'idempotencyKey', 'idempotency_key', errors);
+  checkConflictingPair(body, 'clearManualReview', 'clear_manual_review', errors);
+
+  const amountCents = parsePositiveWholeVndToCents(body.amount);
+  if (amountCents === null) {
+    errors.push('amount must be a positive whole VND amount');
+  }
+
+  let reason = null;
+  if (typeof body.reason !== 'string' || body.reason.trim() === '') {
+    errors.push('reason is required and must be a non-empty string');
+  } else if (body.reason.trim().length > 1000) {
+    errors.push('reason must be at most 1000 characters');
+  } else {
+    reason = body.reason.trim();
+  }
+
+  const rawType = body.refundType !== undefined ? body.refundType : body.refund_type;
+  let refundType = null;
+  if (rawType !== undefined && rawType !== null && rawType !== '') {
+    if (typeof rawType !== 'string' || !ALLOWED_REFUND_TYPES.includes(rawType.trim().toLowerCase())) {
+      errors.push(`refundType must be one of: ${ALLOWED_REFUND_TYPES.join(', ')}`);
+    } else {
+      refundType = rawType.trim().toLowerCase();
+    }
+  }
+
+  const rawKey =
+    body.idempotencyKey !== undefined ? body.idempotencyKey : body.idempotency_key;
+  let idempotencyKey = null;
+  if (rawKey !== undefined && rawKey !== null && rawKey !== '') {
+    if (typeof rawKey !== 'string' || rawKey.trim().length > 120) {
+      errors.push('idempotencyKey must be a string at most 120 characters');
+    } else {
+      idempotencyKey = rawKey.trim();
+    }
+  }
+
+  const rawClear =
+    body.clearManualReview !== undefined ? body.clearManualReview : body.clear_manual_review;
+  let clearManualReview = false;
+  if (rawClear !== undefined && rawClear !== null) {
+    if (typeof rawClear !== 'boolean') {
+      errors.push('clearManualReview must be a boolean');
+    } else {
+      clearManualReview = rawClear;
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedCreateRefundPayload = {
+    amountCents,
+    reason,
+    refundType,
+    idempotencyKey,
+    clearManualReview,
+  };
+  return next();
+}
+
+// Kiểm tra dữ liệu đầu vào khi BQL xác nhận đã hoàn tiền thủ công bên ngoài hệ thống
+function validateCompleteOrderRefund(req, res, next) {
+  const body = req.body === undefined ? {} : req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return next(createValidationError(['Request body must be a JSON object']));
+  }
+
+  const errors = [];
+  const allowedKeys = new Set(['externalReference', 'external_reference', 'note']);
+  for (const key of Object.keys(body)) {
+    if (!allowedKeys.has(key)) {
+      errors.push(`Unknown field: ${key}`);
+    }
+  }
+  checkConflictingPair(body, 'externalReference', 'external_reference', errors);
+
+  const rawRef =
+    body.externalReference !== undefined ? body.externalReference : body.external_reference;
+  let externalReference = null;
+  if (rawRef !== undefined && rawRef !== null) {
+    if (typeof rawRef !== 'string') {
+      errors.push('externalReference must be a string or null');
+    } else if (rawRef.trim().length > 120) {
+      errors.push('externalReference must be at most 120 characters');
+    } else if (rawRef.trim() !== '') {
+      externalReference = rawRef.trim();
+    }
+  }
+
+  let note = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== 'string') {
+      errors.push('note must be a string or null');
+    } else if (body.note.trim().length > 1000) {
+      errors.push('note must be at most 1000 characters');
+    } else if (body.note.trim() !== '') {
+      note = body.note.trim();
+    }
+  }
+
+  if (errors.length > 0) {
+    return next(createValidationError(errors));
+  }
+
+  req.validatedCompleteRefundPayload = { externalReference, note };
+  return next();
+}
+
 module.exports = {
   validateAssignShopper,
   validateAssignedOrdersQuery,
   validateUpdateOrderStatus,
   validateCancelOrder,
+  validateConfirmOrderPayment,
+  validateRefundIdParam,
+  validateCreateOrderRefund,
+  validateCompleteOrderRefund,
   ALLOWED_ORDER_STATUSES,
+  ALLOWED_PAYMENT_METHODS,
   ALLOWED_PAYMENT_STATUSES,
+  ALLOWED_REFUND_TYPES,
   parsePositiveQuantity,
+  parsePositiveWholeVndToCents,
   isValidDeliverySlot,
   isValidDateString,
   validateCreateOrder,

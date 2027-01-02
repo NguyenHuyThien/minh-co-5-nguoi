@@ -482,7 +482,7 @@ describe('Hợp đồng phí 15.000đ đơn mới và gán shopper pending -> pr
     Module._load = originalLoad;
   });
 
-  it('xác minh app.js mount ./routes/order.routes (không mount orders.routes.js) và router có đủ 8 endpoint sau hợp nhất', () => {
+  it('xác minh app.js mount ./routes/order.routes (không mount orders.routes.js) và router có đủ 11 endpoint sau hợp nhất + xác nhận QR + hoàn tiền thủ công', () => {
     const appSource = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
     assert.match(appSource, /require\(['"]\.\/routes\/order\.routes['"]\)/);
     assert.match(appSource, /app\.use\(['"]\/api\/orders['"],\s*orderRoutes\)/);
@@ -498,6 +498,9 @@ describe('Hợp đồng phí 15.000đ đơn mới và gán shopper pending -> pr
       'PATCH /:id/assign',
       'PATCH /:id/status',
       'PATCH /:id/cancel',
+      'PATCH /:id/payment/confirm',
+      'POST /:id/refunds',
+      'PATCH /:id/refunds/:refundId/complete',
     ]);
   });
 

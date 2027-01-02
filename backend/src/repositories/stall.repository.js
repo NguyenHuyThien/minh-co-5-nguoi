@@ -222,7 +222,23 @@ async function lockOrdersByIds(orderIds, db) {
     return [];
   }
   const query = `
-    SELECT id, market_id, customer_id, shopper_id, status, subtotal, delivery_fee, total_amount
+    SELECT id,
+           market_id,
+           customer_id,
+           shopper_id,
+           status,
+           subtotal,
+           delivery_fee,
+           total_amount,
+           original_subtotal,
+           original_total_amount,
+           paid_amount,
+           manual_review_required,
+           manual_review_reason,
+           manual_review_at,
+           COALESCE(payment_method, 'cash') AS payment_method,
+           payment_status,
+           payment_reference
     FROM orders
     WHERE id = ANY($1::uuid[])
     ORDER BY id ASC
@@ -265,11 +281,13 @@ async function markOrderItemRemovedStallLocked(orderItemId, reason, performedBy,
   return rows[0] || null;
 }
 
-// Tính lại subtotal và total_amount của đơn hỗn hợp từ các dòng active (giữ nguyên delivery_fee)
+// Tính lại subtotal và total_amount của đơn hỗn hợp từ các dòng active (giữ nguyên delivery_fee và đóng băng tổng gốc)
 async function recalculateOrderTotalsFromActiveItems(orderId, db) {
   const query = `
     UPDATE orders o
-    SET subtotal = COALESCE((
+    SET original_subtotal = COALESCE(o.original_subtotal, o.subtotal),
+        original_total_amount = COALESCE(o.original_total_amount, o.total_amount),
+        subtotal = COALESCE((
           SELECT SUM(oi.line_total)
           FROM order_items oi
           WHERE oi.order_id = o.id
@@ -283,7 +301,7 @@ async function recalculateOrderTotalsFromActiveItems(orderId, db) {
         ), 0) + o.delivery_fee,
         updated_at = NOW()
     WHERE o.id = $1
-    RETURNING id, subtotal, delivery_fee, total_amount
+    RETURNING id, subtotal, delivery_fee, total_amount, original_subtotal, original_total_amount
   `;
   const { rows } = await db.query(query, [orderId]);
   return rows[0] || null;

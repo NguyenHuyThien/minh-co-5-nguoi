@@ -7,8 +7,10 @@ const stallRepository = require('../repositories/stall.repository');
 const stallUnlockRepository = require('../repositories/stall-unlock.repository');
 const orderRepository = require('../repositories/order.repository');
 const notificationRepository = require('../repositories/notification.repository');
+const orderService = require('./order.service');
 const storage = require('../utils/supabase-storage');
 const { USER_ROLES } = require('../constants/roles');
+const { PAYMENT_METHODS } = require('../utils/vietqr');
 const {
   STALL_STATUS_TRANSITIONS,
   AUTO_ADJUSTABLE_ORDER_STATUSES,
@@ -131,11 +133,25 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
     );
 
     if (MANUAL_REVIEW_ORDER_STATUSES.includes(order.status)) {
-      const warningNote = `Đơn hàng đang ở trạng thái giao hàng (${order.status}) có sản phẩm thuộc sạp bị khóa ${stallLabel}. Cần Admin/Shopper kiểm tra thủ công.`;
+      const warningNote = `Đơn hàng đang ở trạng thái ${order.status} có sản phẩm thuộc sạp bị khóa ${stallLabel}. BQL cần kiểm tra thủ công (không tự loại món, hủy đơn hoặc hoàn tồn kho). Lý do khóa: ${lockReason}`;
+      if (typeof orderRepository.markOrderManualReviewRequired === 'function') {
+        await orderRepository.markOrderManualReviewRequired(order.id, warningNote, client);
+      }
+      await orderRepository.createOrderStatusHistory(
+        {
+          orderId: order.id,
+          oldStatus: order.status,
+          newStatus: order.status,
+          changedBy: actorId,
+          note: warningNote,
+        },
+        client
+      );
       requiresManualReviewOrders.push({
         order_id: order.id,
         status: order.status,
-        reason_code: 'DELIVERING_REQUIRES_MANUAL_REVIEW',
+        manual_review_required: true,
+        reason_code: 'IN_PROGRESS_REQUIRES_MANUAL_REVIEW',
         affected_item_ids: lockedActiveItems.map((item) => item.id),
       });
 
@@ -143,7 +159,7 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         notificationsToInsert.push({
           userId: order.shopper_id,
           type: 'order_stall_locked_manual_review',
-          title: 'Cảnh báo đơn đang giao có sạp bị khóa',
+          title: 'Cảnh báo đơn đang xử lý có sạp bị khóa',
           message: warningNote,
           entityType: 'order',
           entityId: order.id,
@@ -154,7 +170,7 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         notificationsToInsert.push({
           userId: adminId,
           type: 'order_stall_locked_manual_review',
-          title: 'Cần kiểm tra đơn đang giao',
+          title: 'Cần kiểm tra thủ công đơn đang xử lý',
           message: warningNote,
           entityType: 'order',
           entityId: order.id,
@@ -168,8 +184,12 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
       continue;
     }
 
+    const isPaidQr =
+      (order.payment_method || PAYMENT_METHODS.CASH) === PAYMENT_METHODS.BANK_TRANSFER &&
+      order.payment_status === 'paid';
+
     if (otherActiveItems.length === 0) {
-      // Đơn chỉ còn sản phẩm thuộc sạp bị khóa -> hủy toàn bộ đơn và hoàn tồn kho đúng 1 lần
+      // Đơn chỉ còn sản phẩm thuộc sạp bị khóa -> hủy toàn bộ đơn, hoàn tồn kho 1 lần, ghi hoàn tiền nếu QR đã thanh toán
       const cancelReason = `Đơn hàng bị hủy do sạp ${stallLabel} bị khóa: ${lockReason}`;
       for (const item of lockedActiveItems) {
         const restored = await restoreOrderItemStockOnce(
@@ -190,6 +210,15 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         }
       }
 
+      if (typeof orderRepository.freezeOrderOriginalAmounts === 'function') {
+        await orderRepository.freezeOrderOriginalAmounts(
+          order.id,
+          order.subtotal,
+          order.total_amount,
+          client
+        );
+      }
+
       await orderRepository.cancelOrderRow(order.id, cancelReason, client);
       await orderRepository.createOrderStatusHistory(
         {
@@ -202,10 +231,76 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         client
       );
 
+      let createdRefund = null;
+      if (isPaidQr && typeof orderRepository.createOrderRefund === 'function') {
+        const existingRefunds =
+          typeof orderRepository.findOrderRefundsByOrderId === 'function'
+            ? await orderRepository.findOrderRefundsByOrderId(order.id, client)
+            : [];
+        const paidAmountCents = orderService.resolvePaidAmountCents(order);
+        const existingRefundCents = orderService.sumNonCancelledRefundCents(existingRefunds);
+        const remainingRefundCents = paidAmountCents - existingRefundCents;
+        if (remainingRefundCents > 0n) {
+          const refundType = existingRefundCents === 0n ? 'full' : 'partial';
+          const refundAmount = orderService.formatCentsToDecimal(remainingRefundCents);
+          createdRefund = await orderRepository.createOrderRefund(
+            {
+              orderId: order.id,
+              marketId: order.market_id,
+              refundType,
+              triggerSource: 'stall_locked_cancel',
+              triggerStallId: stall.id,
+              amount: refundAmount,
+              idempotencyKey: `stall_lock_cancel:${order.id}:${stall.id}`,
+              reason: `Hoàn tiền đơn bị hủy do khóa sạp ${stallLabel} (tính đủ phần chưa hoàn gồm phí đi chợ hộ): ${lockReason}`,
+              createdBy: actorId,
+            },
+            client
+          );
+          if (createdRefund) {
+            notificationsToInsert.push({
+              userId: order.customer_id,
+              type: 'order_refund_created',
+              title: 'Đã ghi nhận yêu cầu hoàn tiền',
+              message: `Đơn hàng bị hủy do sạp ${stallLabel} bị khóa. BQL đã tạo khoản chờ hoàn tiền thủ công ${createdRefund.amount} VND.`,
+              entityType: 'order',
+              entityId: order.id,
+              metadata: {
+                refund_id: createdRefund.id,
+                amount: createdRefund.amount,
+                refund_type: refundType,
+                trigger_source: 'stall_locked_cancel',
+                stall_id: stall.id,
+              },
+            });
+            for (const adminId of activeAdminIds) {
+              notificationsToInsert.push({
+                userId: adminId,
+                type: 'order_refund_created',
+                title: 'Cần hoàn tiền thủ công đơn QR đã hủy',
+                message: `Đơn ${order.id} bị hủy do khóa sạp ${stallLabel}; cần hoàn thủ công ${createdRefund.amount} VND.`,
+                entityType: 'order',
+                entityId: order.id,
+                metadata: {
+                  refund_id: createdRefund.id,
+                  amount: createdRefund.amount,
+                  refund_type: refundType,
+                  trigger_source: 'stall_locked_cancel',
+                  stall_id: stall.id,
+                },
+              });
+            }
+          }
+        }
+      }
+
       cancelledOrders.push({
         order_id: order.id,
         previous_status: order.status,
         cancellation_reason: cancelReason,
+        refund_created: createdRefund !== null,
+        refund_id: createdRefund ? createdRefund.id : null,
+        refund_amount: createdRefund ? createdRefund.amount : null,
       });
 
       notificationsToInsert.push({
@@ -230,17 +325,22 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         });
       }
     } else {
-      // Đơn hỗn hợp (ví dụ C03 + B02) -> chỉ loại dòng thuộc sạp bị khóa, giữ nguyên B02 và delivery_fee
+      // Đơn hỗn hợp (ví dụ C03 + B02) -> chỉ loại dòng thuộc sạp bị khóa, giữ nguyên B02 và delivery_fee, hoàn tiền phần loại nếu QR paid
       const removalReason = `Loại khỏi phần giao hàng do sạp ${stallLabel} bị khóa: ${lockReason}`;
       const removedNames = [];
+      let removedSubtotalCents = 0n;
       for (const item of lockedActiveItems) {
-        await stallRepository.markOrderItemRemovedStallLocked(
+        const markedRemoved = await stallRepository.markOrderItemRemovedStallLocked(
           item.id,
           removalReason,
           actorId,
           client
         );
+        if (!markedRemoved) {
+          continue;
+        }
         removedNames.push(item.product_name);
+        removedSubtotalCents += orderService.parseMoneyToCents(item.line_total);
 
         const restored = await restoreOrderItemStockOnce(
           item,
@@ -260,6 +360,19 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         }
       }
 
+      if (removedNames.length === 0) {
+        continue;
+      }
+
+      if (typeof orderRepository.freezeOrderOriginalAmounts === 'function') {
+        await orderRepository.freezeOrderOriginalAmounts(
+          order.id,
+          order.subtotal,
+          order.total_amount,
+          client
+        );
+      }
+
       const updatedTotals = await stallRepository.recalculateOrderTotalsFromActiveItems(order.id, client);
       const historyNote = `Đã loại ${removedNames.length} sản phẩm thuộc sạp bị khóa ${stallLabel} (${removedNames.join(', ')}). Các sản phẩm từ sạp khác vẫn tiếp tục giao; giữ nguyên phí giao hàng.`;
 
@@ -274,6 +387,70 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         client
       );
 
+      let createdRefund = null;
+      if (isPaidQr && removedSubtotalCents > 0n && typeof orderRepository.createOrderRefund === 'function') {
+        const existingRefunds =
+          typeof orderRepository.findOrderRefundsByOrderId === 'function'
+            ? await orderRepository.findOrderRefundsByOrderId(order.id, client)
+            : [];
+        const paidAmountCents = orderService.resolvePaidAmountCents(order);
+        const existingRefundCents = orderService.sumNonCancelledRefundCents(existingRefunds);
+        const maxAllowedCents = paidAmountCents - existingRefundCents;
+        const partialRefundCents =
+          removedSubtotalCents <= maxAllowedCents ? removedSubtotalCents : maxAllowedCents;
+        if (partialRefundCents > 0n) {
+          const refundAmount = orderService.formatCentsToDecimal(partialRefundCents);
+          createdRefund = await orderRepository.createOrderRefund(
+            {
+              orderId: order.id,
+              marketId: order.market_id,
+              refundType: 'partial',
+              triggerSource: 'stall_locked_partial',
+              triggerStallId: stall.id,
+              amount: refundAmount,
+              idempotencyKey: `stall_lock_partial:${order.id}:${stall.id}`,
+              reason: `Hoàn tiền ${removedNames.length} món không giao do khóa sạp ${stallLabel} (giữ nguyên phí đi chợ hộ): ${lockReason}`,
+              createdBy: actorId,
+            },
+            client
+          );
+          if (createdRefund) {
+            notificationsToInsert.push({
+              userId: order.customer_id,
+              type: 'order_refund_created',
+              title: 'Đã ghi nhận hoàn tiền một phần',
+              message: `Một phần món thuộc sạp ${stallLabel} đã bị loại. BQL đã tạo khoản chờ hoàn tiền thủ công ${createdRefund.amount} VND.`,
+              entityType: 'order',
+              entityId: order.id,
+              metadata: {
+                refund_id: createdRefund.id,
+                amount: createdRefund.amount,
+                refund_type: 'partial',
+                trigger_source: 'stall_locked_partial',
+                stall_id: stall.id,
+              },
+            });
+            for (const adminId of activeAdminIds) {
+              notificationsToInsert.push({
+                userId: adminId,
+                type: 'order_refund_created',
+                title: 'Cần hoàn tiền một phần đơn QR',
+                message: `Đơn ${order.id} bị loại món sạp ${stallLabel}; cần hoàn thủ công ${createdRefund.amount} VND.`,
+                entityType: 'order',
+                entityId: order.id,
+                metadata: {
+                  refund_id: createdRefund.id,
+                  amount: createdRefund.amount,
+                  refund_type: 'partial',
+                  trigger_source: 'stall_locked_partial',
+                  stall_id: stall.id,
+                },
+              });
+            }
+          }
+        }
+      }
+
       partiallyUpdatedOrders.push({
         order_id: order.id,
         status: order.status,
@@ -282,6 +459,9 @@ async function handleOrdersForLockedStall(stall, lockReason, actorId, client) {
         subtotal: updatedTotals ? updatedTotals.subtotal : order.subtotal,
         delivery_fee: updatedTotals ? updatedTotals.delivery_fee : order.delivery_fee,
         total_amount: updatedTotals ? updatedTotals.total_amount : order.total_amount,
+        refund_created: createdRefund !== null,
+        refund_id: createdRefund ? createdRefund.id : null,
+        refund_amount: createdRefund ? createdRefund.amount : null,
       });
 
       notificationsToInsert.push({

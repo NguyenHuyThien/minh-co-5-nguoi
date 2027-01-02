@@ -113,6 +113,44 @@ async function cancelOrder(req, res, next) {
   }
 }
 
+// Xử lý request BQL xác nhận đã nhận tiền chuyển khoản QR thủ công
+async function confirmOrderPayment(req, res, next) {
+  try {
+    const payload = req.validatedPaymentConfirmPayload || req.body || {};
+    const order = await orderService.confirmOrderPayment(req.user.id, req.params.id, payload);
+    res.json({ data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request BQL ghi nhận khoản chờ hoàn tiền thủ công cho đơn QR
+async function createOrderRefund(req, res, next) {
+  try {
+    const payload = req.validatedCreateRefundPayload || req.body || {};
+    const result = await orderService.createOrderRefund(req.user.id, req.params.id, payload);
+    res.status(201).json({ data: result.order, refund: result.refund });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Xử lý request BQL xác nhận đã hoàn tiền thủ công bên ngoài hệ thống
+async function completeOrderRefund(req, res, next) {
+  try {
+    const payload = req.validatedCompleteRefundPayload || req.body || {};
+    const result = await orderService.completeOrderRefund(
+      req.user.id,
+      req.params.id,
+      req.params.refundId,
+      payload
+    );
+    res.json({ data: result.order, refund: result.refund });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   createOrder,
   getMyOrders,
@@ -122,4 +160,7 @@ module.exports = {
   assignShopper,
   updateOrderStatus,
   cancelOrder,
+  confirmOrderPayment,
+  createOrderRefund,
+  completeOrderRefund,
 };

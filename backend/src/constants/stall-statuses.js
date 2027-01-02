@@ -30,17 +30,16 @@ const STOCK_MOVEMENT_TYPES = Object.freeze({
   RESTORE_ITEM_REMOVED_STALL_LOCKED: 'restore_item_removed_stall_locked',
 });
 
-// Các trạng thái đơn cho phép tự động hủy (nếu chỉ có sạp bị khóa) hoặc loại món (nếu là đơn hỗn hợp)
+// Các trạng thái đơn trước khi đi chợ cho phép tự động hủy (nếu chỉ còn sạp bị khóa) hoặc loại món (nếu là đơn hỗn hợp)
 const AUTO_ADJUSTABLE_ORDER_STATUSES = Object.freeze([
   'pending',
   'confirmed',
   'preparing',
   'ready',
-  'shopping',
 ]);
 
-// Trạng thái đơn đang giao cần cảnh báo Admin/Shopper xử lý thủ công thay vì tự ý hủy hoặc hoàn tồn
-const MANUAL_REVIEW_ORDER_STATUSES = Object.freeze(['delivering']);
+// Các trạng thái đơn đang đi chợ / đang giao cần chuyển rà soát thủ công, không tự loại/hủy/hoàn tồn
+const MANUAL_REVIEW_ORDER_STATUSES = Object.freeze(['shopping', 'delivering']);
 
 module.exports = {
   STALL_STATUSES,

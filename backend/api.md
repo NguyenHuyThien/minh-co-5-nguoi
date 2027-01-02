@@ -1050,13 +1050,55 @@ Cập nhật trạng thái đơn hàng theo quy trình chuẩn 9 trạng thái t
 - **Mã lỗi HTTP:** `400` (thiếu/sai `status`, thiếu lý do khi hủy, trường lạ), `401`, `403` (sai vai trò hoặc không sở hữu/không được phân công), `404` (không tìm thấy đơn), `409` (sai thứ tự trạng thái, đơn đã kết thúc, chưa gán shopper cho `shopping`, `NO_DELIVERABLE_ITEMS` hoặc `STALL_LOCKED_ITEM_IN_ORDER` khi còn món `active` thuộc sạp bị khóa), `500`.
 
 ### PATCH /api/orders/:id/cancel
-Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm **đúng một lần** (chỉ hoàn các dòng `item_status = 'active' AND stock_deducted = TRUE AND stock_restored_at IS NULL`, kiểm soát bằng unique index `stock_movements` để không cộng trùng với món đã loại do sạp bị khóa) và ghi lịch sử `order_status_history` trong cùng một PostgreSQL transaction.
-- **Quyền:** `admin` (`active`) hoặc `customer` (`active`, là chủ đơn). `shopper` bị từ chối `403`.
+Hủy đơn hàng kèm lý do, hoàn tồn kho sản phẩm **đúng một lần** (chỉ hoàn cho đơn chưa vào trạng thái `shopping`/`delivering` với các dòng `item_status = 'active' AND stock_deducted = TRUE AND stock_restored_at IS NULL`, kiểm soát bằng unique index `stock_movements`). Nếu Admin hủy đơn chuyển khoản QR đã `paid`, hệ thống tự động tạo bản ghi chờ hoàn tiền thủ công (`order_refunds`) cho phần chưa hoàn.
+- **Quyền:** `admin` (`active`) hoặc `customer` (`active`, là chủ đơn). `shopper` bị từ chối `403`. Khách hàng **không** được tự hủy đơn `bank_transfer` đã `paid` (`409 PAID_BANK_TRANSFER_CUSTOMER_CANCEL_FORBIDDEN`).
 - **Request Body:** `{ "cancelReason": "Đổi lịch nhận hàng" }` (chấp nhận `cancel_reason` hoặc `reason`, bắt buộc không rỗng, tối đa 2000 ký tự).
-- **Response (200):** `{ "data": { "id": "uuid", "status": "cancelled", "cancellation_reason": "Đổi lịch nhận hàng", "items": [...], "status_history": [...] } }`
-- **Mã lỗi HTTP:** `400` (thiếu/sai lý do, trường lạ, xung đột alias), `401`, `403` (không có quyền hủy đơn), `404` (không tìm thấy đơn), `409` (đơn đã `delivered`, `completed` hoặc `cancelled`), `500`.
+- **Response (200):** `{ "data": { "id": "uuid", "status": "cancelled", "cancellation_reason": "Đổi lịch nhận hàng", "items": [...], "status_history": [...], "refunds": [...], "refund_summary": {...} } }`
+- **Mã lỗi HTTP:** `400` (thiếu/sai lý do, trường lạ, xung đột alias), `401`, `403` (không có quyền hủy đơn), `404` (không tìm thấy đơn), `409` (đơn đã `delivered`, `completed`, `cancelled`, hoặc khách tự hủy đơn QR đã `paid`), `500`.
 
-> **Ghi chú tương thích schema:** Các endpoint trong `order.routes.js` chỉ đọc/ghi các cột có sẵn trong `database/schema.sql` (`status`, `payment_status`, `cancellation_reason`, `updated_at`, `shopper_id`, `assigned_by`). Các cột mở rộng từ `database/migrations/003_orders.sql` (`assigned_at`, `delivered_at`, `cancelled_at`, `stock_reserved`, `payment_method`) chưa có trong `schema.sql` nên chưa ghi trực tiếp vào DB. Router cũ `backend/src/routes/orders.routes.js` không được mount trong `app.js`.
+### PATCH /api/orders/:id/payment/confirm
+1. **Tên chức năng:** BQL đối soát sao kê và xác nhận đã nhận tiền chuyển khoản QR (`bank_transfer`) thủ công.
+2. **HTTP method & endpoint:** `PATCH /api/orders/:id/payment/confirm`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Đơn phải có `payment_method = 'bank_transfer'`, `payment_status IN ('pending', 'unpaid')`, `status <> 'cancelled'`. Nếu tổng đơn từng bị giảm do khóa sạp (`original_total_amount > total_amount`), bắt buộc truyền `receivedAmount` để tránh bỏ sót phần chuyển dư.
+5. **Path parameters:** `id` (UUID) — ID đơn hàng.
+6. **Query parameters:** Không có.
+7. **Request body:** JSON tùy chọn: `{ "receivedAmount": 140000, "note": "Khớp sao kê ngân hàng" }` (chấp nhận `received_amount`, số VND nguyên dương; `note` tối đa 1000 ký tự).
+8. **Response thành công (`200`):** `{ "data": { ...orderDetail, "payment_status": "paid", "paid_amount": "140000.00", "payment_confirmed_by": "uuid", "payment_confirmed_at": "...", "bank_transfer_info": { ..., "qr_payload": null }, "refunds": [...], "refund_summary": {...} } }`. Nếu `receivedAmount > total_amount`, tự tạo thêm khoản hoàn `qr_overpayment_after_adjustment` và thông báo nội bộ cho khách.
+9. **Response lỗi:** `{ "error": "..." }`.
+10. **HTTP status code và mã lỗi nghiệp vụ:** `400` (`VALIDATION_ERROR`, `INSUFFICIENT_RECEIVED_AMOUNT`, `RECEIVED_AMOUNT_REQUIRED_AFTER_ADJUSTMENT`), `401`, `403`, `404` (`ORDER_NOT_FOUND`), `409` (`PAYMENT_METHOD_NOT_BANK_TRANSFER`, `ORDER_CANCELLED`, `PAYMENT_ALREADY_CONFIRMED`, `INVALID_PAYMENT_STATUS`), `500`.
+11. **Ví dụ sử dụng:** `PATCH /api/orders/<id>/payment/confirm` với body `{ "note": "Đã nhận tiền" }`.
+12. **Ghi chú tích hợp Frontend:** Khi đơn `paid`, `bank_transfer_info.qr_payload` sẽ là `null` để tránh khách quét chuyển lặp. Chống xác nhận trùng đồng thời (1x200, 1x409).
+
+### POST /api/orders/:id/refunds
+1. **Tên chức năng:** BQL ghi nhận khoản chờ hoàn tiền thủ công cho đơn QR (đơn hủy chưa xác nhận nhưng khách thực tế đã chuyển, hoặc điều chỉnh thủ công cho đơn QR đã `paid`).
+2. **HTTP method & endpoint:** `POST /api/orders/:id/refunds`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Đơn phải có `payment_method = 'bank_transfer'` và thuộc một trong hai trường hợp: (a) `status = 'cancelled'` & `payment_status IN ('pending', 'unpaid')` (ghi nhận số tiền thực nhận và chuyển `paid`), hoặc (b) `payment_status = 'paid'` (tổng hoàn không được vượt `paid_amount`).
+5. **Path parameters:** `id` (UUID) — ID đơn hàng.
+6. **Query parameters:** Không có.
+7. **Request body:** `{ "amount": 50000, "reason": "Bù tiền món bị thiếu", "refundType": "partial", "idempotencyKey": "adj-1", "clearManualReview": true }` (`amount` và `reason` bắt buộc; các trường còn lại tùy chọn, hỗ trợ snake_case).
+8. **Response thành công (`201`):** `{ "data": { ...orderDetail }, "refund": { "id": "uuid", "refund_type": "partial", "trigger_source": "...", "amount": "50000.00", "status": "pending_manual", ... } }`.
+9. **Response lỗi:** `{ "error": "..." }`.
+10. **HTTP status code và mã lỗi nghiệp vụ:** `400` (`VALIDATION_ERROR`), `401`, `403`, `404` (`ORDER_NOT_FOUND`), `409` (`PAYMENT_METHOD_NOT_BANK_TRANSFER`, `ORDER_NOT_ELIGIBLE_FOR_REFUND`, `REFUND_EXCEEDS_PAID_AMOUNT`, `REFUND_ALREADY_EXISTS`, `CONCURRENCY_CONFLICT`), `500`.
+11. **Ví dụ sử dụng:** `POST /api/orders/<id>/refunds` với `{ "amount": 100000, "reason": "Hoàn phần thịt sạp A", "clearManualReview": true }`.
+12. **Ghi chú tích hợp Frontend:** Nên luôn truyền `idempotencyKey` ổn định cho mỗi thao tác để chống bấm đúp tạo 2 bản ghi trùng.
+
+### PATCH /api/orders/:id/refunds/:refundId/complete
+1. **Tên chức năng:** BQL xác nhận đã thực hiện chuyển hoàn tiền thủ công bên ngoài hệ thống.
+2. **HTTP method & endpoint:** `PATCH /api/orders/:id/refunds/:refundId/complete`
+3. **Quyền truy cập:** `admin` (`active`).
+4. **Điều kiện sử dụng:** Bản ghi hoàn tiền tồn tại, thuộc đúng đơn hàng `:id` và đang ở trạng thái `pending_manual`.
+5. **Path parameters:** `id` (UUID — ID đơn hàng), `refundId` (UUID — ID bản ghi hoàn tiền).
+6. **Query parameters:** Không có.
+7. **Request body:** JSON tùy chọn `{ "externalReference": "FT123456789", "note": "Đã chuyển hoàn qua MB Bank" }` (hỗ trợ `external_reference`).
+8. **Response thành công (`200`):** `{ "data": { ...orderDetail }, "refund": { "id": "uuid", "status": "completed", "completed_by": "uuid", "completed_at": "...", "external_reference": "FT123456789" } }`. Khi đơn đã `cancelled`, không còn refund `pending_manual` và tổng `completed_amount >= paid_amount`, `orders.payment_status` tự chuyển sang `'refunded'`.
+9. **Response lỗi:** `{ "error": "..." }`.
+10. **HTTP status code và mã lỗi nghiệp vụ:** `400` (`VALIDATION_ERROR`), `401`, `403`, `404` (`ORDER_NOT_FOUND`, `REFUND_NOT_FOUND`), `409` (`REFUND_ALREADY_COMPLETED`, `INVALID_REFUND_STATUS`), `500`.
+11. **Ví dụ sử dụng:** `PATCH /api/orders/<id>/refunds/<refundId>/complete` với `{ "externalReference": "FT123456789" }`.
+12. **Ghi chú tích hợp Frontend:** Với đơn hỗn hợp vẫn tiếp tục giao (hoàn một phần), `payment_status` vẫn giữ `'paid'` và hiển thị số tiền đã hoàn qua `refund_summary.completed_amount`.
+
+> **Ghi chú migration 008:** Các endpoint thanh toán QR và hoàn tiền yêu cầu đã áp dụng `database/migrations/008_payment_and_refund.sql` (sau `007_stall_lock_unlock_and_order_items.sql`). Đơn hàng ở `shopping`/`delivering` khi sạp bị khóa sẽ được gắn `manual_review_required = TRUE` để Admin rà thủ công (không tự loại món, hủy đơn hoặc hoàn tồn). `POST /api/orders` chấp nhận `paymentMethod: 'cash' | 'bank_transfer'` (mặc định `'cash'`); nếu thiếu biến môi trường `BANK_QR_*` trả `503` với `code: 'BANK_TRANSFER_NOT_CONFIGURED'`. Router cũ `backend/src/routes/orders.routes.js` không được mount trong `app.js`.
 
 ---
 
